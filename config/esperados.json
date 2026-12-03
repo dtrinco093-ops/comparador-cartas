@@ -1,0 +1,16 @@
+{
+  "nota": "Cambios esperados por reglas de diseño nuevas. Un hallazgo que coincide con una regla pasa a estado ESPERADO (no se cuenta como diferencia). Cada regla debe ser específica: si coincide con más hallazgos que 'max' en una misma carta, no se aplica y se avisa.",
+  "reglas": [
+    {
+      "id": "leyenda-bilingue",
+      "desc": "Leyenda de unidades bilingüe (marcaciones, distancias, altitudes) en lugar de la abreviada ALT, ELEV & HGT / DIST / BRG",
+      "desde": "SUP A107/2025",
+      "tipo": "Carta vs carta",
+      "campo": "Bloque",
+      "a": "ALT, ELEV & HGT: FT\\. / DIST: NM\\. / BRG: MAG\\.",
+      "b": "MARCACIONES: MAGN[ÉE]TICAS.*DISTANCIAS: MILLAS N[ÁA]UTICAS.*AND HEIGHTS: FEET",
+      "ambos_sentidos": true,
+      "max": 1
+    }
+  ]
+}

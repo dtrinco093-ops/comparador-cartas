@@ -729,8 +729,57 @@
     return out;
   }
 
+
+  /* --- Cambios esperados (reglas de diseño nuevas) ---
+     Regla: { id, desc, tipo: 'Carta vs carta', campo, a?, b?, ambos_sentidos?, proc?, cerca?, radio?, max? }
+     - a / b: expresiones regulares sobre el texto de A (esperado) y de B (encontrado).
+     - campo 'Dibujo': zona gráfica; 'cerca' = regex de un rótulo de A a menos de 'radio' pt del centro de la zona.
+     Seguridad: solo cartas (nunca datos de tablas), regex de al menos 6 caracteres que no acepte texto vacío,
+     y si una regla coincide con más de 'max' hallazgos de una carta no se aplica (se avisa como REVISAR). */
+  function validateRule(r) {
+    const e = [];
+    if (!r || typeof r !== 'object') return ['regla vacía'];
+    if (!r.id) e.push('falta id');
+    if (!r.desc) e.push('falta desc');
+    if (r.tipo !== 'Carta vs carta') e.push("tipo debe ser 'Carta vs carta' (las reglas no se aplican a datos de tablas)");
+    if (!r.campo) e.push('falta campo');
+    const pats = r.campo === 'Dibujo' ? [['cerca', r.cerca]] : [['a', r.a], ['b', r.b]].filter(x => x[1] != null);
+    if (!pats.length) e.push(r.campo === 'Dibujo' ? "falta 'cerca'" : "falta 'a' o 'b'");
+    for (const [k, v] of pats) {
+      let re; try { re = new RegExp(v); } catch (x) { e.push(`${k}: regex inválida`); continue; }
+      const exact = /^\^.+\$$/.test(String(v)); // texto exacto anclado: alcanza con 3 caracteres, porque no puede coincidir con otra cosa
+      if (String(v).length < (exact ? 3 : 6)) e.push(`${k}: demasiado corta (mínimo ${exact ? 3 : 6} caracteres)`);
+      if (re.test('')) e.push(`${k}: acepta texto vacío`);
+    }
+    if (r.proc) try { new RegExp(r.proc); } catch (x) { e.push('proc: regex inválida'); }
+    return e;
+  }
+  function ruleMatches(r, f, ctx) {
+    if (f.kind !== r.tipo || f.field !== r.campo || f.status === 'OK') return false;
+    if (r.proc && !new RegExp(r.proc).test(ctx.proc || '')) return false;
+    if (r.campo === 'Dibujo') {
+      if (!f.box || !ctx.runsA) return false;
+      const re = new RegExp(r.cerca), rad = r.radio || 30;
+      return ctx.runsA.some(q => re.test(q.s) && Math.hypot(q.x - f.box.cx, q.y - f.box.cy) <= rad);
+    }
+    const t = (re, v) => re == null || new RegExp(re).test(v || '');
+    return (t(r.a, f.expected) && t(r.b, f.found)) || (!!r.ambos_sentidos && t(r.a, f.found) && t(r.b, f.expected));
+  }
+  function applyExpected(findings, rules, ctx = {}) {
+    const out = findings.slice();
+    for (const r of rules || []) {
+      const errs = validateRule(r);
+      if (errs.length) { out.push(F({ kind: 'Regla', ref: r.id || '(sin id)', field: 'Regla de cambio esperado', expected: '—', found: errs.join('; '), status: 'REVISAR', note: 'Regla inválida: no se aplicó' })); continue; }
+      const hit = out.filter(f => ruleMatches(r, f, ctx));
+      const max = r.max || 2;
+      if (hit.length > max) { out.push(F({ kind: 'Regla', ref: r.id, field: 'Regla de cambio esperado', expected: `máx. ${max}`, found: `${hit.length} coincidencias`, status: 'REVISAR', note: 'La regla es demasiado amplia para esta carta: no se aplicó (podría tapar un error real)' })); continue; }
+      for (const f of hit) { f.prevStatus = f.status; f.status = 'ESPERADO'; f.rule = r.id; f.note = `Cambio esperado: ${r.desc}` + (f.note ? ` · ${f.note}` : ''); }
+    }
+    return out;
+  }
+
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

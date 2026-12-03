@@ -14,13 +14,15 @@ const pdfjs = require('pdfjs-dist/legacy/build/pdf.js');
 const E = require('../src/engine.js');
 
 function args(argv) {
-  const o = { files: [], out: 'reporte', tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: true };
+  const o = { files: [], out: 'reporte', tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: true, esperados: path.join(__dirname, '..', 'config', 'esperados.json') };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--out') o.out = argv[++i];
     else if (a === '--tol-dist') o.tolDist = +argv[++i];
     else if (a === '--tol-course') o.tolCourse = +argv[++i];
     else if (a === '--no-visual') o.visual = false;
+    else if (a === '--esperados') o.esperados = argv[++i];
+    else if (a === '--sin-esperados') o.esperados = null;
     else o.files.push(a);
   }
   if (o.files.length !== 2) { console.error('Uso: node cli/compare.js A.pdf B.pdf [--out carpeta]'); process.exit(2); }
@@ -41,15 +43,16 @@ function raster(file, num, width, tmp) {
   return { data: png.data, w: png.width, h: png.height };
 }
 
-const ORDER = { DIFERENCIA: 0, 'NO ENCONTRADO': 1, REVISAR: 2, OK: 3 };
+const ORDER = { DIFERENCIA: 0, 'NO ENCONTRADO': 1, REVISAR: 2, ESPERADO: 3, OK: 4 };
 // estado primero; dentro de cada estado, los cambios menores (p.ej. rótulos desplazados) al final
 const sortF = fs => fs.map(f => ({ status: 'OK', ...f })).sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.minor ? 1 : 0) - (b.minor ? 1 : 0));
 
 async function run(o) {
   const A = await load(o.files[0]), B = await load(o.files[1]);
   const opt = { ...E.DEFAULTS, tolDist: o.tolDist, tolCourse: o.tolCourse };
+  const rules = o.esperados && fs.existsSync(o.esperados) ? JSON.parse(fs.readFileSync(o.esperados, 'utf8')).reglas || [] : [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cmp-'));
-  const res = { generated: new Date().toISOString(), A: A.name, B: B.name, inventory: {}, sections: [] };
+  const res = { generated: new Date().toISOString(), A: A.name, B: B.name, rules: rules.map(r => ({ id: r.id, desc: r.desc, desde: r.desde })), inventory: {}, sections: [] };
 
   const charts = d => d.data.pages.filter(p => p.kind === 'chart');
   const inv = (d) => ({
@@ -93,7 +96,7 @@ async function run(o) {
       sec.overlay = 'data:image/png;base64,' + PNG.sync.write(png).toString('base64');
       sec.ratio = v.ratio;
     }
-    sec.findings = sortF(f);
+    sec.findings = sortF(E.applyExpected(f, rules, { proc: pa.proc, runsA: pa.runs }));
     res.sections.push(sec);
   }
 
@@ -116,7 +119,7 @@ function box(png, b, sc) {
   for (let t = 0; t < 2; t++) { for (let x = x0; x <= x1; x++) { set(x, y0 - t); set(x, y1 + t); } for (let y = y0; y <= y1; y++) { set(x0 - t, y); set(x1 + t, y); } }
 }
 
-function counts(fs) { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, OK: 0 }; for (const f of fs) c[f.status]++; return c; }
+function counts(fs) { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, ESPERADO: 0, OK: 0 }; for (const f of fs) c[f.status]++; return c; }
 
 if (require.main === module) {
   const o = args(process.argv.slice(2));
@@ -126,7 +129,7 @@ if (require.main === module) {
     fs.writeFileSync(path.join(o.out, 'reporte.html'), require('./report.js').html(res));
     for (const s of res.sections) {
       const c = counts(s.findings);
-      console.log(`${s.mode.padEnd(4)} ${String(c.DIFERENCIA).padStart(3)} dif ${String(c['NO ENCONTRADO']).padStart(3)} n/e ${String(c.REVISAR).padStart(3)} rev ${String(c.OK).padStart(3)} ok  ${s.title}`);
+      console.log(`${s.mode.padEnd(4)} ${String(c.DIFERENCIA).padStart(3)} dif ${String(c['NO ENCONTRADO']).padStart(3)} n/e ${String(c.REVISAR).padStart(3)} rev ${String(c.ESPERADO).padStart(3)} esp ${String(c.OK).padStart(3)} ok  ${s.title}`);
     }
     for (const u of res.unpaired) console.log(`sin pareja: ${u.what} ${u.proc} (solo en ${u.side}${u.page ? ' pág. ' + u.page : ''})`);
     console.log('Reporte: ' + path.join(o.out, 'reporte.html'));

@@ -12,7 +12,7 @@ const { run } = require('../cli/compare.js');
 const S = f => path.join(__dirname, '..', 'samples', f);
 const have = fs.existsSync(S('aip.pdf')) && fs.existsSync(S('sup.pdf'));
 let res;
-const get = async () => (res = res || await run({ files: [S('aip.pdf'), S('sup.pdf')], tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: false }));
+const get = async () => (res = res || await run({ files: [S('aip.pdf'), S('sup.pdf')], tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: false, esperados: path.join(__dirname, '..', 'config', 'esperados.json') }));
 
 test('geodesia: Vincenty WGS-84 (tramo LIVUL → SA825 publicado 16.0 NM / 179.7°)', () => {
   const g = E.inverse(-(24 + 46 / 60 + 29.67 / 3600), -(65 + 19 / 60 + 18.17 / 3600), -(25 + 2 / 60 + 32.67 / 3600), -(65 + 19 / 60 + 11.89 / 3600));
@@ -65,7 +65,7 @@ test('hallazgos conocidos (reales) en AIP vs SUP', { skip: !have }, async () => 
   // la leyenda (abreviada en A, bilingüe en B) tiene que aparecer como UN bloque en las 4 cartas comparadas
   // (antes salía partida en renglones mal emparejados y en MUBOK 2G no se reconocía)
   for (const s of r.sections.filter(s => s.mode === 'cc')) {
-    assert.ok(s.findings.some(f => f.field === 'Bloque' && f.status === 'DIFERENCIA' && f.expected.includes('BRG: MAG.') && f.found.includes('MARCACIONES: MAGNÉTICAS') && f.found.includes('AND HEIGHTS: FEET')), 'leyenda en bloque: ' + s.title);
+    assert.ok(s.findings.some(f => f.field === 'Bloque' && ['DIFERENCIA', 'ESPERADO'].includes(f.status) && f.expected.includes('BRG: MAG.') && f.found.includes('MARCACIONES: MAGNÉTICAS') && f.found.includes('AND HEIGHTS: FEET')), 'leyenda en bloque: ' + s.title);
     assert.ok(!s.findings.some(f => f.field === 'Texto' && /BRG: MAG|MARCACIONES|BEARINGS/.test(f.expected + f.found)), 'renglones sueltos de la leyenda: ' + s.title);
   }
   // mismo valor con distinta resolución: Revisar, no Diferencia
@@ -76,4 +76,52 @@ test('hallazgos conocidos (reales) en AIP vs SUP', { skip: !have }, async () => 
   assert.deepStrictEqual(cons, [], 'falsos positivos de consistencia');
   // los rótulos ilegibles del SUP no deben aparecer como DIFERENCIA
   assert.ok(!all.some(f => f.status === 'DIFERENCIA' && /ï»¿|»¿|€/.test(f.found + f.expected)), 'basura de fuente reportada como diferencia');
+});
+
+/* ---- Cambios esperados: que bajen lo esperado y NUNCA tapen un error ---- */
+const RULES = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'esperados.json'), 'utf8')).reglas;
+const legend = (b) => ({ kind: 'Carta vs carta', field: 'Bloque', status: 'DIFERENCIA', expected: 'ALT, ELEV & HGT: FT. / DIST: NM. / BRG: MAG.', found: b });
+const OKB = 'MARCACIONES: MAGNÉTICAS / DISTANCIAS: MILLAS NÁUTICAS / ALTITUDES, ELEVACIONES / Y ALTURAS: PIES / BEARINGS: MAGNETIC / DISTANCES: NAUTICAL MILES / ALTITUDES, ELEVATIONS / AND HEIGHTS: FEET';
+
+test('reglas del repositorio: todas válidas', () => {
+  for (const r of RULES) assert.deepStrictEqual(E.validateRule(r), [], r.id);
+});
+
+test('regla leyenda-bilingue: baja la leyenda correcta a ESPERADO', () => {
+  const [f] = E.applyExpected([legend(OKB)], RULES);
+  assert.strictEqual(f.status, 'ESPERADO');
+  assert.strictEqual(f.rule, 'leyenda-bilingue');
+});
+
+test('regla leyenda-bilingue: una leyenda bilingüe CON ERROR sigue siendo DIFERENCIA', () => {
+  for (const bad of [OKB.replace('MAGNÉTICAS', 'VERDADERAS'), OKB.replace('MILLAS NÁUTICAS', 'KILÓMETROS'), OKB.replace(' / AND HEIGHTS: FEET', '')]) {
+    const [f] = E.applyExpected([legend(bad)], RULES);
+    assert.strictEqual(f.status, 'DIFERENCIA', bad);
+  }
+});
+
+test('las reglas no se aplican a datos de tablas ni a otros campos', () => {
+  const r = { ...RULES[0] };
+  const tt = { kind: 'Tabla vs tabla', field: 'Bloque', status: 'DIFERENCIA', expected: legend(OKB).expected, found: OKB };
+  assert.strictEqual(E.applyExpected([tt], [r])[0].status, 'DIFERENCIA');
+  assert.ok(E.validateRule({ ...r, tipo: 'Tabla vs tabla' }).length > 0);
+  const atis = { kind: 'Carta vs carta', field: 'Texto', status: 'DIFERENCIA', expected: '127.75', found: '127.65' };
+  assert.strictEqual(E.applyExpected([atis], RULES)[0].status, 'DIFERENCIA');
+});
+
+test('regla demasiado amplia: no se aplica y avisa', () => {
+  const broad = { id: 'todo', desc: 'x', tipo: 'Carta vs carta', campo: 'Texto', b: '[0-9.]{3,}', max: 2 };
+  const fs3 = ['127.65', '9.0', '13.9'].map(v => ({ kind: 'Carta vs carta', field: 'Texto', status: 'DIFERENCIA', expected: '1', found: v }));
+  const out = E.applyExpected(fs3, [broad]);
+  assert.ok(out.slice(0, 3).every(f => f.status === 'DIFERENCIA'));
+  assert.ok(out.some(f => f.kind === 'Regla' && f.status === 'REVISAR'));
+  assert.ok(E.validateRule({ ...broad, b: '.*' }).length > 0, 'regex que acepta vacío');
+});
+
+test('AIP vs SUP: la leyenda queda ESPERADA en las 4 cartas y el resto no cambia', { skip: !have }, async () => {
+  const r = await get();
+  for (const s of r.sections.filter(s => s.mode === 'cc')) {
+    assert.ok(s.findings.some(f => f.field === 'Bloque' && f.status === 'ESPERADO' && f.rule === 'leyenda-bilingue'), s.title);
+    assert.ok(s.findings.some(f => f.expected === '127.75' && f.status === 'DIFERENCIA'), 'ATIS sigue siendo diferencia: ' + s.title);
+  }
 });

@@ -15,7 +15,7 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#f6f7f5,#0d1217);--card:light-dark(#ffffff,#151c23);--ink:light-dark(#111922,#e4e9ee);--mute:light-dark(#5a6672,#93a1ad);
 --line:light-dark(#d9dee2,#26313b);--aip:light-dark(#2d6cae,#2a5f97);--aip2:light-dark(#e6eef7,#16283a);--sup:#f2d000;
---diff:light-dark(#c0175a,#ff5c97);--miss:light-dark(#c2410c,#ff8a4c);--rev:light-dark(#8a6d00,#f2d000);--ok:light-dark(#5f6f7c,#8796a3)}
+--diff:light-dark(#c0175a,#ff5c97);--esp:light-dark(#2f5d9a,#8fb4ee);--miss:light-dark(#c2410c,#ff8a4c);--rev:light-dark(#8a6d00,#f2d000);--ok:light-dark(#5f6f7c,#8796a3)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
@@ -63,14 +63,16 @@ select{font:15px "IBM Plex Sans",sans-serif;min-height:44px;padding:6px 8px;bord
 :focus-visible{outline:3px solid var(--sup);outline-offset:2px}
 .empty{color:var(--mute);font-size:15px;padding:18px;border:1px dashed var(--line);border-radius:4px;text-align:center}
 .res{display:none}.res.show{display:block}
-.sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-top:4px solid var(--ink);margin-bottom:18px}
+.sum{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;border-top:4px solid var(--ink);margin-bottom:18px}
 .sum button{all:unset;cursor:pointer;padding:14px 16px 10px;border-right:1px solid var(--line)}
 .sum button:last-child{border-right:0}
 .sum button[aria-pressed=false]{opacity:.42}
 .sum .n{font:800 clamp(32px,4.4vw,48px)/1 Archivo,sans-serif}
 .sum .k{font-size:14px;color:var(--mute);display:flex;gap:6px;align-items:center}
 .dot{width:10px;height:10px;border-radius:2px;display:inline-block;flex:none}
-.st-DIFERENCIA{--c:var(--diff)}.st-NO{--c:var(--miss)}.st-REVISAR{--c:var(--rev)}.st-OK{--c:var(--ok)}
+.st-DIFERENCIA{--c:var(--diff)}.st-NO{--c:var(--miss)}.st-REVISAR{--c:var(--rev)}.st-ESPERADO{--c:var(--esp)}.st-OK{--c:var(--ok)}
+.mk{font:600 13px "IBM Plex Sans",sans-serif;margin-top:6px;min-height:32px;padding:4px 10px;border:1px dashed var(--esp);background:transparent;color:var(--esp);border-radius:4px;cursor:pointer}
+.rules{display:grid;gap:6px;margin:8px 0}.rules .r{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;padding:8px;border:1px solid var(--line);border-radius:4px;font-size:14px}.rules code{font:12px "IBM Plex Mono",monospace;color:var(--mute);overflow-wrap:anywhere}.rules .src{font-size:12px;color:var(--mute)}
 .dot{background:var(--c)}
 .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
 .bar h2{font-size:clamp(24px,3vw,32px)}
@@ -153,6 +155,10 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <label><input type="checkbox" id="optOk" checked> Incluir los ítems que coinciden en el reporte (registro completo)</label>
               <label>Revisor <input type="text" id="who" placeholder="Nombre para el reporte" autocomplete="name"></label>
             </div>
+            <h3 style="font-size:17px;margin:18px 0 4px">Cambios esperados</h3>
+            <p class="hint" style="margin-top:0">Cambios por reglas de diseño nuevas (p.ej. leyenda bilingüe). Lo que coincide pasa a «Esperado» y no cuenta como diferencia. Solo se aplican a cartas, nunca a datos de tablas. Las que marcás acá quedan en este navegador: exportalas para sumarlas a <code>config/esperados.json</code> del repositorio.</p>
+            <div class="rules" id="rules"></div>
+            <div class="acts"><button type="button" class="btn" id="rulesExp">Exportar reglas (JSON)</button><label class="btn" style="display:inline-flex;align-items:center">Importar reglas<input type="file" id="rulesImp" accept="application/json,.json" style="display:none"></label></div>
             <p class="hint">Fijate que las tolerancias respeten los requisitos de calidad de datos aplicables (resolución publicada de cada dato).</p>
           </details>
         </div>
@@ -928,8 +934,57 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return out;
   }
 
+
+  /* --- Cambios esperados (reglas de diseño nuevas) ---
+     Regla: { id, desc, tipo: 'Carta vs carta', campo, a?, b?, ambos_sentidos?, proc?, cerca?, radio?, max? }
+     - a / b: expresiones regulares sobre el texto de A (esperado) y de B (encontrado).
+     - campo 'Dibujo': zona gráfica; 'cerca' = regex de un rótulo de A a menos de 'radio' pt del centro de la zona.
+     Seguridad: solo cartas (nunca datos de tablas), regex de al menos 6 caracteres que no acepte texto vacío,
+     y si una regla coincide con más de 'max' hallazgos de una carta no se aplica (se avisa como REVISAR). */
+  function validateRule(r) {
+    const e = [];
+    if (!r || typeof r !== 'object') return ['regla vacía'];
+    if (!r.id) e.push('falta id');
+    if (!r.desc) e.push('falta desc');
+    if (r.tipo !== 'Carta vs carta') e.push("tipo debe ser 'Carta vs carta' (las reglas no se aplican a datos de tablas)");
+    if (!r.campo) e.push('falta campo');
+    const pats = r.campo === 'Dibujo' ? [['cerca', r.cerca]] : [['a', r.a], ['b', r.b]].filter(x => x[1] != null);
+    if (!pats.length) e.push(r.campo === 'Dibujo' ? "falta 'cerca'" : "falta 'a' o 'b'");
+    for (const [k, v] of pats) {
+      let re; try { re = new RegExp(v); } catch (x) { e.push(`${k}: regex inválida`); continue; }
+      const exact = /^\^.+\$$/.test(String(v)); // texto exacto anclado: alcanza con 3 caracteres, porque no puede coincidir con otra cosa
+      if (String(v).length < (exact ? 3 : 6)) e.push(`${k}: demasiado corta (mínimo ${exact ? 3 : 6} caracteres)`);
+      if (re.test('')) e.push(`${k}: acepta texto vacío`);
+    }
+    if (r.proc) try { new RegExp(r.proc); } catch (x) { e.push('proc: regex inválida'); }
+    return e;
+  }
+  function ruleMatches(r, f, ctx) {
+    if (f.kind !== r.tipo || f.field !== r.campo || f.status === 'OK') return false;
+    if (r.proc && !new RegExp(r.proc).test(ctx.proc || '')) return false;
+    if (r.campo === 'Dibujo') {
+      if (!f.box || !ctx.runsA) return false;
+      const re = new RegExp(r.cerca), rad = r.radio || 30;
+      return ctx.runsA.some(q => re.test(q.s) && Math.hypot(q.x - f.box.cx, q.y - f.box.cy) <= rad);
+    }
+    const t = (re, v) => re == null || new RegExp(re).test(v || '');
+    return (t(r.a, f.expected) && t(r.b, f.found)) || (!!r.ambos_sentidos && t(r.a, f.found) && t(r.b, f.expected));
+  }
+  function applyExpected(findings, rules, ctx = {}) {
+    const out = findings.slice();
+    for (const r of rules || []) {
+      const errs = validateRule(r);
+      if (errs.length) { out.push(F({ kind: 'Regla', ref: r.id || '(sin id)', field: 'Regla de cambio esperado', expected: '—', found: errs.join('; '), status: 'REVISAR', note: 'Regla inválida: no se aplicó' })); continue; }
+      const hit = out.filter(f => ruleMatches(r, f, ctx));
+      const max = r.max || 2;
+      if (hit.length > max) { out.push(F({ kind: 'Regla', ref: r.id, field: 'Regla de cambio esperado', expected: `máx. ${max}`, found: `${hit.length} coincidencias`, status: 'REVISAR', note: 'La regla es demasiado amplia para esta carta: no se aplicó (podría tapar un error real)' })); continue; }
+      for (const f of hit) { f.prevStatus = f.status; f.status = 'ESPERADO'; f.rule = r.id; f.note = `Cambio esperado: ${r.desc}` + (f.note ? ` · ${f.note}` : ''); }
+    }
+    return out;
+  }
+
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -943,9 +998,9 @@ const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TYPES = [['iac', 'Aproximación (IAC)'], ['sid', 'SID'], ['star', 'STAR'], ['wac', 'WAC']];
 const MODES = [['all', 'Todo: tablas y cartas'], ['tt', 'Tabla vs tabla'], ['cc', 'Carta vs carta'], ['ct', 'Carta vs tabla']];
-const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', OK: 'Coincide' };
+const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', ESPERADO: 'Esperado', OK: 'Coincide' };
 const stCls = s => 'st-' + s.split(' ')[0];
-const S = { type: 'sid', mode: 'all', docs: {}, names: {}, pairs: [], results: [], cur: 0, filt: { DIFERENCIA: true, 'NO ENCONTRADO': true, REVISAR: true, OK: false }, sel: null, cache: new Map() };
+const S = { type: 'sid', mode: 'all', docs: {}, names: {}, pairs: [], results: [], cur: 0, filt: { DIFERENCIA: true, 'NO ENCONTRADO': true, REVISAR: true, ESPERADO: false, OK: false }, sel: null, cache: new Map() };
 let toastT;
 const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); };
 
@@ -1056,6 +1111,81 @@ $('pairs').addEventListener('change', e => {
   renderPairs();
 });
 
+/* ---- cambios esperados ---- */
+/*@@RULES_START@@*/
+const RULES_BASE = [
+ {
+  "id": "leyenda-bilingue",
+  "desc": "Leyenda de unidades bilingüe (marcaciones, distancias, altitudes) en lugar de la abreviada ALT, ELEV & HGT / DIST / BRG",
+  "desde": "SUP A107/2025",
+  "tipo": "Carta vs carta",
+  "campo": "Bloque",
+  "a": "ALT, ELEV & HGT: FT\\. / DIST: NM\\. / BRG: MAG\\.",
+  "b": "MARCACIONES: MAGN[ÉE]TICAS.*DISTANCIAS: MILLAS N[ÁA]UTICAS.*AND HEIGHTS: FEET",
+  "ambos_sentidos": true,
+  "max": 1
+ }
+];
+/*@@RULES_END@@*/
+const ORDER = { DIFERENCIA: 0, 'NO ENCONTRADO': 1, REVISAR: 2, ESPERADO: 3, OK: 4 };
+const RKEY = 'comparador-cartas:esperados';
+let RULES_LOCAL = [];
+try { RULES_LOCAL = JSON.parse(localStorage.getItem(RKEY) || '[]'); if (!Array.isArray(RULES_LOCAL)) RULES_LOCAL = []; } catch (e) { RULES_LOCAL = []; }
+const saveRules = () => { try { localStorage.setItem(RKEY, JSON.stringify(RULES_LOCAL)); } catch (e) { /* sin almacenamiento: quedan solo en esta sesión */ } };
+const allRules = () => RULES_BASE.concat(RULES_LOCAL);
+const reEsc = t => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function renderRules() {
+  const n = id => S.results.reduce((k, r) => k + r.findings.filter(f => f.rule === id).length, 0);
+  $('rules').innerHTML = allRules().map(r => { const local = RULES_LOCAL.includes(r); return `<div class="r"><div><b>${esc(r.id)}</b> — ${esc(r.desc)}<br><code>${esc(r.campo)}${r.a ? ' · A: ' + esc(r.a) : ''}${r.b ? ' · B: ' + esc(r.b) : ''}${r.cerca ? ' · cerca de: ' + esc(r.cerca) : ''}${r.proc ? ' · solo ' + esc(r.proc) : ''}</code><div class="src">${local ? 'marcada en este navegador' : 'del repositorio'}${S.results.length ? ' · ' + n(r.id) + ' coincidencia(s) en la comparación actual' : ''}</div></div>${local ? `<button type="button" class="btn" data-del="${esc(r.id)}">Quitar</button>` : ''}</div>`; }).join('') || '<div class="empty">Sin reglas.</div>';
+}
+function reapplyRules() {
+  for (const r of S.results) {
+    if (!r.ctx) continue;
+    let fs = r.findings.filter(f => f.kind !== 'Regla');
+    for (const f of fs) if (f.status === 'ESPERADO') { f.status = f.prevStatus; f.note = f.note0 ?? f.note; delete f.rule; }
+    fs.forEach(f => { if (f.note0 === undefined) f.note0 = f.note || ''; f.note = f.note0; });
+    fs = E.applyExpected(fs, allRules(), r.ctx);
+    fs.sort((x, y) => ORDER[x.status] - ORDER[y.status] || (x.minor ? 1 : 0) - (y.minor ? 1 : 0));
+    fs.forEach((f, k) => f.n = k + 1); r.findings = fs;
+  }
+  S.sel = null; renderRules(); if (S.results.length) renderResults();
+}
+function ruleFrom(f, r) {
+  const who = ($('who').value || 'revisor').trim(), when = new Date().toLocaleDateString('es-AR');
+  const base = { id: `local-${Date.now().toString(36)}`, desc: `Marcado por ${who} el ${when}: ${f.field} ${f.expected} → ${f.found}`, tipo: 'Carta vs carta', campo: f.field, proc: '^' + reEsc(r.ctx.proc || '') + '$', max: 1 };
+  if (f.field === 'Dibujo') {
+    const near = (r.ctx.runsA || []).map(q => ({ q, d: Math.hypot(q.x - f.box.cx, q.y - f.box.cy) })).filter(z => z.d < 45 && z.q.s.trim().length >= 2).sort((a, b) => a.d - b.d)[0];
+    if (!near) return null;
+    return { ...base, cerca: '^' + reEsc(near.q.s) + '$', radio: Math.ceil(near.d + 8), desc: `Marcado por ${who} el ${when}: zona gráfica junto a «${near.q.s}»` };
+  }
+  const R = { ...base };
+  if (f.expected && f.expected !== '—') R.a = '^' + reEsc(f.expected) + '$';
+  if (f.found && f.found !== '—') R.b = '^' + reEsc(f.found) + '$';
+  return R;
+}
+$('list').addEventListener('click', e => {
+  const b = e.target.closest('button.mk'); if (!b) return;
+  e.stopPropagation();
+  const r = S.results[S.cur], f = r && r.findings.find(x => x.n === +b.dataset.n); if (!f) return;
+  const R = ruleFrom(f, r);
+  if (!R) { toast('No hay un rótulo cerca de esa zona para anclar la regla: no se puede marcar.'); return; }
+  const errs = E.validateRule(R); if (errs.length) { toast('No se puede crear la regla: ' + errs.join('; ')); return; }
+  RULES_LOCAL.push(R); saveRules(); reapplyRules(); toast('Marcado como esperado. Podés quitarlo en Opciones › Cambios esperados.');
+}, true);
+$('rules').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (!b) return; RULES_LOCAL = RULES_LOCAL.filter(r => r.id !== b.dataset.del); saveRules(); reapplyRules(); });
+$('rulesExp').addEventListener('click', () => saveFile('esperados.json', new Blob([JSON.stringify({ nota: 'Cambios esperados (comparador de cartas AIP).', reglas: allRules() }, null, 2)], { type: 'application/json' })));
+$('rulesImp').addEventListener('change', async e => {
+  const file = e.target.files[0]; if (!file) return;
+  try {
+    const j = JSON.parse(await file.text()), list = Array.isArray(j) ? j : j.reglas || [];
+    let ok = 0, bad = 0;
+    for (const r of list) { if (allRules().some(x => x.id === r.id)) continue; if (E.validateRule(r).length) { bad++; continue; } RULES_LOCAL.push(r); ok++; }
+    saveRules(); reapplyRules(); toast(`${ok} regla(s) importada(s)` + (bad ? `, ${bad} inválida(s) descartada(s)` : ''));
+  } catch (err) { toast('No se pudo leer el archivo de reglas.'); }
+  e.target.value = '';
+});
+renderRules();
+
 /* ---- comparación ---- */
 const getPage = (side, num) => S.docs[side].data.pages[num - 1];
 const getTable = (side, proc) => S.docs[side].data.tables.get(proc);
@@ -1087,8 +1217,10 @@ $('go').addEventListener('click', async () => {
         if (v.warn) fs.unshift({ kind: 'Carta vs carta', ref: 'Gráfico', field: 'Superposición', expected: '—', found: v.warn, status: 'REVISAR', note: 'Comprobá que se esté comparando la misma carta' });
         v.boxes.forEach((bx, k) => fs.push({ kind: 'Carta vs carta', ref: 'Zona gráfica ' + (k + 1), field: 'Dibujo', expected: '—', found: bx.frac + ' % de píxeles distintos', status: 'REVISAR', note: 'Diferencia de trazo o símbolo sin texto asociado (ver superposición)', pos: { x: bx.cx, y: bx.cy }, box: bx }));
         res.title = `${p.left.proc || 'Carta'} — A${a.num} vs B${b.num}`;
+        res.ctx = { proc: a.proc, runsA: a.runs };
+        fs = E.applyExpected(fs, allRules(), res.ctx);
       }
-      const order = { DIFERENCIA: 0, 'NO ENCONTRADO': 1, REVISAR: 2, OK: 3 };
+      const order = ORDER;
       fs.forEach(f => f.status = f.status || 'OK');
       fs.sort((x, y) => order[x.status] - order[y.status] || (x.minor ? 1 : 0) - (y.minor ? 1 : 0));
       fs.forEach((f, k) => f.n = k + 1);
@@ -1098,14 +1230,14 @@ $('go').addEventListener('click', async () => {
       const all = []; for (const sd of ['A', 'B']) if (S.docs[sd]) for (const t of S.docs[sd].data.tables.values()) all.push({ side: sd, t });
       const fx = E.checkFixRegistry(all);
       if ($('optCons').checked && S.mode === 'all') for (const { side, t } of all) if (!S.pairs.some(p => p.on && p.right && p.kind === 'tt' && (side === 'A' ? p.left.proc : p.right.proc) === t.proc)) fx.push(...E.checkTable(t, { ...o, side }).map(f => ({ ...f, ref: side + ' · ' + t.proc + ' · ' + f.ref })));
-      const order = { DIFERENCIA: 0, 'NO ENCONTRADO': 1, REVISAR: 2, OK: 3 };
+      const order = ORDER;
       fx.sort((x, y) => order[x.status] - order[y.status]); fx.forEach((f, k) => f.n = k + 1);
       R.push({ mode: 'tt', title: 'Registro de fijos y tablas sin pareja — A y B', findings: fx });
     }
   } catch (err) { console.error(err); toast('Error al comparar: ' + (err && err.message || err)); }
   $('busy').classList.remove('on');
   S.results = R; S.cur = 0; S.sel = null; S.when = new Date();
-  $('res').classList.add('show'); renderResults(); drawProf();
+  $('res').classList.add('show'); renderResults(); renderRules(); drawProf();
   $('res').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 });
 
@@ -1133,7 +1265,7 @@ async function visualDiff(pa, pb, sa = 'A', sb = 'B') {
 }
 
 /* ---- resultados ---- */
-const counts = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, OK: 0 }; fs.forEach(f => c[f.status]++); return c; };
+const counts = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, ESPERADO: 0, OK: 0 }; fs.forEach(f => c[f.status]++); return c; };
 function renderResults() {
   const R = S.results;
   if (!R.length) { $('resTitle').textContent = 'Sin pares para comparar'; $('sum').innerHTML = ''; $('tabs').innerHTML = ''; $('list').innerHTML = ''; $('view').innerHTML = ''; return; }
@@ -1148,7 +1280,7 @@ function renderList() {
   const r = S.results[S.cur]; if (!r) return;
   const fs = r.findings.filter(f => S.filt[f.status]);
   const hidden = r.findings.length - fs.length;
-  $('list').innerHTML = `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}</td></tr>`).join('')}</tbody></table>` +
+  $('list').innerHTML = `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
     (fs.length ? '' : '<div class="empty" style="margin:12px">Nada con los filtros actuales.</div>') +
     (hidden ? `<p class="hint" style="padding:0 12px 12px">${hidden} ítems ocultos por filtro. Tocá los contadores de arriba para mostrarlos.</p>` : '');
 }
@@ -1171,7 +1303,7 @@ async function renderView() {
     if (best) { S.sel = best.f.n; renderList(); renderView(); const row = document.querySelector(`tr[data-n="${best.f.n}"]`); if (row) row.scrollIntoView({ block: 'nearest' }); }
   });
 }
-const COL = { DIFERENCIA: '#c0175a', 'NO ENCONTRADO': '#c2410c', REVISAR: '#a88400', OK: '#5f6f7c' };
+const COL = { DIFERENCIA: '#c0175a', 'NO ENCONTRADO': '#c2410c', REVISAR: '#a88400', ESPERADO: '#2f5d9a', OK: '#5f6f7c' };
 function drawMarkers(ctx, base, sc, fs, sel) {
   ctx.drawImage(base, 0, 0);
   const R = Math.max(9, base.width / 70);
@@ -1232,12 +1364,12 @@ async function buildPdf() {
   const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name]].filter(f => f[1]);
   files.forEach(([k, n]) => { doc.text(pdfSafe(`Archivo ${k}: ${n}`), M, y); y += 5; });
   doc.text(pdfSafe(`Tolerancias: distancia ${opts().tolDist} NM · curso verdadero ${opts().tolCourse}°`), M, y); y += 8;
-  const boxes = [['Diferencias', all.DIFERENCIA, [192, 23, 90]], ['No encontrados', all['NO ENCONTRADO'], [194, 65, 12]], ['Para revisar', all.REVISAR, [168, 132, 0]], ['Coinciden', all.OK, [95, 111, 124]]];
-  const bw = (PW - 2 * M) / 4;
+  const boxes = [['Diferencias', all.DIFERENCIA, [192, 23, 90]], ['No encontrados', all['NO ENCONTRADO'], [194, 65, 12]], ['Para revisar', all.REVISAR, [168, 132, 0]], ['Esperados', all.ESPERADO, [47, 93, 154]], ['Coinciden', all.OK, [95, 111, 124]]];
+  const bw = (PW - 2 * M) / 5;
   boxes.forEach(([l, n, c], i) => { const x = M + i * bw; doc.setFillColor(...c); doc.rect(x, y, bw - 3, 2, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(...INK); doc.text(String(n), x, y + 11); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(l, x, y + 16); });
   y += 24;
-  doc.autoTable({ startY: y, margin: { left: M, right: M }, head: [['Par comparado', 'Dif.', 'No enc.', 'Revisar', 'OK']], body: S.results.map(r => { const c = counts(r.findings); return [pdfSafe(r.title), c.DIFERENCIA, c['NO ENCONTRADO'], c.REVISAR, c.OK]; }),
-    styles: { fontSize: 8.5, cellPadding: 1.6 }, headStyles: { fillColor: BLUE }, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
+  doc.autoTable({ startY: y, margin: { left: M, right: M }, head: [['Par comparado', 'Dif.', 'No enc.', 'Revisar', 'Esper.', 'OK']], body: S.results.map(r => { const c = counts(r.findings); return [pdfSafe(r.title), c.DIFERENCIA, c['NO ENCONTRADO'], c.REVISAR, c.ESPERADO, c.OK]; }),
+    styles: { fontSize: 8.5, cellPadding: 1.6 }, headStyles: { fillColor: BLUE }, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } } });
   y = doc.lastAutoTable.finalY + 6;
   doc.setFontSize(8.5); doc.setTextColor(90);
   doc.text(doc.splitTextToSize('Herramienta de apoyo. "Coincide" significa que el valor leído en el PDF es igual al de referencia; no reemplaza la verificación del revisor. Los ítems "Revisar" requieren control visual (simbología, rótulos no vinculables, tramos CF, umbrales). La columna "Decisión" es para completar a mano.', PW - 2 * M), M, y);
@@ -1264,7 +1396,7 @@ async function buildPdf() {
       body: fs.map(f => [f.n, pdfSafe(f.ref), pdfSafe(f.field), pdfSafe(f.expected), pdfSafe(f.found), ST[f.status], pdfSafe(f.note || ''), '']),
       styles: { fontSize: 7.4, cellPadding: 1.3, overflow: 'linebreak', valign: 'top' }, headStyles: { fillColor: BLUE, fontSize: 7.6 },
       columnStyles: { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 3: { cellWidth: 24, font: 'courier' }, 4: { cellWidth: 26, font: 'courier' }, 5: { cellWidth: 17, fontStyle: 'bold' }, 6: { cellWidth: 44 }, 7: { cellWidth: 15 } },
-      didParseCell: d => { if (d.section === 'body' && d.column.index === 5) { const k = Object.keys(ST).find(k => ST[k] === d.cell.raw); d.cell.styles.textColor = { DIFERENCIA: [192, 23, 90], 'NO ENCONTRADO': [194, 65, 12], REVISAR: [140, 108, 0], OK: [95, 111, 124] }[k]; } } });
+      didParseCell: d => { if (d.section === 'body' && d.column.index === 5) { const k = Object.keys(ST).find(k => ST[k] === d.cell.raw); d.cell.styles.textColor = { DIFERENCIA: [192, 23, 90], 'NO ENCONTRADO': [194, 65, 12], REVISAR: [140, 108, 0], ESPERADO: [47, 93, 154], OK: [95, 111, 124] }[k]; } } });
   }
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(120); doc.text(pdfSafe(`Registro de diferencias · ${stamp()}`), M, 290); doc.text(`${i} / ${n}`, PW - M, 290, { align: 'right' }); }

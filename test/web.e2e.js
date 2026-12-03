@@ -41,6 +41,26 @@ const shots = process.argv[2];
   await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 180000 });
   console.log(await p.textContent('#resTitle'));
   console.log(await p.$$eval('#tabs button', x => x.map(t => t.textContent).join(' | ')));
+  // Cambios esperados: la regla del repositorio deja la leyenda como ESPERADO en las 4 cartas
+  const esp = () => p.$eval('#sum button[data-s=ESPERADO] .n', n => +n.textContent);
+  const nEsp = await esp();
+  console.log('esperados (reglas del repositorio):', nEsp);
+  if (nEsp !== 4) throw new Error('se esperaban 4 hallazgos ESPERADO (leyenda bilingüe en 4 cartas), hubo ' + nEsp);
+  // marcar un hallazgo desde la lista y después quitar la regla
+  const tabs0 = await p.$$('#tabs button');
+  await tabs0[1].click();
+  await p.waitForSelector('#list button.mk');
+  await p.locator('#list button.mk').first().click();
+  const nEsp2 = await esp();
+  console.log('esperados tras marcar uno:', nEsp2);
+  if (nEsp2 !== nEsp + 1) throw new Error('marcar como esperado no sumó 1');
+  await p.click('details summary'); // el panel de reglas está dentro de "Opciones y tolerancias"
+  await p.locator('#rules [data-del]').first().click();
+  if ((await esp()) !== nEsp) throw new Error('quitar la regla no restauró el estado');
+  // el reporte PDF se tiene que poder generar con el estado nuevo
+  const dl = p.waitForEvent('download', { timeout: 60000 });
+  await p.click('#dlPdf');
+  console.log('PDF:', (await dl).suggestedFilename());
   if (shots) {
     await p.evaluate(() => document.querySelector('#res').scrollIntoView());
     await p.screenshot({ path: path.join(shots, 'web-res.png') });

@@ -1,9 +1,9 @@
 /* Reporte HTML autocontenido (imágenes de superposición embebidas). */
 'use strict';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', OK: 'Coincide' };
+const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', ESPERADO: 'Esperado', OK: 'Coincide' };
 const MODE = { tt: 'Tabla vs tabla', cons: 'Consistencia interna', fix: 'Fijos entre tablas', cc: 'Carta vs carta' };
-const cnt = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, OK: 0 }; fs.forEach(f => c[f.status]++); return c; };
+const cnt = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, ESPERADO: 0, OK: 0 }; fs.forEach(f => c[f.status]++); return c; };
 
 function rows(fs, showOk) {
   const list = fs.filter(f => showOk || f.status !== 'OK');
@@ -21,7 +21,7 @@ exports.html = r => {
     return `<section class="grp"><h2>${MODE[g]}</h2>${S.map(s => {
       const c = cnt(s.findings);
       const ok = g === 'cons' && !c.DIFERENCIA && !c.REVISAR && !c['NO ENCONTRADO'];
-      return `<details class="sec" ${ok ? '' : 'open'}><summary><span class="t">${esc(s.title)}</span><span class="c"><b class="d">${c.DIFERENCIA + c['NO ENCONTRADO']}</b> dif · <b class="r">${c.REVISAR}</b> rev · ${c.OK} ok</span></summary>
+      return `<details class="sec" ${ok ? '' : 'open'}><summary><span class="t">${esc(s.title)}</span><span class="c"><b class="d">${c.DIFERENCIA + c['NO ENCONTRADO']}</b> dif · <b class="r">${c.REVISAR}</b> rev · ${c.ESPERADO ? c.ESPERADO + ' esp · ' : ''}${c.OK} ok</span></summary>
       ${s.overlay ? `<figure><img src="${s.overlay}" alt="Superposición de ${esc(s.proc)}: gris = igual, magenta = solo en A, azul = solo en B, recuadros = zonas con diferencias"><figcaption><i class="k a"></i>solo en A (${esc(r.A)}) <i class="k b"></i>solo en B (${esc(r.B)}) <i class="k y"></i>zona con diferencias · ${(100 * (s.ratio || 0)).toFixed(1)} % del dibujo distinto</figcaption></figure>` : ''}
       ${rows(s.findings, g === 'tt')}</details>`;
     }).join('')}</section>`;
@@ -31,9 +31,9 @@ exports.html = r => {
 <title>Registro de comparación</title>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f3f1ea;--card:#fffdf7;--ink:#1d2321;--mute:#5d6662;--line:#d8d3c4;--acc:#0f5c4e;--dif:#b3123e;--rev:#9a6a00;--ok:#6c7570}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121615;--card:#1a201e;--ink:#e6ebe8;--mute:#9aa59f;--line:#2c3532;--acc:#4fc2a6;--dif:#ff6b8b;--rev:#f0c04a;--ok:#8c9792}}
-:root[data-theme=dark]{--bg:#121615;--card:#1a201e;--ink:#e6ebe8;--mute:#9aa59f;--line:#2c3532;--acc:#4fc2a6;--dif:#ff6b8b;--rev:#f0c04a;--ok:#8c9792}
+:root{--bg:#f3f1ea;--card:#fffdf7;--ink:#1d2321;--mute:#5d6662;--line:#d8d3c4;--acc:#0f5c4e;--dif:#b3123e;--rev:#9a6a00;--ok:#6c7570;--esp:#2f5d9a}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#121615;--card:#1a201e;--ink:#e6ebe8;--mute:#9aa59f;--line:#2c3532;--acc:#4fc2a6;--dif:#ff6b8b;--rev:#f0c04a;--ok:#8c9792;--esp:#8fb4ee}}
+:root[data-theme=dark]{--bg:#121615;--card:#1a201e;--ink:#e6ebe8;--mute:#9aa59f;--line:#2c3532;--acc:#4fc2a6;--dif:#ff6b8b;--rev:#f0c04a;--ok:#8c9792;--esp:#8fb4ee}
 *{box-sizing:border-box;min-width:0}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Source Sans 3",system-ui,sans-serif}
 header{background:var(--acc);color:#fff;padding:28px max(4vw,16px) 22px;border-bottom:6px solid var(--ink)}
 h1,h2{font-family:"Barlow Condensed",sans-serif;margin:0;line-height:1}h1{font-size:clamp(30px,5vw,52px);text-transform:uppercase;letter-spacing:.02em}
@@ -48,7 +48,7 @@ main{max-width:1180px;margin:0 auto;padding:20px max(3vw,16px) 60px}
 table{width:100%;border-collapse:collapse;font-size:13.5px}th{text-align:left;color:var(--mute);font-weight:600;padding:6px 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
 td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}td.v{font-family:"JetBrains Mono",monospace;font-size:12.5px;overflow-wrap:anywhere}td.n{color:var(--mute)}
 .pill{display:inline-block;padding:1px 8px;border:1.5px solid currentColor;font-weight:600;font-size:12px;white-space:nowrap}
-.s-DIFERENCIA .pill,.s-NO .pill{color:var(--dif)}.s-REVISAR .pill{color:var(--rev)}.s-OK .pill{color:var(--ok);border-style:dashed}
+.s-DIFERENCIA .pill,.s-NO .pill{color:var(--dif)}.s-REVISAR .pill{color:var(--rev)}.s-OK .pill{color:var(--ok);border-style:dashed}.s-ESPERADO .pill{color:var(--esp);border-style:dotted}.tot .e b{color:var(--esp)}.rules{background:var(--card);border:1px solid var(--line);padding:10px 14px;margin:0 0 10px}.rules li{margin:4px 0}.rules code{font-family:"JetBrains Mono",monospace;font-size:12.5px}
 .clean{padding:4px 14px 14px;color:var(--mute);margin:0}
 figure{margin:0 14px 12px;border:1px solid var(--line)}figure img{display:block;width:100%;max-width:640px;margin:0 auto;height:auto;background:#fff}
 figcaption{font-size:13px;color:var(--mute);padding:8px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}.k{display:inline-block;width:12px;height:12px}.k.a{background:#d61462}.k.b{background:#1460d6}.k.y{border:2px solid #f2be00}
@@ -58,7 +58,7 @@ footer{color:var(--mute);font-size:13px;margin-top:40px;border-top:1px solid var
 </style></head><body>
 <header><h1>Registro de comparación</h1><p>Tabla vs tabla, carta vs carta, consistencia interna y fijos entre tablas.</p>
 <div class="files"><b>A</b><span>${esc(r.A)}</span><b>B</b><span>${esc(r.B)}</span><b>Fecha</b><span>${esc(new Date(r.generated).toLocaleString('es-AR'))}</span></div></header>
-<main><div class="tot"><div class="d"><b>${tot.DIFERENCIA + tot['NO ENCONTRADO']}</b>diferencias</div><div class="r"><b>${tot.REVISAR}</b>para revisar</div><div class="o"><b>${tot.OK}</b>coinciden</div><div><b>${r.unpaired.length}</b>sin pareja</div></div>
-${secs}${un}
+<main><div class="tot"><div class="d"><b>${tot.DIFERENCIA + tot['NO ENCONTRADO']}</b>diferencias</div><div class="r"><b>${tot.REVISAR}</b>para revisar</div><div class="e"><b>${tot.ESPERADO}</b>esperados</div><div class="o"><b>${tot.OK}</b>coinciden</div><div><b>${r.unpaired.length}</b>sin pareja</div></div>
+${r.rules && r.rules.length ? `<section class="grp"><h2>Cambios esperados aplicados</h2><p class="lead">Reglas de config/esperados.json. Lo que coincide pasa a «Esperado» y no se cuenta como diferencia.</p><ul class="rules">${r.rules.map(x => `<li><code>${esc(x.id)}</code> ${esc(x.desc)}${x.desde ? ` <span class="lead">(desde ${esc(x.desde)})</span>` : ''}</li>`).join('')}</ul></section>` : ''}${secs}${un}
 <footer>La herramienta señala diferencias; no aprueba datos. Cada hallazgo lo revisa y decide quien firma. Los rótulos con fuentes no legibles como texto solo se controlan en la superposición gráfica.</footer></main></body></html>`;
 };

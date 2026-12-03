@@ -64,6 +64,25 @@ npm run test:web
 
 **Límite de la medición:** la inyección altera el texto ya extraído del PDF. Prueba todo el análisis posterior, pero no la extracción de pdf.js en sí.
 
+## Cambios esperados
+
+`config/esperados.json` lista los cambios que vienen de reglas de diseño nuevas. Por ejemplo, la leyenda de unidades bilingüe (regla `leyenda-bilingue`). Un hallazgo que coincide con una regla pasa a estado **Esperado**: no cuenta como diferencia, pero sigue apareciendo en el reporte con el nombre de la regla que lo cubrió.
+
+Medidas para que una regla no tape un error real:
+
+- Solo se aplican a **cartas** (carta vs carta). Nunca se aplican a datos de tablas, a la consistencia interna ni a las coordenadas de fijos.
+- Cada regla pide el texto de A y/o de B como expresión regular de al menos 6 caracteres que no acepte texto vacío. Si es un texto exacto (`^…$`), alcanza con 3.
+- Si una regla coincide con más hallazgos que su `max` en una misma carta, **no se aplica** y aparece un aviso "regla demasiado amplia".
+- Las pruebas verifican que una leyenda bilingüe con un error (por ejemplo "VERDADERAS" en lugar de "MAGNÉTICAS") siga saliendo como diferencia.
+
+En la web, cada hallazgo de carta vs carta tiene un botón **Marcar como esperado**. Crea una regla exacta, limitada a ese procedimiento y guardada en ese navegador. Desde *Opciones › Cambios esperados* se pueden quitar, exportar como JSON e importar. Para que una regla sirva para todos, hay que agregarla a `config/esperados.json` y correr `npm run build`.
+
+Para comparar sin aplicar las reglas:
+
+```bash
+npm run compare -- A.pdf B.pdf --sin-esperados
+```
+
 ## Tolerancias por defecto
 
 - Distancia: **0,06 NM**.
