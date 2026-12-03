@@ -1,0 +1,4 @@
+node_modules/
+samples/*.pdf
+reporte/
+test/out/

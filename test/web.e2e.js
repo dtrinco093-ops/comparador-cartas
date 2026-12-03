@@ -1,0 +1,55 @@
+/* Prueba de punta a punta de la página web en Chromium (Playwright):
+   carga AIP y SUP, corre el modo "Todo" y verifica que haya resultados sin errores de consola.
+   Uso: node test/web.e2e.js [carpeta-para-capturas] */
+'use strict';
+const path = require('path');
+const { chromium } = require('playwright');
+const root = path.join(__dirname, '..');
+const shots = process.argv[2];
+
+(async () => {
+  const b = await chromium.launch();
+  const p = await b.newPage({ viewport: { width: 1300, height: 1000 } });
+  const errs = [];
+  p.on('pageerror', e => errs.push(e.message));
+  p.on('console', m => { if (m.type() === 'error' && !m.text().includes('Failed to load resource')) errs.push(m.text()); }); // recursos bloqueados a propósito (fuentes)
+  // Las mismas versiones que la página pide a cdnjs, servidas desde node_modules
+  // (así la prueba corre sin red y siempre contra la versión exacta).
+  const LOCAL = {
+    'pdf.js/3.11.174/pdf.min.js': 'pdfjs-dist/build/pdf.min.js',
+    'pdf.js/3.11.174/pdf.worker.min.js': 'pdfjs-dist/build/pdf.worker.min.js',
+    'jspdf/2.5.1/jspdf.umd.min.js': 'jspdf/dist/jspdf.umd.min.js',
+    'jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js': 'jspdf-autotable/dist/jspdf.plugin.autotable.min.js',
+  };
+  await p.route('https://cdnjs.cloudflare.com/**', route => {
+    const k = Object.keys(LOCAL).find(x => route.request().url().endsWith(x));
+    if (!k) return route.abort();
+    route.fulfill({ path: path.join(root, 'node_modules', LOCAL[k]), contentType: 'application/javascript' });
+  });
+  await p.route('https://fonts.googleapis.com/**', route => route.abort());
+  await p.goto('file://' + path.join(root, 'web', 'index.html'));
+  await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 });
+  await p.click('#types button[data-t=sid]');
+  await p.setInputFiles('#fileA', path.join(root, 'samples', 'aip.pdf'));
+  await p.waitForFunction(() => document.querySelector('#nameA').textContent.includes('pág'), null, { timeout: 60000 });
+  await p.setInputFiles('#fileB', path.join(root, 'samples', 'sup.pdf'));
+  await p.waitForFunction(() => document.querySelector('#nameB').textContent.includes('pág'), null, { timeout: 60000 });
+  console.log(await p.textContent('#nameA'));
+  console.log(await p.textContent('#nameB'));
+  console.log('pares activos:', await p.$$eval('#pairs input:checked', x => x.length));
+  await p.click('#go');
+  await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 180000 });
+  console.log(await p.textContent('#resTitle'));
+  console.log(await p.$$eval('#tabs button', x => x.map(t => t.textContent).join(' | ')));
+  if (shots) {
+    await p.evaluate(() => document.querySelector('#res').scrollIntoView());
+    await p.screenshot({ path: path.join(shots, 'web-res.png') });
+    const tabs = await p.$$('#tabs button');
+    await tabs[1].click();
+    await p.waitForTimeout(1500);
+    await p.screenshot({ path: path.join(shots, 'web-cc.png') });
+  }
+  console.log('errores de consola:', errs.length ? errs : 'ninguno');
+  await b.close();
+  if (errs.length) process.exit(1);
+})().catch(e => { console.error(e); process.exit(1); });

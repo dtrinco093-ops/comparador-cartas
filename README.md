@@ -1,0 +1,96 @@
+# Comparador de cartas y tablas AIP
+
+Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal como salen en PDF (exportadas de MicroStation):
+
+| Modo | Qué controla |
+|---|---|
+| **Todo** | Todo lo de abajo de una vez, entre un archivo A (referencia) y un archivo B (a controlar) |
+| Tabla vs tabla | Fila por fila: fijo, coordenadas, path terminator, fly-over, distancia, cursos, viraje, altitud, velocidad, especificación de navegación y RNP |
+| Carta vs carta | Rótulos cambiados, faltantes o desplazados, más una superposición gráfica (magenta = solo en A, azul = solo en B) |
+| Carta vs tabla | Fijos, cursos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla |
+| Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84) y variación magnética del procedimiento |
+| Fijos entre tablas | Un mismo fijo debe tener las mismas coordenadas en todas las tablas de A y de B |
+
+La herramienta **señala** diferencias, pero **no aprueba** datos: cada hallazgo lo revisa y decide quien firma.
+
+## Uso
+
+```bash
+npm install
+```
+
+Para comparar dos PDF y generar `reporte/reporte.html` y `reporte/resultado.json`:
+
+```bash
+npm run compare -- AIP.pdf SUP.pdf --out reporte
+```
+
+La página web (`web/index.html`) hace lo mismo en el navegador, sin enviar los archivos a ningún servidor. Después de tocar `src/engine.js`, copiá el motor dentro de la página:
+
+```bash
+npm run build
+```
+
+## Pruebas
+
+Los PDF de prueba van en `samples/` como `aip.pdf` y `sup.pdf`. No se versionan; ver "Pendiente".
+
+```bash
+npm test
+```
+
+```bash
+npm run test:mutation
+```
+
+```bash
+npm run test:web
+```
+
+- `npm test`: regresión. Fija cómo se clasifica cada página, cuántas filas tiene cada tabla y qué hallazgos reales tienen que aparecer.
+- `npm run test:mutation`: **inyección de errores**. Altera un dato por vez (fijo, distancia, curso, coordenada, altitud, FL, velocidad, path terminator o frecuencia), vuelve a correr la comparación y mide qué porcentaje detecta. Falla si la detección total baja del 95 %.
+- `npm run test:web`: abre la página en Chromium, carga los dos PDF, corre el modo "Todo" y verifica que no haya errores.
+
+### Detección medida (AIP AMDT 1/2027 + SUP A107/2025, SASA; 1409 errores inyectados)
+
+| Modo | Detección |
+|---|---|
+| Tabla vs tabla (todos los campos) | 100 % |
+| Carta vs carta (altitud, FL, curso, distancia, fijo, frecuencia) | 100 % |
+| Carta vs tabla (altitud, FL, curso, distancia, fijo) | 100 % |
+| Consistencia interna: distancia ±1 NM y curso verdadero ±1° | 100 % |
+| Consistencia interna: distancia ±0,1 NM | 91 % (límite de la tolerancia de 0,06 NM) |
+| Consistencia interna: coordenada ±0,01" | 25 % (≈0,3 m: está por debajo de la resolución de distancias y cursos publicados) |
+
+**Límite de la medición:** la inyección altera el texto ya extraído del PDF. Prueba todo el análisis posterior, pero no la extracción de pdf.js en sí.
+
+## Tolerancias por defecto
+
+- Distancia: **0,06 NM**.
+- Curso verdadero: **0,2°**.
+
+Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la diferencia máxima entre lo publicado y lo calculado fue 0,050 NM y 0,1°. Ese valor coincide con el redondeo a 0,1 de lo publicado. La muestra es chica, así que hay que revisar las tolerancias cuando se sumen más procedimientos.
+
+## Limitaciones conocidas
+
+- No lee cartas escaneadas: el PDF tiene que tener texto.
+- Algunos rótulos (cursos y marcas de latitud y longitud en el SUP) usan fuentes sin mapeo de caracteres y salen ilegibles como texto. Se marcan como "Revisar" y solo se controlan en la superposición gráfica.
+- No verifica la simbología de altitudes (subrayado y sobrerrayado: "a", "a o por encima", "a o por debajo"). Hay que hacerlo a ojo.
+- La superposición gráfica corrige desplazamientos, pero no cambios de escala ni rotaciones.
+
+## Estructura
+
+```
+src/engine.js         motor (navegador y Node)
+web/index.html        página publicable (motor copiado entre marcadores)
+cli/compare.js        comparación A vs B por línea de comandos
+cli/report.js         reporte HTML
+test/                 regresión, inyección de errores y prueba web
+scripts/build-web.js  copia el motor dentro de la página
+```
+
+## Pendiente
+
+- Subir a GitHub y correr las pruebas en CI. Para eso hay que decidir si los PDF de prueba se versionan.
+- Ampliar el corpus: IAC de otros aeródromos, más STAR y WAC.
+- Detectar subrayado y sobrerrayado de altitudes a partir del dibujo vectorial.

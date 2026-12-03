@@ -1,0 +1,29 @@
+{
+  "name": "comparador-cartas-aip",
+  "version": "0.2.0",
+  "description": "Comparador de cartas y tablas de codificación de la AIP Argentina (carta vs carta, tabla vs tabla, carta vs tabla).",
+  "main": "src/engine.js",
+  "directories": {
+    "test": "test"
+  },
+  "scripts": {
+    "test": "node --test test/regression.test.js",
+    "test:mutation": "MIN_RECALL=0.95 node test/mutation.js",
+    "test:web": "node test/web.e2e.js",
+    "build": "node scripts/build-web.js",
+    "compare": "node cli/compare.js"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "pdfjs-dist": "3.11.174",
+    "pngjs": "7.0.0"
+  },
+  "devDependencies": {
+    "jspdf": "2.5.1",
+    "jspdf-autotable": "3.8.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  }
+}
