@@ -62,6 +62,15 @@ test('hallazgos conocidos (reales) en AIP vs SUP', { skip: !have }, async () => 
   has(f => f.field === 'Especificación de navegación' && f.expected === 'RNAV 1 OR RNP 1' && f.found === 'RNAV 1 O RNP 1', 'MUBOK 2G: "or" vs "o"');
   has(f => f.ref === 'JUJ' && f.field === 'Coordenadas' && f.status === 'DIFERENCIA', 'JUJ con coordenadas distintas entre SID (AIP) y STAR (SUP)');
   has(f => f.expected === '127.75' && f.found === '127.65', 'ATIS 127.75 (AIP) vs 127.65 (SUP)');
+  // la leyenda (abreviada en A, bilingüe en B) tiene que aparecer como UN bloque en las 4 cartas comparadas
+  // (antes salía partida en renglones mal emparejados y en MUBOK 2G no se reconocía)
+  for (const s of r.sections.filter(s => s.mode === 'cc')) {
+    assert.ok(s.findings.some(f => f.field === 'Bloque' && f.status === 'DIFERENCIA' && f.expected.includes('BRG: MAG.') && f.found.includes('MARCACIONES: MAGNÉTICAS') && f.found.includes('AND HEIGHTS: FEET')), 'leyenda en bloque: ' + s.title);
+    assert.ok(!s.findings.some(f => f.field === 'Texto' && /BRG: MAG|MARCACIONES|BEARINGS/.test(f.expected + f.found)), 'renglones sueltos de la leyenda: ' + s.title);
+  }
+  // mismo valor con distinta resolución: Revisar, no Diferencia
+  has(f => f.field === 'Resolución' && f.expected === '245108.2S 0652902.1W' && f.found === '245108.16S 0652902.14W' && f.status === 'REVISAR', 'VOR SAL con distinta resolución');
+  has(f => f.field === 'Resolución' && f.expected === '254522.0S' && f.found === '254522.00S', 'PONPI con distinta resolución');
   // la consistencia interna de todas las tablas reales debe dar limpia con las tolerancias por defecto
   const cons = r.sections.filter(s => s.mode === 'cons').flatMap(s => s.findings).filter(f => f.status !== 'OK');
   assert.deepStrictEqual(cons, [], 'falsos positivos de consistencia');

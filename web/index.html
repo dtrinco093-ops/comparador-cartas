@@ -727,6 +727,50 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return out;
   }
 
+
+  // Agrupa rótulos sin pareja de A y de B: enlace simple entre renglones a < LINK (coordenadas normalizadas),
+  // y después une un grupo de A con uno de B si sus cajas están a < NEAR (la misma leyenda movida un poco).
+  function textBlocks(RA, RB, LINK = 0.03, NEAR = 0.07) {
+    const P = RA.map(r => ({ r, s: 'A' })).concat(RB.map(r => ({ r, s: 'B' })));
+    const par = P.map((_, i) => i), f = i => (par[i] === i ? i : (par[i] = f(par[i])));
+    for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++)
+      if (P[i].s === P[j].s && Math.hypot(P[i].r.nx - P[j].r.nx, P[i].r.ny - P[j].r.ny) < LINK) par[f(j)] = f(i);
+    const box = idx => { const xs = idx.map(i => P[i].r.nx), ys = idx.map(i => P[i].r.ny); return { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) }; };
+    const gap = (a, b) => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
+    const G = new Map(); P.forEach((_, i) => { const r = f(i); if (!G.has(r)) G.set(r, []); G.get(r).push(i); });
+    const gs = [...G.values()].map(idx => ({ idx, side: P[idx[0]].s, b: box(idx) }));
+    // emparejar grupos A con grupos B por cercanía (el más cercano primero)
+    const cand = [];
+    gs.forEach((a, i) => gs.forEach((b, j) => { if (a.side === 'A' && b.side === 'B') { const d = gap(a.b, b.b); if (d < NEAR) cand.push({ i, j, d }); } }));
+    cand.sort((x, y) => x.d - y.d);
+    const took = new Set(), out = [];
+    for (const c of cand) { if (took.has(c.i) || took.has(c.j)) continue; took.add(c.i); took.add(c.j); out.push([gs[c.i], gs[c.j]]); }
+    gs.forEach((g, i) => { if (!took.has(i)) out.push([g]); });
+    const ord = (p, q) => (Math.abs(p.ny - q.ny) > 0.004 ? p.ny - q.ny : p.nx - q.nx);
+    return out.map(list => ({
+      A: list.filter(g => g.side === 'A').flatMap(g => g.idx.map(i => P[i].r)).sort(ord),
+      B: list.filter(g => g.side === 'B').flatMap(g => g.idx.map(i => P[i].r)).sort(ord),
+    }));
+  }
+
+
+  // ¿a y b son el mismo valor con distinta resolución? Mismo "esqueleto" no numérico y cada número
+  // del más preciso, redondeado a los decimales del otro, da igual. Ej.: "245108.16S" ≈ "245108.2S".
+  function sameAtResolution(a, b) {
+    if (a === b) return false;
+    const re = /\d+(?:\.\d+)?/g, sk = s => s.replace(re, '#').replace(/\s+/g, '');
+    if (sk(a) !== sk(b)) return false;
+    const na = a.match(re) || [], nb = b.match(re) || [];
+    if (!na.length || na.length !== nb.length) return false;
+    const dec = x => (x.split('.')[1] || '').length;
+    return na.every((x, i) => {
+      const y = nb[i], dx = dec(x), dy = dec(y);
+      if (Math.floor(+x) !== Math.floor(+y) && Math.round(+x) !== Math.round(+y) && dx === dy) return false;
+      const d = Math.min(dx, dy);
+      return (+x).toFixed(d) === (+y).toFixed(d) && (dx !== dy || x === y);
+    });
+  }
+
   /* --- Carta vs carta (texto) --- */
   function compareChartsText(pA, pB, opt) {
     const out = [];
@@ -738,7 +782,11 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const A1 = pA.runs.filter(r => !skip(r)).map(r => norm(pA, r)), B1 = pB.runs.filter(r => !skip(r)).map(r => norm(pB, r));
     const illA = A1.filter(r => illegible(r.s)), illB = B1.filter(r => illegible(r.s));
     const A0 = A1.filter(r => !illegible(r.s)), B0 = B1.filter(r => !illegible(r.s));
-    const nearIll = (r, list) => list.find(q => Math.hypot(r.nx - q.nx, r.ny - q.ny) < opt.chartPosTol * 1.5);
+    const near2 = (r, q) => Math.hypot(r.nx - q.nx, r.ny - q.ny) < opt.chartPosTol * 1.5;
+    // Solo cuentan los ilegibles SIN pareja en el otro archivo: si los dos tienen el mismo ilegible ahí,
+    // no explica la falta de un rótulo legible (antes un cambio real junto a un ilegible quedaba en Revisar).
+    const illAu = illA.filter(a => !illB.some(b => near2(a, b))), illBu = illB.filter(b => !illA.some(a => near2(a, b)));
+    const nearIll = (r, list) => list.find(q => near2(r, q));
     const fA = A0.filter(inFrame).map(r => r.s).join(' · '), fB = B0.filter(inFrame).map(r => r.s).join(' · ');
     if (fA !== fB) out.push(F({ kind: 'Carta vs carta', ref: 'Encabezado / pie', field: 'Datos de edición', expected: fA || '—', found: fB || '—', status: 'REVISAR', note: 'Esperable si las cartas vienen de publicaciones distintas (AIP, AMDT, SUP)', page: pA.num, side: 'A' }));
     const A = A0.filter(r => !inFrame(r)), B = B0.filter(r => !inFrame(r));
@@ -753,19 +801,45 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const usedB2 = new Set(), moved = new Set();
     unA.forEach((a, ia) => {
       const i = unB.findIndex((b, k) => !usedB2.has(k) && b.t === a.t);
-      if (i >= 0) { usedB2.add(i); moved.add(ia); out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Posición', expected: a.s, found: unB[i].s, status: 'REVISAR', note: 'Mismo texto en otra posición (desplazado)', pos: a, posB: unB[i], page: pA.num, pageB: pB.num, side: 'A' })); }
+      if (i >= 0) { usedB2.add(i); moved.add(ia); out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Posición', expected: a.s, found: unB[i].s, status: 'REVISAR', minor: true, note: 'Mismo texto en otra posición: cambio de ubicación (en general menor)', pos: a, posB: unB[i], page: pA.num, pageB: pB.num, side: 'A' })); }
     });
-    for (const a of unA.filter((_, ia) => !moved.has(ia))) {
+    // Mismo valor publicado con otra resolución (245108.2S vs 245108.16S, 254522.0S vs 254522.00S):
+    // no es un error de dato, pero se informa para revisar (cerca = misma posición; lejos = además desplazado).
+    unA.forEach((a, ia) => {
+      if (moved.has(ia)) return;
       let bi = -1, bd = 1e9;
-      unB.forEach((b, i) => { if (usedB2.has(i)) return; const d = Math.hypot(a.nx - b.nx, a.ny - b.ny) + (Math.abs(angDiff(a.ang, b.ang)) > 10 ? 1 : 0); if (d < bd) { bd = d; bi = i; } });
-      if (bi >= 0 && bd < tol * 1.5) {
-        usedB2.add(bi); const b = unB[bi];
-        out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: a.s, found: b.s, status: 'DIFERENCIA', note: 'Texto cambiado en la misma posición', pos: a, posB: b, page: pA.num, pageB: pB.num, side: 'A' }));
-      } else if (nearIll(a, illB)) out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: a.s, found: '(ilegible en B)', status: 'REVISAR', note: 'En esa posición B tiene un rótulo con fuente no legible como texto: verificar en la superposición', pos: a, page: pA.num, side: 'A' }));
-      else out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: a.s, found: '—', status: 'DIFERENCIA', note: 'Texto presente solo en A (o desplazado)', pos: a, page: pA.num, side: 'A' }));
+      unB.forEach((b, k) => { if (usedB2.has(k) || !sameAtResolution(a.s, b.s)) return; const d = Math.hypot(a.nx - b.nx, a.ny - b.ny); if (d < bd) { bd = d; bi = k; } });
+      if (bi < 0 || bd > 0.15) return;
+      usedB2.add(bi); moved.add(ia);
+      out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Resolución', expected: a.s, found: unB[bi].s, status: 'REVISAR', minor: bd >= tol * 1.5,
+        note: 'Mismo valor con distinta cantidad de decimales (el más preciso redondea al otro)' + (bd >= tol * 1.5 ? '; además cambió de ubicación' : ''), pos: a, posB: unB[bi], page: pA.num, pageB: pB.num, side: 'A' }));
+    });
+    // Restos sin pareja (los ilegibles se resuelven después, solo si no hay contraparte legible)
+    const keepA = unA.filter((_, ia) => !moved.has(ia)), keepB = unB.filter((_, i) => !usedB2.has(i));
+    // Agrupación en bloques: renglones cercanos que cambiaron (p.ej. una leyenda completa)
+    // se informan como UN hallazgo con el texto entero de A y de B, en vez de renglones sueltos mal emparejados.
+    for (const g of textBlocks(keepA, keepB)) {
+      const As = g.A, Bs = g.B;
+      const posOf = r => r.side === 'B' ? { x: r.nx * pA.W, y: r.ny * pA.H } : r;
+      const txt = L => L.length ? L.map(r => r.s).join(' / ') : '—';
+      if (As.length + Bs.length >= 3 || As.length >= 2 || Bs.length >= 2) {
+        out.push(F({ kind: 'Carta vs carta', ref: 'Bloque de texto', field: 'Bloque', expected: txt(As), found: txt(Bs), status: 'DIFERENCIA',
+          note: `Bloque de texto distinto: ${As.length} renglón(es) en A, ${Bs.length} en B` + (As.length && Bs.length ? '' : As.length ? ' (falta en B)' : ' (nuevo en B)'),
+          pos: As[0] || posOf({ ...Bs[0], side: 'B' }), posB: Bs[0], page: pA.num, pageB: pB.num, side: As.length ? 'A' : 'B' }));
+      } else if (As.length && Bs.length) {
+        out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: As[0].s, found: Bs[0].s, status: 'DIFERENCIA', note: 'Texto cambiado en la misma posición', pos: As[0], posB: Bs[0], page: pA.num, pageB: pB.num, side: 'A' }));
+      } else if (As.length && nearIll(As[0], illBu)) {
+        out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: As[0].s, found: '(ilegible en B)', status: 'REVISAR', note: 'En esa posición B tiene un rótulo con fuente no legible como texto: verificar en la superposición', pos: As[0], page: pA.num, side: 'A' }));
+      } else if (Bs.length && !As.length && nearIll(Bs[0], illAu)) {
+        const b = Bs[0];
+        out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: '(ilegible en A)', found: b.s, status: 'REVISAR', note: 'En esa posición A tiene un rótulo con fuente no legible como texto: verificar en la superposición', pos: { x: b.nx * pA.W, y: b.ny * pA.H }, posB: b, pageB: pB.num, side: 'B' }));
+      } else if (As.length) {
+        out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: As[0].s, found: '—', status: 'DIFERENCIA', note: 'Texto presente solo en A (o desplazado)', pos: As[0], page: pA.num, side: 'A' }));
+      } else {
+        const b = Bs[0];
+        out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: '—', found: b.s, status: 'DIFERENCIA', note: 'Texto presente solo en B (o desplazado)', pos: { x: b.nx * pA.W, y: b.ny * pA.H }, posB: b, pageB: pB.num, side: 'B' }));
+      }
     }
-    unB.forEach((b, i) => { if (!usedB2.has(i) && nearIll(b, illA)) { usedB2.add(i); out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: '(ilegible en A)', found: b.s, status: 'REVISAR', note: 'En esa posición A tiene un rótulo con fuente no legible como texto: verificar en la superposición', pos: { x: b.nx * pA.W, y: b.ny * pA.H }, posB: b, pageB: pB.num, side: 'B' })); } });
-    unB.forEach((b, i) => { if (!usedB2.has(i)) out.push(F({ kind: 'Carta vs carta', ref: 'Rótulo', field: 'Texto', expected: '—', found: b.s, status: 'DIFERENCIA', note: 'Texto presente solo en B (o desplazado)', pos: { x: b.nx * pA.W, y: b.ny * pA.H }, posB: b, pageB: pB.num, side: 'B' })); });
     out.push(F({ kind: 'Carta vs carta', ref: 'Resumen', field: 'Rótulos de A iguales en B', expected: String(A.length), found: `${A.length - unA.length} de ${A.length}`, status: unA.length || unB.length ? 'REVISAR' : 'OK', note: `${unA.length} solo en A o cambiados · ${unB.length} solo en B o cambiados` }));
     if (illA.length || illB.length) out.push(F({ kind: 'Carta vs carta', ref: 'Resumen', field: 'Rótulos no legibles como texto', expected: `A: ${illA.length}`, found: `B: ${illB.length}`, status: 'REVISAR', note: 'Fuente sin mapeo de caracteres (típico de cursos y marcas de lat/long exportados de MicroStation). Esos rótulos solo se controlan en la superposición gráfica.' }));
     return out;
@@ -1016,7 +1090,7 @@ $('go').addEventListener('click', async () => {
       }
       const order = { DIFERENCIA: 0, 'NO ENCONTRADO': 1, REVISAR: 2, OK: 3 };
       fs.forEach(f => f.status = f.status || 'OK');
-      fs.sort((x, y) => order[x.status] - order[y.status]);
+      fs.sort((x, y) => order[x.status] - order[y.status] || (x.minor ? 1 : 0) - (y.minor ? 1 : 0));
       fs.forEach((f, k) => f.n = k + 1);
       res.findings = fs; R.push(res);
     }

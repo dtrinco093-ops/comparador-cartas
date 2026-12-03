@@ -42,7 +42,8 @@ function raster(file, num, width, tmp) {
 }
 
 const ORDER = { DIFERENCIA: 0, 'NO ENCONTRADO': 1, REVISAR: 2, OK: 3 };
-const sortF = fs => fs.map(f => ({ status: 'OK', ...f })).sort((a, b) => ORDER[a.status] - ORDER[b.status]);
+// estado primero; dentro de cada estado, los cambios menores (p.ej. rótulos desplazados) al final
+const sortF = fs => fs.map(f => ({ status: 'OK', ...f })).sort((a, b) => ORDER[a.status] - ORDER[b.status] || (a.minor ? 1 : 0) - (b.minor ? 1 : 0));
 
 async function run(o) {
   const A = await load(o.files[0]), B = await load(o.files[1]);
