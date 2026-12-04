@@ -92,7 +92,7 @@ async function run(o) {
       const WD = 1000, rA = raster(A.file, pa.num, WD, tmp), rB = raster(B.file, pb.num, WD, tmp);
       const v = E.pixelDiff(rA, rB, WD / pa.W);
       if (v.warn) f.unshift({ kind: 'Carta vs carta', ref: 'Gráfico', field: 'Superposición', expected: '—', found: v.warn, status: 'REVISAR', note: 'Comprobá que se esté comparando la misma carta' });
-      f.push(...E.drawingFindings(v.boxes));
+      f.push(...E.drawingFindings(v.boxes, v.symbols, { runsA: pa.runs, runsB: pb.runs }));
       sec.ratio = v.ratio;
       vis = { rA, v };
     }

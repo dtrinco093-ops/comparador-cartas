@@ -6,7 +6,7 @@ Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal 
 |---|---|
 | **Todo** | Todo lo de abajo de una vez, entre un archivo A (referencia) y un archivo B (a controlar) |
 | Tabla vs tabla | Fila por fila: fijo, coordenadas, path terminator, fly-over, distancia, cursos, viraje, altitud, velocidad, especificación de navegación y RNP |
-| Carta vs carta | Rótulos cambiados, faltantes o desplazados, más una superposición gráfica (magenta = solo en A, azul = solo en B, verde = relleno o color distinto) |
+| Carta vs carta | Rótulos cambiados, faltantes o desplazados, símbolos de puntos significativos (GEN 2.3) que faltan o cambian de tipo, más una superposición gráfica (magenta = solo en A, azul = solo en B, verde = relleno o color distinto) |
 | Márgenes | Encabezado, pie y textos de borde, campo por campo: publicación, página AIP, edición, fecha de vigencia, fecha de diseño, notas de cambio (es/en), criterio y área de diseño. Entre archivos (cartas y tablas) y dentro de cada archivo |
 | Carta vs tabla | Fijos, cursos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla |
 | Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84) y variación magnética del procedimiento |
@@ -100,6 +100,43 @@ La superposición de trazo solo mira tinta oscura (gris < 140). Los rellenos de 
 
 Medido en SASA (AIP vs SUP A107/2025): pista opaca vs transparente en la STAR y en las 4 SID, hidrografía quitada en la STAR (35 zonas), y grilla urbana y curva de nivel distintas. Revisé a ojo cada zona y ninguna fue falso positivo. **Límite:** el nombre del color es aproximado y la causa ("posible hidrografía", "posible relleno de pista") es una pista, no una certeza.
 
+## Simbología de puntos significativos (GEN 2.3)
+
+El motor reconoce los símbolos de la tabla "Funcionalidad de puntos significativos" de la AIP GEN 2.3 y avisa cuando un punto tiene símbolo en un archivo y no en el otro, o cuando cambia de tipo (abierto ↔ lleno = facultativo ↔ obligatorio; con o sin círculo = de paso ↔ de sobrevuelo).
+
+**Por qué hacía falta:** la capa de trazo tolera 2 px de corrimiento. Si en B el rayado de la senda de planeo pasa por donde estaba el FAF, esa tinta "tapa" el símbolo faltante y no se marcaba nada.
+
+**Cómo funciona:**
+
+1. Se suaviza la tinta de A y de B (con el mismo alineamiento por tramos de la superposición) y se buscan las celdas donde difieren. También el centroide de esa diferencia, que cae en el centro del símbolo aunque el centro esté vacío (como en la estrella abierta).
+2. En cada candidato se busca el mejor símbolo del catálogo por correlación normalizada: 17 plantillas, a 3 escalas, con un margen de papel alrededor para distinguir "con círculo" de "sin círculo".
+3. Se pregunta al otro archivo si tiene ese mismo símbolo en el mismo lugar. Si no lo tiene, sale como "falta" o "cambia a…".
+4. El nombre del punto es el fijo más cercano (a menos de 26 pt) y el rol si lo hay: `SA512`, `(FAP)`.
+5. En la imagen de diferencias, el símbolo se pinta en magenta (solo en A) o en azul (solo en B).
+
+| Símbolo | Plantilla | Estado si falta o cambia |
+|---|---|---|
+| WPT de paso facultativo / obligatorio (estrella abierta / llena) | medida en la STAR y en la SUP | Diferencia |
+| Triángulo lleno (notificación obligatoria / INT) | medida en la STAR (ILPAR) | Diferencia |
+| VOR/DME obligatorio (hexágono lleno en rectángulo) | medida en la STAR (JUJ) | Diferencia |
+| FAF / FAP | medido en la ILS Z RWY 02 de la SUP | Diferencia |
+| WPT de sobrevuelo, triángulo abierto y en círculo, VOR, VOR/DME facultativo, DME, NDB, ATS/MET | dibujada desde la notación de GEN 2.3, sin muestra real | Revisar |
+
+**Medido:**
+
+- FAF quitado del PDF real de la ILS Z RWY 02: se detecta en la CLI y en la web.
+- FAF borrado con el rayado de la senda siguiendo por encima, como en el caso reportado: se detecta.
+- Estrella abierta reemplazada por estrella llena: se detecta como cambio de tipo.
+- Estrella borrada: se detecta.
+- En los pares reales AIP vs SUP (4 SID y la STAR), y en 9 cartas comparadas contra sí mismas: ningún símbolo falso.
+- Costo: unos 2 a 3 s más por carta.
+
+**Límites:**
+
+- TACAN, VORTAC y COP no están en el catálogo. Si cambian, los ve solo la capa de trazo, como "Dibujo".
+- Las plantillas sin muestra real pueden no reconocer el símbolo si en las cartas está dibujado con otras proporciones. Para calibrarlas hace falta una carta que tenga ese símbolo.
+- Un símbolo que cambia de tamaño más de ±14 % o que está rotado no se reconoce.
+
 ## Variante con la línea visual de EANA (uso interno)
 
 `npm run build` también genera `web/eana.html`: la misma página con la paleta (#0072BB / #36BBED) y las tipografías (Encode Sans, Roboto) del sitio público de EANA. Los estilos están en `web/tema-eana.css`. La lógica es la misma, así que la prueba web se puede correr contra esta versión:
@@ -143,6 +180,7 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 - No lee cartas escaneadas: el PDF tiene que tener texto.
 - Algunos rótulos (cursos y marcas de latitud y longitud en el SUP) usan fuentes sin mapeo de caracteres y salen ilegibles como texto. Se marcan como "Revisar" y solo se controlan en la superposición gráfica.
 - No verifica la simbología de altitudes (subrayado y sobrerrayado: "a", "a o por encima", "a o por debajo"). Hay que hacerlo a ojo.
+- La simbología de puntos significativos tiene los límites detallados arriba (TACAN, VORTAC y COP fuera del catálogo; plantillas sin muestra real en Revisar).
 - La superposición gráfica corrige desplazamientos, pero no cambios de escala ni rotaciones.
 - En el SUP los textos verticales del margen se extraen sin espacios ("DISEÑOEANA-NAVEGACIÓN…"). Se comparan sin espacios, así que no da falsas diferencias, pero se muestran así.
 - La capa de color no detecta cambios de tono menores a 8/255 ni rasgos de menos de ~12 píxeles por celda de 20×20 a la escala de comparación (1000 px de ancho).
@@ -164,3 +202,4 @@ scripts/build-web.js  copia el motor dentro de la página
 - Subir a GitHub y correr las pruebas en CI. Para eso hay que decidir si los PDF de prueba se versionan.
 - Ampliar el corpus: IAC de otros aeródromos, más STAR y WAC.
 - Detectar subrayado y sobrerrayado de altitudes a partir del dibujo vectorial.
+- Calibrar las plantillas de símbolos sin muestra real (VOR, NDB, DME, sobrevuelo) con cartas que los tengan, y sumar TACAN, VORTAC y COP.

@@ -292,7 +292,8 @@
           const da = a.disenioFecha, db = b.disenioFecha;
           if (da && db && da === db) { out.push(F({ ...base, status: 'OK' })); continue; }
           const why = !va ? 'A no tiene fecha de diseño' : !vb ? 'B no tiene fecha de diseño' : !da && !db ? 'Ninguno indica fecha' : !da ? 'Falta la fecha de diseño en A' : !db ? 'Falta la fecha de diseño en B' : `Fecha de diseño distinta (${da} vs ${db}): esperable solo si hubo rediseño`;
-          out.push(F({ ...base, status: !da || !db ? 'DIFERENCIA' : 'REVISAR', note: why }));
+          // sin fecha en ninguna de las dos no es una diferencia entre A y B (la falta se informa en "Márgenes de cada archivo")
+          out.push(F({ ...base, status: !da && !db ? 'REVISAR' : !da || !db ? 'DIFERENCIA' : 'REVISAR', note: why }));
           continue;
         }
         if (nrm(va) === nrm(vb)) { out.push(F({ ...base, status: 'OK' })); continue; }
@@ -811,10 +812,13 @@
     : /relieve/.test(k) ? 'Posible cambio en el sombreado de relieve o en la curva de nivel.' : 'Cambio de color o de relleno.';
   /* Hallazgos de la superposición: una fila por zona de trazo y, para color, una fila por tipo de cambio
      (agrupa todas las zonas con el mismo par de colores: p.ej. toda la hidrografía quitada sale en una fila). */
-  function drawingFindings(boxes) {
-    const out = [], groups = new Map();
+  function drawingFindings(boxes, symbols, ctx) {
+    const out = symbolFindings(symbols || [], ctx), groups = new Map();
+    // una zona de trazo chica que solo contiene un símbolo ya informado no se repite como "Dibujo"
+    const isSym = bx => bx.w <= 30 && bx.h <= 30 && out.some(f => f.pos.x >= bx.x - 2 && f.pos.x <= bx.x + bx.w + 2 && f.pos.y >= bx.y - 2 && f.pos.y <= bx.y + bx.h + 2);
     boxes.forEach((bx, k) => {
-      if (bx.kind !== 'color') { out.push({ kind: 'Carta vs carta', ref: 'Zona gráfica ' + (k + 1), field: 'Dibujo', expected: '—', found: bx.frac + ' % de píxeles distintos', status: 'REVISAR', note: 'Diferencia de trazo o símbolo (ver superposición: magenta = solo en A, azul = solo en B)', pos: { x: bx.cx, y: bx.cy }, box: bx }); return; }
+      if (bx.kind !== 'color') {
+        if (isSym(bx)) return; out.push({ kind: 'Carta vs carta', ref: 'Zona gráfica ' + (k + 1), field: 'Dibujo', expected: '—', found: bx.frac + ' % de píxeles distintos', status: 'REVISAR', note: 'Diferencia de trazo o símbolo (ver superposición: magenta = solo en A, azul = solo en B)', pos: { x: bx.cx, y: bx.cy }, box: bx }); return; }
       if (!groups.has(bx.change)) groups.set(bx.change, []);
       groups.get(bx.change).push(bx);
     });
@@ -827,6 +831,191 @@
         status: hidro ? 'DIFERENCIA' : 'REVISAR', note: `${hidro ? `Hidrografía (ríos, espejos de agua) ${/celeste/.test(ca) ? 'presente en A y ausente en B' : 'presente en B y ausente en A'}.` : COLOR_HINT(chg)} ${n} píx. en ${zs.length} zona${zs.length > 1 ? 's' : ''}; en la superposición, en verde.`, pos: { x: big.cx, y: big.cy }, box: big, zones: zs });
     }
     return out;
+  }
+  /* ---------- Simbología de puntos significativos (AIP GEN 2.3) ----------
+     Catálogo de símbolos dibujado con la geometría medida en las cartas de SASA (estrella de 4 puntas: círculo
+     r 3,1 pt + puntas a 5 pt; FAF: cuatro lóbulos en diagonal; VOR/DME: rectángulo 9,3 x 7,7 con hexágono) y,
+     para los que no hay muestra, con la notación de la tabla "Funcionalidad de puntos significativos":
+     abierto = facultativo, lleno = obligatorio, con círculo = sobrevuelo. real = 1 si se calibró con una carta.
+     Se buscan por correlación normalizada sobre la tinta (negro = 1, papel y rellenos claros = 0). */
+  const SYM_W = 0.45;
+  const segD = (x, y, a, b) => { const vx = b[0] - a[0], vy = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / (vx * vx + vy * vy))); return Math.hypot(x - a[0] - t * vx, y - a[1] - t * vy); };
+  const inPoly = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
+  const polyD = (x, y, P) => { let d = 1e9; for (let i = 0, j = P.length - 1; i < P.length; j = i++) d = Math.min(d, segD(x, y, P[j], P[i])); return d; };
+  const sRing = r => (x, y) => Math.abs(Math.hypot(x, y) - r) <= SYM_W / 2;
+  const sDisc = r => (x, y) => Math.hypot(x, y) <= r;
+  const sFill = P => (x, y) => inPoly(x, y, P);
+  const sLine = P => (x, y) => polyD(x, y, P) <= SYM_W / 2;
+  const sAny = (...f) => (x, y) => f.some(g => g(x, y));
+  const SPIKES = [[0, -1], [1, 0], [0, 1], [-1, 0]].map(([ux, uy]) => [[5 * ux, 5 * uy], [2.7 * ux - 1.55 * uy, 2.7 * uy + 1.55 * ux], [2.7 * ux + 1.55 * uy, 2.7 * uy - 1.55 * ux]]);
+  const STAR_OPEN = sAny(sRing(3.1), ...SPIKES.map(([t, a, b]) => (x, y) => Math.hypot(x, y) > 3.1 && Math.min(segD(x, y, t, a), segD(x, y, t, b)) <= SYM_W / 2));
+  const STAR_FULL = sAny(sDisc(3.1), ...SPIKES.map(sFill));
+  const TRI = [[0, -2.9], [2.5, 1.45], [-2.5, 1.45]];
+  const HEX = [[-4.55, 0], [-2.28, -3.85], [2.28, -3.85], [4.55, 0], [2.28, 3.85], [-2.28, 3.85]];
+  const RECT = [[-4.65, -3.85], [4.65, -3.85], [4.65, 3.85], [-4.65, 3.85]];
+  const SQ = [[-3.85, -3.85], [3.85, -3.85], [3.85, 3.85], [-3.85, 3.85]];
+  const FAF = (x, y) => { if (Math.hypot(x, y) <= 0.55) return true; const a = (Math.abs(x) + Math.abs(y)) / Math.SQRT2, p = Math.abs(Math.abs(x) - Math.abs(y)) / Math.SQRT2; return a <= 4.1 && p <= (a < 1.8 ? 0.28 : 0.28 + (a - 1.8) / 2.3 * 1.04); };
+  const NDB = c => (x, y) => { const r = Math.hypot(x, y); if (c && r <= 1) return true; if (r < 1.6 || r > 4.4) return false; const k = Math.round((r - 1.6) / 0.7); return Math.abs(r - 1.6 - k * 0.7) < 0.22 && Math.abs(((Math.atan2(y, x) * r) % 0.7 + 0.7) % 0.7 - 0.35) < 0.22; };
+  // [id, nombre GEN 2.3, forma, radio (pt), calibrado con carta real]
+  const SYMBOLS = [
+    ['WPT_PASO_F', 'WPT de paso facultativo (fly-by, estrella abierta)', STAR_OPEN, 5.2, 1],
+    ['WPT_PASO_O', 'WPT de paso obligatorio (fly-by, estrella llena)', STAR_FULL, 5.2, 1],
+    ['WPT_SOBRE_F', 'WPT de sobrevuelo facultativo (fly-over, estrella abierta en círculo)', sAny(STAR_OPEN, sRing(5.3)), 5.6, 0],
+    ['WPT_SOBRE_O', 'WPT de sobrevuelo obligatorio (fly-over, estrella llena en círculo)', sAny(STAR_FULL, sRing(5.3)), 5.6, 0],
+    ['TRI_F', 'Notificación facultativa / INT (triángulo abierto)', sLine(TRI), 3.2, 0],
+    ['TRI_O', 'Notificación obligatoria / INT (triángulo lleno)', sFill(TRI), 3.2, 1],
+    ['TRI_SOBRE_F', 'Notificación facultativa de sobrevuelo (triángulo abierto en círculo)', sAny(sLine(TRI), sRing(4.4)), 4.7, 0],
+    ['TRI_SOBRE_O', 'Notificación obligatoria de sobrevuelo (triángulo lleno en círculo)', sAny(sFill(TRI), sRing(4.4)), 4.7, 0],
+    ['VOR_F', 'VOR facultativo (hexágono abierto)', sAny(sLine(HEX), sDisc(0.7)), 4.8, 0],
+    ['VOR_O', 'VOR obligatorio (hexágono lleno)', sFill(HEX), 4.8, 0],
+    ['VORDME_F', 'VOR/DME facultativo (hexágono abierto en rectángulo)', sAny(sLine(RECT), sLine(HEX), sDisc(0.7)), 5, 0],
+    ['VORDME_O', 'VOR/DME obligatorio (hexágono lleno en rectángulo)', sAny(sLine(RECT), sFill(HEX)), 5, 1],
+    ['DME', 'DME (cuadrado con punto)', sAny(sLine(SQ), sDisc(0.7)), 4.1, 0],
+    ['NDB_F', 'NDB facultativo (círculos de puntos)', NDB(false), 4.6, 0],
+    ['NDB_O', 'NDB obligatorio (círculos de puntos con centro lleno)', NDB(true), 4.6, 0],
+    ['FAF', 'FAF / FAP (punto de referencia de aproximación final)', FAF, 3.9, 1],
+    ['ATS_MET', 'Notificación ATS/MET obligatoria (triángulo lleno en cuadrado)', sAny(sLine(SQ), sFill(TRI)), 4.1, 0]
+  ];
+  // umbral de correlación para dar un símbolo por reconocido (el FAF y la estrella abierta tienen más trazos
+  // finos y quedan más bajos aun siendo idénticos; las flechas de rumbo llegan a ~0,73 contra el triángulo)
+  const SYM_MIN = { FAF: 0.7, WPT_PASO_F: 0.72 }, symThr = id => SYM_MIN[id] || 0.8, SYM_SAME = 0.55;
+  const tplCache = new Map();
+  function symTemplates(sc) {
+    const key = sc.toFixed(3);
+    if (tplCache.has(key)) return tplCache.get(key);
+    const out = [];
+    for (const [id, label, f, ext, real] of SYMBOLS) for (const s of [0.88, 1, 1.14]) {
+      const R = Math.ceil((ext * s + 1.3) * sc), n = 2 * R + 1, cov = new Float32Array(n * n), v = new Float32Array(n * n);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { let c = 0; for (let b = 0; b < 4; b++) for (let a = 0; a < 4; a++) if (f((i - R + (a + 0.5) / 4 - 0.5) / sc / s, (j - R + (b + 0.5) / 4 - 0.5) / sc / s)) c++; cov[j * n + i] = c / 16; }
+      let m = 0; for (const x of cov) m += x; m /= cov.length; let ss = 0; for (let k = 0; k < cov.length; k++) { v[k] = cov[k] - m; ss += v[k] * v[k]; }
+      out.push({ id, label, real, s, R, n, cov, v, norm: Math.sqrt(ss) });
+    }
+    tplCache.set(key, out);
+    return out;
+  }
+  function inkMap(data, w, h) {
+    const o = new Float32Array(w * h);
+    for (let k = 0; k < w * h; k++) { const g = 0.3 * data[4 * k] + 0.59 * data[4 * k + 1] + 0.11 * data[4 * k + 2]; o[k] = Math.max(0, Math.min(1, (190 - g) / 130)); }
+    return o;
+  }
+  function integ(I, w, h) {
+    const W = w + 1, S = new Float64Array(W * (h + 1)), Q = new Float64Array(W * (h + 1));
+    for (let y = 0; y < h; y++) { let a = 0, b = 0; for (let x = 0; x < w; x++) { const v = I[y * w + x]; a += v; b += v * v; S[(y + 1) * W + x + 1] = S[y * W + x + 1] + a; Q[(y + 1) * W + x + 1] = Q[y * W + x + 1] + b; } }
+    return { I, w, h, S, Q };
+  }
+  function ncc(M, cx, cy, T) {
+    const { I, w, h } = M, R = T.R, n = T.n, W = w + 1;
+    if (cx - R < 0 || cy - R < 0 || cx + R >= w || cy + R >= h) return -1;
+    const x0 = cx - R, y0 = cy - R, bx = A => A[(y0 + n) * W + x0 + n] - A[y0 * W + x0 + n] - A[(y0 + n) * W + x0] + A[y0 * W + x0];
+    const s = bx(M.S), va = bx(M.Q) - s * s / (n * n);
+    if (va < 0.5) return 0;
+    let st = 0;
+    for (let j = 0; j < n; j++) { const row = (y0 + j) * w + x0, tr = j * n; for (let i = 0; i < n; i++) st += I[row + i] * T.v[tr + i]; }
+    return st / (Math.sqrt(va) * T.norm);
+  }
+  // mejor símbolo alrededor de (cx,cy) px buscando ±rad px: pasada gruesa a escala 1 y se afinan las 3 mejores familias
+  function symClassify(M, cx, cy, TS, rad, only) {
+    const fam = new Map();
+    for (const T of TS) { if (only && T.id !== only) continue; if (!fam.has(T.id)) fam.set(T.id, []); fam.get(T.id).push(T); }
+    const coarse = [];
+    for (const [id, L] of fam) {
+      const T = L[1] || L[0]; let bt = { score: -1, x: cx, y: cy };
+      for (let dy = -rad; dy <= rad; dy += 2) for (let dx = -rad; dx <= rad; dx += 2) { const v = ncc(M, cx + dx, cy + dy, T); if (v > bt.score) bt = { score: v, x: cx + dx, y: cy + dy }; }
+      coarse.push({ id, L, ...bt });
+    }
+    coarse.sort((a, b) => b.score - a.score);
+    let best = { score: -1, x: cx, y: cy };
+    for (const c of coarse.slice(0, only ? 1 : 3)) {
+      if (!only && c.score < 0.45) break;
+      for (const T of c.L) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const v = ncc(M, c.x + dx, c.y + dy, T); if (v > best.score) best = { score: v, x: c.x + dx, y: c.y + dy, id: T.id, label: T.label, s: T.s, real: T.real }; }
+    }
+    return best;
+  }
+  /* Símbolos que cambian entre A y B. Candidatos: celdas donde la tinta suavizada difiere (no la máscara dilatada
+     de la capa de trazo: un FAF borrado debajo del rayado de la senda queda "tapado" por la tolerancia de 2 px)
+     y el centroide de esa diferencia (cae en el centro del símbolo aunque el centro esté vacío). En cada uno se
+     reconoce el símbolo de cada lado y se pregunta al otro lado si tiene el mismo en el mismo lugar. */
+  function symbolDiff(A, B, sc, align) {
+    const w = A.w, h = Math.min(A.h, B.h), hB = B.h, { T, tx, off } = align;
+    const IA = inkMap(A.data, w, A.h), IB0 = inkMap(B.data, B.w, hB), IB = new Float32Array(w * A.h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const q = off[Math.floor(y / T) * tx + Math.floor(x / T)], bx = x + q.dx, by = y + q.dy; IB[y * w + x] = bx < 0 || by < 0 || bx >= w || by >= hB ? 0 : IB0[by * w + bx]; }
+    const blur = (I, r) => {
+      const t = new Float32Array(w * h), u = new Float32Array(w * h), n = 2 * r + 1, cl = (v, m) => Math.min(m - 1, Math.max(0, v));
+      for (let y = 0; y < h; y++) { let s = 0; for (let x = -r; x <= r; x++) s += I[y * w + cl(x, w)]; for (let x = 0; x < w; x++) { t[y * w + x] = s / n; s += I[y * w + cl(x + r + 1, w)] - I[y * w + cl(x - r, w)]; } }
+      for (let x = 0; x < w; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[cl(y, h) * w + x]; for (let y = 0; y < h; y++) { u[y * w + x] = s / n; s += t[cl(y + r + 1, h) * w + x] - t[cl(y - r, h) * w + x]; } }
+      return u;
+    };
+    const r0 = Math.max(1, Math.round(0.9 * sc)), bA = blur(IA, r0), bB = blur(IB, r0);
+    const C = Math.max(4, Math.round(3 * sc)), gx = Math.ceil(w / C), gy = Math.ceil(h / C), hot = [];
+    for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) {
+      let m = 0, mx = 0, my = 0;
+      for (let y = j * C; y < Math.min(h, j * C + C); y++) for (let x = i * C; x < Math.min(w, i * C + C); x++) { const d = Math.abs(bA[y * w + x] - bB[y * w + x]); if (d > m) { m = d; mx = x; my = y; } }
+      if (m > 0.2) hot.push({ x: mx, y: my, d: m, i, j });
+    }
+    const cells = new Map(); for (const c of hot) cells.set(c.j * gx + c.i, c);
+    const cand = [], k6 = Math.ceil(6 * sc / C);
+    for (const c of hot) {
+      let sx = 0, sy = 0, sw = 0;
+      for (let j = c.j - k6; j <= c.j + k6; j++) for (let i = c.i - k6; i <= c.i + k6; i++) { const q = cells.get(j * gx + i); if (q && Math.hypot(q.x - c.x, q.y - c.y) <= 6 * sc) { sx += q.x * q.d; sy += q.y * q.d; sw += q.d; } }
+      cand.push({ x: Math.round(sx / sw), y: Math.round(sy / sw), d: c.d + 1 }, c);
+    }
+    cand.sort((p, q) => q.d - p.d);
+    const TS = symTemplates(sc), MA = integ(IA, w, h), MB = integ(IB, w, h), rad = Math.round(3 * sc), r15 = Math.round(1.5 * sc);
+    const G4 = 4 * sc, grid = new Map(), done = { A: [], B: [] }, out = [];
+    const close = (c, R) => { const i0 = Math.floor(c.x / G4), j0 = Math.floor(c.y / G4); for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) for (const p of grid.get(j * 1e5 + i) || []) if (Math.hypot(p.x - c.x, p.y - c.y) < R) return true; return false; };
+    for (const c of cand) {
+      if (c.y / h < 0.06 || c.y / h > 0.94 || close(c, (c.d > 1 ? 1.5 : 3) * sc)) continue;
+      const key = Math.floor(c.y / G4) * 1e5 + Math.floor(c.x / G4); if (!grid.has(key)) grid.set(key, []); grid.get(key).push(c);
+      const ca = symClassify(MA, c.x, c.y, TS, rad), cb = symClassify(MB, c.x, c.y, TS, rad);
+      for (const [s, Mo, side] of [[ca, MB, 'A'], [cb, MA, 'B']]) {
+        if (s.score < symThr(s.id) || done[side].some(p => Math.hypot(p.x - s.x, p.y - s.y) < 2.5 * sc)) continue;
+        done[side].push({ x: s.x, y: s.y });
+        const same = symClassify(Mo, s.x, s.y, TS, r15, s.id), alt = symClassify(Mo, s.x, s.y, TS, r15);
+        const changed = alt.id && alt.id !== s.id && alt.score >= 0.9 * symThr(alt.id) && (same.score < SYM_SAME || alt.score - same.score >= 0.12);
+        if (same.score >= SYM_SAME && !changed) continue;
+        if (out.some(f => Math.hypot(f.px - s.x, f.py - s.y) < 3 * sc && (f.to || changed))) continue;
+        out.push({ side, id: s.id, label: s.label, s: s.s, real: s.real, score: +s.score.toFixed(2), other: +same.score.toFixed(2),
+          to: changed ? alt.id : null, toLabel: changed ? alt.label : null, toS: changed ? alt.s : null, toScore: +alt.score.toFixed(2), px: s.x, py: s.y, x: s.x / sc, y: s.y / sc });
+      }
+    }
+    return out;
+  }
+  // pinta el símbolo en la superposición: magenta lo que está solo en A, azul lo que está solo en B
+  function paintSymbols(px, w, h, sc, syms) {
+    const TS = symTemplates(sc), get = (id, s) => TS.find(t => t.id === id && t.s === s);
+    for (const f of syms) {
+      const a = get(f.id, f.s), b = f.to ? get(f.to, f.toS) : null;
+      const [TA, TB] = f.side === 'A' ? [a, b] : [b, a];
+      const R = Math.max(TA ? TA.R : 0, TB ? TB.R : 0), at = (Tt, i, j) => { if (!Tt) return 0; const q = (j + Tt.R) * Tt.n + i + Tt.R; return Math.abs(i) <= Tt.R && Math.abs(j) <= Tt.R ? Tt.cov[q] : 0; };
+      for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) {
+        const x = f.px + i, y = f.py + j; if (x < 0 || y < 0 || x >= w || y >= h) continue;
+        const ia = at(TA, i, j) >= 0.5, ib = at(TB, i, j) >= 0.5, k = (y * w + x) * 4;
+        if (ia && !ib) { px[k] = 214; px[k + 1] = 20; px[k + 2] = 98; } else if (ib && !ia) { px[k] = 20; px[k + 1] = 96; px[k + 2] = 214; }
+      }
+    }
+  }
+  const SYM_FIX_RE = /^(?:[A-Z]{5}|[A-Z]{2}\d{3}|[A-Z]{3})$/, ROLE_RE = /^\((?:FAP|FAF|IAF|IF|MAPT|MAP|FACF|COP)\)$/i;
+  function symbolName(x, y, runs) {
+    let fix = null, role = null;
+    for (const r of runs || []) {
+      const s = r.s.trim(), d = Math.hypot(r.x - x, r.y - y);
+      if (d > 26) continue;
+      if (SYM_FIX_RE.test(s) && (!fix || d < fix.d)) fix = { s, d };
+      if (ROLE_RE.test(s) && (!role || d < role.d)) role = { s: s.toUpperCase(), d };
+    }
+    return [fix && fix.s, role && role.s].filter(Boolean).join(' ') || 'Símbolo sin rótulo';
+  }
+  function symbolFindings(syms, ctx = {}) {
+    return syms.map(f => {
+      const name = symbolName(f.x, f.y, f.side === 'A' ? ctx.runsA : ctx.runsB);
+      const [la, lb] = f.side === 'A' ? [f.label, f.to ? f.toLabel : 'sin símbolo'] : [f.to ? f.toLabel : 'sin símbolo', f.label];
+      const cal = f.real ? '' : ' (plantilla sin muestra real en las cartas: confirmá a ojo)';
+      const note = f.to ? `Cambió la simbología del punto (GEN 2.3): ${la} en A, ${lb} en B.${cal}`
+        : `${f.label} presente solo en ${f.side} (GEN 2.3); en ${f.side === 'A' ? 'B' : 'A'} no hay símbolo en ese lugar.${cal} En la imagen: magenta = solo en A, azul = solo en B.`;
+      const R = 6;
+      return { kind: 'Carta vs carta', ref: name, field: 'Símbolo', expected: la, found: lb, status: f.real ? 'DIFERENCIA' : 'REVISAR', note,
+        pos: { x: f.x, y: f.y }, box: { x: f.x - R, y: f.y - R, w: 2 * R, h: 2 * R, cx: f.x, cy: f.y }, score: f.score };
+    });
   }
   function pixelDiff(A, B, sc) {
     const w = A.w, h = Math.min(A.h, B.h), hB = B.h;
@@ -919,7 +1108,10 @@
     boxes.push(...cboxes);
     boxes.sort((p, q) => p.cy - q.cy || p.cx - q.cx);
     const ratio = nDark ? nDiff / nDark : 0;
-    return { pixels: px, w, h, sc, boxes: boxes.slice(0, 60), ratio, colorPx: nCol, warn: ratio > 0.25 ? `${Math.round(ratio * 100)} % del dibujo no coincide` : '' };
+    // símbolos GEN 2.3 (solo si las cartas coinciden en lo general: con otra carta todo sería "distinto")
+    const symbols = ratio > 0.25 ? [] : symbolDiff(A, B, sc, { T, tx, ty, off });
+    paintSymbols(px, w, h, sc, symbols);
+    return { pixels: px, w, h, sc, boxes: boxes.slice(0, 60), symbols, ratio, colorPx: nCol, align: { T, tx, ty, off }, warn: ratio > 0.25 ? `${Math.round(ratio * 100)} % del dibujo no coincide` : '' };
   }
 
   /* --- Fijos repetidos entre procedimientos (y entre archivos) ---
@@ -997,7 +1189,7 @@
   }
 
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

@@ -162,8 +162,10 @@ test('capa de color: hidrografía quitada y pista opaca vs transparente en la ST
   assert.ok(col.some(f => f.expected === 'blanco' && f.found === 'gris muy claro' && f.zones.some(z => Math.abs(z.cx - 130) < 15 && Math.abs(z.cy - 189) < 15)));
 });
 
+let resSidVis;
+const getSidVis = async () => (resSidVis = resSidVis || await run({ files: [S('aip.pdf'), S('sup.pdf')], tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: true, esperados: path.join(__dirname, '..', 'config', 'esperados.json') }));
 test('capa de color: pista opaca vs transparente también en las 4 SID, sin ruido de bordes de texto', { skip: !have }, async () => {
-  const r = await run({ files: [S('aip.pdf'), S('sup.pdf')], tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: true, esperados: path.join(__dirname, '..', 'config', 'esperados.json') });
+  const r = await getSidVis();
   for (const s of r.sections.filter(s => s.mode === 'cc')) {
     const col = s.findings.filter(f => f.field === 'Relleno o color');
     assert.ok(col.some(f => f.expected === 'blanco' && f.found === 'gris muy claro'), 'pista: ' + s.title);
@@ -194,4 +196,69 @@ test('reportes: imagen de diferencias e imagen para revisar no se mezclan', () =
   assert.strictEqual(at(rev, 12, 12), '0,166,110');
   assert.deepStrictEqual(dif.unplaced, [4]);
   assert.deepStrictEqual(dif.marks.map(m => m.n), [1]);
+});
+
+/* ---- Simbología GEN 2.3 (puntos significativos) ----
+   Se parte de la carta real rasterizada y se arma la "B" tocando solo el símbolo, como en el caso reportado
+   de la ILS Z RWY 02: el FAF desaparece y el rayado de la senda sigue por donde estaba. */
+const { PNG } = require('pngjs');
+const { execFileSync } = require('child_process');
+const os = require('os');
+const pdfjs = require('pdfjs-dist/legacy/build/pdf.js');
+function rasterPage(file, num) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sym-')), base = path.join(tmp, 'p');
+  execFileSync('pdftoppm', ['-f', String(num), '-l', String(num), '-singlefile', '-png', '-scale-to-x', '1000', '-scale-to-y', '-1', file, base]);
+  const p = PNG.sync.read(fs.readFileSync(base + '.png')); fs.rmSync(tmp, { recursive: true, force: true });
+  return { data: p.data, w: p.width, h: p.height };
+}
+async function pageOf(file, num) { const d = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(file)), verbosity: 0 }).promise; return (await E.readDocument(d)).pages[num - 1]; }
+const copy = r => ({ data: Buffer.from(r.data), w: r.w, h: r.h });
+const setPx = (r, x, y, v) => { const k = (y * r.w + x) * 4; r.data[k] = r.data[k + 1] = r.data[k + 2] = v; };
+async function symCase(file, num, edit) {
+  const pg = await pageOf(file, num), A = rasterPage(file, num), sc = A.w / pg.W, B = copy(A);
+  edit(B, sc, A);
+  const v = E.pixelDiff(A, B, sc);
+  return { v, f: E.drawingFindings(v.boxes, v.symbols, { runsA: pg.runs, runsB: pg.runs }) };
+}
+
+test('simbología: FAF que falta en B debajo del rayado de la senda (ILS Z RWY 02)', { skip: !have }, async () => {
+  const { v, f } = await symCase(S('sup.pdf'), 11, (B, sc) => {
+    const cx = 152.9 * sc, cy = 270.3 * sc;
+    for (let y = Math.round(cy - 5 * sc); y <= cy + 5 * sc; y++) for (let x = Math.round(cx - 5 * sc); x <= cx + 5 * sc; x++) setPx(B, x, y, 255);
+    for (let t = -6; t <= 6; t += 1.6) for (let u = -1.6; u <= 1.6; u += 0.1) for (let e = 0; e < 2; e++) setPx(B, Math.round(cx + (u + t * 0.35) * sc) + e, Math.round(cy + t * sc), 0);
+  });
+  const s = f.filter(x => x.field === 'Símbolo');
+  assert.strictEqual(s.length, 1, JSON.stringify(s));
+  assert.strictEqual(s[0].status, 'DIFERENCIA');
+  assert.match(s[0].expected, /^FAF/); assert.strictEqual(s[0].found, 'sin símbolo'); assert.strictEqual(s[0].ref, '(FAP)');
+  assert.ok(Math.abs(s[0].pos.x - 152.9) < 1.5 && Math.abs(s[0].pos.y - 270.3) < 1.5);
+  // y queda dibujado en magenta en la superposición
+  const k = (Math.round(270.3 * v.sc + 6) * v.w + Math.round(152.9 * v.sc + 6)) * 4;
+  assert.deepStrictEqual([v.pixels[k], v.pixels[k + 1], v.pixels[k + 2]], [214, 20, 98]);
+});
+
+test('simbología: WPT de paso facultativo → obligatorio, y WPT borrado (STAR, SA512)', { skip: !haveStar }, async () => {
+  const S8 = rasterPage(S('sup.pdf'), 8);
+  const { f } = await symCase(S('aip-star.pdf'), 1, (B, sc) => { // estrella abierta de SA512 reemplazada por la llena de ESAKO
+    for (let j = -14; j <= 14; j++) for (let i = -14; i <= 14; i++) { const a = (Math.round(418 * sc + j) * B.w + Math.round(233.1 * sc + i)) * 4, b = (Math.round(317.3 * sc + j) * S8.w + Math.round(170 * sc + i)) * 4; for (let c = 0; c < 4; c++) B.data[a + c] = S8.data[b + c]; }
+  });
+  const s = f.filter(x => x.field === 'Símbolo');
+  assert.strictEqual(s.length, 1, JSON.stringify(s));
+  assert.strictEqual(s[0].ref, 'SA512'); assert.strictEqual(s[0].status, 'DIFERENCIA');
+  assert.match(s[0].expected, /paso facultativo/); assert.match(s[0].found, /paso obligatorio/);
+  const g = await symCase(S('aip-star.pdf'), 1, (B, sc) => { for (let j = -14; j <= 14; j++) for (let i = -14; i <= 14; i++) if (Math.hypot(i, j) / sc < 5.4) setPx(B, Math.round(233.1 * sc + i), Math.round(418 * sc + j), 255); });
+  const t = g.f.filter(x => x.field === 'Símbolo');
+  assert.strictEqual(t.length, 1); assert.strictEqual(t[0].ref, 'SA512'); assert.strictEqual(t[0].found, 'sin símbolo');
+  assert.ok(!g.f.some(x => x.field === 'Dibujo' && x.pos && Math.hypot(x.pos.x - 233, x.pos.y - 418) < 8), 'la zona de trazo del símbolo no se repite');
+});
+
+test('simbología: sin símbolos falsos en los pares reales AIP vs SUP (4 SID y la STAR)', { skip: !haveStar }, async () => {
+  for (const r of [await getSidVis(), await getStar()]) for (const s of r.sections.filter(s => s.mode === 'cc'))
+    assert.deepStrictEqual(s.findings.filter(f => f.field === 'Símbolo').map(f => f.ref + ' ' + f.expected + ' → ' + f.found), [], s.title);
+});
+
+test('simbología: catálogo GEN 2.3', () => {
+  const ids = E.SYMBOLS.map(s => s.id);
+  for (const id of ['WPT_PASO_F', 'WPT_PASO_O', 'WPT_SOBRE_F', 'WPT_SOBRE_O', 'TRI_F', 'TRI_O', 'VOR_F', 'VOR_O', 'VORDME_F', 'VORDME_O', 'NDB_F', 'NDB_O', 'DME', 'FAF', 'ATS_MET']) assert.ok(ids.includes(id), id);
+  assert.deepStrictEqual(E.SYMBOLS.filter(s => s.real).map(s => s.id).sort(), ['FAF', 'TRI_O', 'VORDME_O', 'WPT_PASO_F', 'WPT_PASO_O']);
 });
