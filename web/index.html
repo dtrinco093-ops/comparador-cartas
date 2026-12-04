@@ -1571,6 +1571,11 @@ async function buildPdf() {
   const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const PW = 210, M = 14, BLUE = [45, 108, 174], INK = [17, 25, 34];
   const all = counts(S.results.flatMap(r => r.findings)), includeOk = $('optOk').checked;
+  const table = (fs, y0) => doc.autoTable({ startY: y0, margin: { left: M, right: M }, head: [['N°', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Decisión']],
+      body: fs.map(f => [f.n, pdfSafe(f.ref), pdfSafe(f.field), pdfSafe(f.expected), pdfSafe(f.found), ST[f.status], pdfSafe(f.note || ''), '']),
+      styles: { fontSize: 7.4, cellPadding: 1.3, overflow: 'linebreak', valign: 'top' }, headStyles: { fillColor: BLUE, fontSize: 7.6 },
+      columnStyles: { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 3: { cellWidth: 24, font: 'courier' }, 4: { cellWidth: 26, font: 'courier' }, 5: { cellWidth: 17, fontStyle: 'bold' }, 6: { cellWidth: 44 }, 7: { cellWidth: 15 } },
+      didParseCell: d => { if (d.section === 'body' && d.column.index === 5) { const k = Object.keys(ST).find(k => ST[k] === d.cell.raw); d.cell.styles.textColor = { DIFERENCIA: [192, 23, 90], 'NO ENCONTRADO': [194, 65, 12], REVISAR: [140, 108, 0], ESPERADO: [47, 93, 154], OK: [95, 111, 124] }[k]; } } });
   const modeName = MODES.find(m => m[0] === S.mode)[1], typeName = TYPES.find(t => t[0] === S.type)[1];
   doc.setFillColor(...BLUE); doc.rect(0, 0, PW, 34, 'F');
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(19); doc.text('Registro de diferencias', M, 15);
@@ -1622,15 +1627,16 @@ async function buildPdf() {
         const cap = (r.vis ? 'Fondo: carta A atenuada. En cada zona marcada, la superposición real: magenta = solo en A, azul = solo en B, verde = relleno o color distinto.' : `Archivo ${r.img.side}, página ${r.img.num}.`) + ' Los números corresponden a la columna N° de la tabla.' + (L.unplaced.length ? ` Sin ubicación en la carta (márgenes y resúmenes): N° ${L.unplaced.join(', ')}.` : '');
         doc.text(doc.splitTextToSize(pdfSafe(cap), PW - 2 * M), M, y + 2);
         doc.setTextColor(...INK);
+        // tabla del mismo grupo, en la página siguiente a su imagen
+        doc.addPage(); table(gfs, M); y = doc.lastAutoTable.finalY + 6;
       }
-      doc.addPage(); y = M;
     }
-    const fs = r.findings.filter(f => includeOk || f.status !== 'OK');
-    doc.autoTable({ startY: y, margin: { left: M, right: M }, head: [['N°', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Decisión']],
-      body: fs.map(f => [f.n, pdfSafe(f.ref), pdfSafe(f.field), pdfSafe(f.expected), pdfSafe(f.found), ST[f.status], pdfSafe(f.note || ''), '']),
-      styles: { fontSize: 7.4, cellPadding: 1.3, overflow: 'linebreak', valign: 'top' }, headStyles: { fillColor: BLUE, fontSize: 7.6 },
-      columnStyles: { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 3: { cellWidth: 24, font: 'courier' }, 4: { cellWidth: 26, font: 'courier' }, 5: { cellWidth: 17, fontStyle: 'bold' }, 6: { cellWidth: 44 }, 7: { cellWidth: 15 } },
-      didParseCell: d => { if (d.section === 'body' && d.column.index === 5) { const k = Object.keys(ST).find(k => ST[k] === d.cell.raw); d.cell.styles.textColor = { DIFERENCIA: [192, 23, 90], 'NO ENCONTRADO': [194, 65, 12], REVISAR: [140, 108, 0], ESPERADO: [47, 93, 154], OK: [95, 111, 124] }[k]; } } });
+    if (!r.img) table(r.findings.filter(f => includeOk || f.status !== 'OK'), y);
+    else {
+      // después de las dos parejas imagen + tabla: esperados (y coincidentes, si se piden)
+      const rest = r.findings.filter(f => !['DIFERENCIA', 'NO ENCONTRADO', 'REVISAR'].includes(f.status) && (includeOk || f.status !== 'OK'));
+      if (rest.length) { doc.addPage(); y = M + 2; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(47, 93, 154); doc.text(pdfSafe(`${includeOk ? 'Esperados y coincidentes' : 'Cambios esperados'}: ${rest.length}`), M, y + 3); doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); table(rest, y + 8); }
+    }
   }
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(120); doc.text(pdfSafe(`Registro de diferencias · ${stamp()}`), M, 290); doc.text(`${i} / ${n}`, PW - M, 290, { align: 'right' }); }
