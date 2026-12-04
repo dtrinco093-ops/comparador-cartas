@@ -60,7 +60,9 @@ const shots = process.argv[2];
   // el reporte PDF se tiene que poder generar con el estado nuevo
   const dl = p.waitForEvent('download', { timeout: 60000 });
   await p.click('#dlPdf');
-  console.log('PDF:', (await dl).suggestedFilename());
+  const pdf = await dl;
+  console.log('PDF:', pdf.suggestedFilename());
+  if (shots) await pdf.saveAs(path.join(shots, 'reporte-web.pdf'));
   if (shots) {
     await p.evaluate(() => document.querySelector('#res').scrollIntoView());
     await p.screenshot({ path: path.join(shots, 'web-res.png') });

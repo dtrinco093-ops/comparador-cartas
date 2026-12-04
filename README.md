@@ -65,6 +65,15 @@ npm run test:web
 
 **Límite de la medición:** la inyección altera el texto ya extraído del PDF. Prueba todo el análisis posterior, pero no la extracción de pdf.js en sí.
 
+## Reportes
+
+El reporte HTML (`npm run compare`) y el PDF de la web muestran **dos imágenes por carta**:
+
+- **Diferencias**: los hallazgos en Diferencia y No encontrado.
+- **Para revisar**: los hallazgos en Revisar.
+
+En las dos imágenes el fondo es la carta A atenuada. En cada zona marcada aparece la superposición real, pero solo la capa del hallazgo: magenta y azul para texto y trazo, verde para relleno o color. Así un cambio para revisar no ensucia la imagen de diferencias. Los números son los de la columna N° de la tabla. Los hallazgos sin posición en la carta (márgenes, resúmenes) se listan debajo de la imagen.
+
 ## Márgenes
 
 Los textos de margen se leen como **campos con nombre**, no como rótulos sueltos:

@@ -87,18 +87,22 @@ async function run(o) {
     if (!pb) continue;
     const f = E.compareChartsText(pa, pb, opt);
     const sec = { mode: 'cc', proc: pa.proc, title: `${pa.proc} — carta A pág. ${pa.num} vs carta B pág. ${pb.num}`, pageA: pa.num, pageB: pb.num };
+    let vis = null;
     if (o.visual) {
       const WD = 1000, rA = raster(A.file, pa.num, WD, tmp), rB = raster(B.file, pb.num, WD, tmp);
       const v = E.pixelDiff(rA, rB, WD / pa.W);
       if (v.warn) f.unshift({ kind: 'Carta vs carta', ref: 'Gráfico', field: 'Superposición', expected: '—', found: v.warn, status: 'REVISAR', note: 'Comprobá que se esté comparando la misma carta' });
       f.push(...E.drawingFindings(v.boxes));
-      const png = new PNG({ width: v.w, height: v.h }); png.data = Buffer.from(v.pixels.buffer);
-      // cajas de zonas con diferencias
-      for (const bx of v.boxes) box(png, bx, v.sc);
-      sec.overlay = 'data:image/png;base64,' + PNG.sync.write(png).toString('base64');
       sec.ratio = v.ratio;
+      vis = { rA, v };
     }
     sec.findings = sortF(E.applyExpected(f, rules, { proc: pa.proc, runsA: pa.runs }));
+    sec.findings.forEach((x, k) => { x.n = k + 1; });
+    // dos imágenes: diferencias y para revisar (cada una con sus zonas y sus números)
+    if (vis) sec.layers = E.statusLayers(vis.rA, { pixels: vis.v.pixels, w: vis.v.w, h: vis.v.h }, vis.v.sc, sec.findings).map(L => {
+      const png = new PNG({ width: L.w, height: L.h }); png.data = Buffer.from(L.pixels.buffer);
+      const { pixels, ...rest } = L; return { ...rest, img: 'data:image/png;base64,' + PNG.sync.write(png).toString('base64') };
+    });
     res.sections.push(sec);
   }
 
@@ -115,19 +119,13 @@ async function run(o) {
   return res;
 }
 
-function box(png, b, sc) {
-  const x0 = Math.round(b.x * sc), y0 = Math.round(b.y * sc), x1 = Math.round((b.x + b.w) * sc), y1 = Math.round((b.y + b.h) * sc);
-  const set = (x, y) => { if (x < 0 || y < 0 || x >= png.width || y >= png.height) return; const k = (y * png.width + x) * 4; png.data[k] = 242; png.data[k + 1] = 190; png.data[k + 2] = 0; png.data[k + 3] = 255; };
-  for (let t = 0; t < 2; t++) { for (let x = x0; x <= x1; x++) { set(x, y0 - t); set(x, y1 + t); } for (let y = y0; y <= y1; y++) { set(x0 - t, y); set(x1 + t, y); } }
-}
-
 function counts(fs) { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, ESPERADO: 0, OK: 0 }; for (const f of fs) c[f.status]++; return c; }
 
 if (require.main === module) {
   const o = args(process.argv.slice(2));
   run(o).then(res => {
     fs.mkdirSync(o.out, { recursive: true });
-    fs.writeFileSync(path.join(o.out, 'resultado.json'), JSON.stringify(res, (k, v) => (k === 'overlay' ? undefined : v), 1));
+    fs.writeFileSync(path.join(o.out, 'resultado.json'), JSON.stringify(res, (k, v) => (k === 'overlay' || k === 'img' ? undefined : v), 1));
     fs.writeFileSync(path.join(o.out, 'reporte.html'), require('./report.js').html(res));
     for (const s of res.sections) {
       const c = counts(s.findings);

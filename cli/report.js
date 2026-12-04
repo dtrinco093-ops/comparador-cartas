@@ -8,8 +8,22 @@ const cnt = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, E
 function rows(fs, showOk) {
   const list = fs.filter(f => showOk || f.status !== 'OK');
   if (!list.length) return '<p class="clean">Sin diferencias ni ítems para revisar.</p>';
-  return `<table><thead><tr><th>Estado</th><th>Ref.</th><th>Campo</th><th>A</th><th>B</th><th>Nota</th></tr></thead><tbody>${list.map(f => `
-    <tr class="s-${f.status.split(' ')[0]}"><td><span class="pill">${ST[f.status]}</span></td><td>${esc(f.ref)}</td><td>${esc(f.field)}</td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td class="n">${esc(f.note)}</td></tr>`).join('')}</tbody></table>`;
+  return `<table><thead><tr><th>N°</th><th>Estado</th><th>Ref.</th><th>Campo</th><th>A</th><th>B</th><th>Nota</th></tr></thead><tbody>${list.map(f => `
+    <tr class="s-${f.status.split(' ')[0]}"><td class="no">${f.n ?? ''}</td><td><span class="pill">${ST[f.status]}</span></td><td>${esc(f.ref)}</td><td>${esc(f.field)}</td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td class="n">${esc(f.note)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+const SCLS = { DIFERENCIA: 'dif', 'NO ENCONTRADO': 'nf', REVISAR: 'rev' };
+// Dos imágenes por carta: diferencias y para revisar. Los números son los de la columna N° de la tabla.
+function layers(s, r) {
+  const one = L => {
+    if (!L.n) return `<div class="lay"><h3>${L.label} <span>0</span></h3><p class="none">${L.key === 'dif' ? 'Sin diferencias en esta carta.' : 'Nada para revisar en esta carta.'}</p></div>`;
+    const R = Math.max(9, L.w / 70);
+    const svg = L.boxes.map(b => `<rect class="${SCLS[b.status]}" x="${(b.x - 3).toFixed(1)}" y="${(b.y - 3).toFixed(1)}" width="${(b.w + 6).toFixed(1)}" height="${(b.h + 6).toFixed(1)}" fill="none" stroke-width="${(R / 4).toFixed(1)}"/>`).join('')
+      + L.marks.map(m => { const lx = m.x + R * 1.3, ly = m.y - R * 1.3; return `<g class="${SCLS[m.status]}"><circle cx="${m.x.toFixed(1)}" cy="${m.y.toFixed(1)}" r="${(R * 1.25).toFixed(1)}" fill="none" stroke-width="${(R / 3.5).toFixed(1)}"/><circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="${R.toFixed(1)}" stroke="none"/><text x="${lx.toFixed(1)}" y="${(ly + R * 0.38).toFixed(1)}" font-size="${(R * 1.1).toFixed(1)}">${m.n}</text></g>`; }).join('');
+    const un = L.unplaced.length ? `<p class="cap">Sin ubicación en la carta (márgenes y resúmenes): N° ${L.unplaced.join(', ')}.</p>` : '';
+    return `<div class="lay ${L.key}"><h3>${L.label} <span>${L.n}</span></h3><div class="fig"><img src="${L.img}" alt="${L.label} en ${esc(s.proc)}: carta A atenuada con los hallazgos numerados"><svg viewBox="0 0 ${L.w} ${L.h}" aria-hidden="true">${svg}</svg></div>${un}</div>`;
+  };
+  return `<div class="lays">${s.layers.map(one).join('')}</div><p class="cap key">Fondo: carta A atenuada. En cada zona marcada, la superposición real: <i class="k a"></i>solo en A (${esc(r.A)}) <i class="k b"></i>solo en B (${esc(r.B)}) <i class="k g"></i>relleno o color distinto. ${(100 * (s.ratio || 0)).toFixed(1)} % del dibujo distinto.</p>`;
 }
 
 exports.html = r => {
@@ -17,12 +31,13 @@ exports.html = r => {
   const tot = cnt(r.sections.flatMap(s => s.findings));
   const secs = groups.map(g => {
     const S = r.sections.filter(s => s.mode === g);
+    S.forEach(s => s.findings.forEach((f, k) => { if (f.n == null) f.n = k + 1; }));
     if (!S.length) return '';
     return `<section class="grp"><h2>${MODE[g]}</h2>${S.map(s => {
       const c = cnt(s.findings);
       const ok = g === 'cons' && !c.DIFERENCIA && !c.REVISAR && !c['NO ENCONTRADO'];
       return `<details class="sec" ${ok ? '' : 'open'}><summary><span class="t">${esc(s.title)}</span><span class="c"><b class="d">${c.DIFERENCIA + c['NO ENCONTRADO']}</b> dif · <b class="r">${c.REVISAR}</b> rev · ${c.ESPERADO ? c.ESPERADO + ' esp · ' : ''}${c.OK} ok</span></summary>
-      ${s.overlay ? `<figure><img src="${s.overlay}" alt="Superposición de ${esc(s.proc)}: gris = igual, magenta = solo en A, azul = solo en B, verde = relleno o color distinto, recuadros = zonas con diferencias"><figcaption><i class="k a"></i>solo en A (${esc(r.A)}) <i class="k b"></i>solo en B (${esc(r.B)}) <i class="k g"></i>relleno o color distinto <i class="k y"></i>zona con diferencias · ${(100 * (s.ratio || 0)).toFixed(1)} % del dibujo distinto</figcaption></figure>` : ''}
+      ${s.layers ? layers(s, r) : ''}
       ${rows(s.findings, g === 'tt')}</details>`;
     }).join('')}</section>`;
   }).join('');
@@ -52,6 +67,11 @@ td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}td.v{
 .clean{padding:4px 14px 14px;color:var(--mute);margin:0}
 figure{margin:0 14px 12px;border:1px solid var(--line)}figure img{display:block;width:100%;max-width:640px;margin:0 auto;height:auto;background:#fff}
 figcaption{font-size:13px;color:var(--mute);padding:8px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}.k{display:inline-block;width:12px;height:12px}.k.a{background:#d61462}.k.b{background:#1460d6}.k.g{background:#00a66e}.k.y{border:2px solid #f2be00}
+.lays{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin:0 14px 6px}.lay{border:1px solid var(--line);background:var(--card)}.lay h3{font:700 20px/1 "Barlow Condensed",sans-serif;text-transform:uppercase;letter-spacing:.03em;margin:0;padding:10px 12px;border-top:5px solid var(--rev);display:flex;justify-content:space-between}.lay.dif h3{border-top-color:var(--dif)}.lay h3 span{font-family:"JetBrains Mono",monospace;font-size:16px}
+.fig{position:relative;background:#fff}.fig img{display:block;width:100%;height:auto}.fig svg{position:absolute;inset:0;width:100%;height:100%}.fig text{font-family:Arial,sans-serif;font-weight:700;fill:#fff;text-anchor:middle}
+.fig .dif{stroke:#b3123e;fill:#b3123e}.fig .nf{stroke:#c2410c;fill:#c2410c}.fig .rev{stroke:#9a6a00;fill:#9a6a00}.fig rect[class]{fill:none}.fig g circle:first-child{fill:none}
+.none{padding:30px 12px;color:var(--mute);margin:0;text-align:center}.cap{font-size:13px;color:var(--mute);margin:0;padding:8px 12px;display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}.cap.key{padding:4px 14px 12px}td.no{font-family:"JetBrains Mono",monospace;color:var(--mute);text-align:right}
+@media(max-width:820px){.lays{grid-template-columns:minmax(0,1fr)}}
 .un{list-style:none;padding:0;margin:0;display:grid;gap:4px}.un li{background:var(--card);border:1px solid var(--line);padding:6px 10px}.un span{color:var(--mute);font-size:13px}
 footer{color:var(--mute);font-size:13px;margin-top:40px;border-top:1px solid var(--line);padding-top:12px}
 @media(max-width:640px){table,thead,tbody,tr,td{display:block}thead{display:none}tr{padding:8px 0;border-bottom:1px solid var(--line)}td{border:0;padding:2px 12px}}

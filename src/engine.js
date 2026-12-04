@@ -761,6 +761,40 @@
     for (let x = 0; x < w; x++) { let run = -1e9; for (let y = 0; y < h; y++) { if (t[y * w + x]) run = y; o[y * w + x] = y - run <= r ? 1 : 0; } run = 1e9; for (let y = h - 1; y >= 0; y--) { if (t[y * w + x]) run = y; if (run - y <= r) o[y * w + x] = 1; } }
     return o;
   }
+
+  /* Imágenes de reporte separadas por estado: "Diferencias" (DIFERENCIA y NO ENCONTRADO) y "Para revisar".
+     Fondo = carta A atenuada; encima, los píxeles reales de la superposición SOLO en las zonas de los hallazgos
+     de ese grupo (así un cambio "para revisar" no ensucia la imagen de diferencias y viceversa).
+     base: {data,w,h} de la carta A; vis: {pixels,w,h} de pixelDiff (misma escala) o null; sc: px por punto. */
+  const LAYERS = [{ key: 'dif', label: 'Diferencias', st: ['DIFERENCIA', 'NO ENCONTRADO'] }, { key: 'rev', label: 'Para revisar', st: ['REVISAR'] }];
+  function statusLayers(base, vis, sc, findings) {
+    const w = base.w, h = vis ? Math.min(base.h, vis.h) : base.h, PAD = 14; // ventana de 14 pt alrededor de un rótulo
+    return LAYERS.map(g => {
+      const fs = findings.filter(f => g.st.includes(f.status));
+      const px = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h * 4; i += 4) { px[i] = 255 - (255 - base.data[i]) * 0.38; px[i + 1] = 255 - (255 - base.data[i + 1]) * 0.38; px[i + 2] = 255 - (255 - base.data[i + 2]) * 0.38; px[i + 3] = 255; }
+      const zones = f => f.zones || (f.box ? [f.box] : []);
+      if (vis) for (const f of fs) {
+        const rs = zones(f).map(b => [b.x - 3, b.y - 3, b.x + b.w + 3, b.y + b.h + 3]);
+        if (!rs.length && f.pos) rs.push([f.pos.x - PAD, f.pos.y - PAD, f.pos.x + PAD, f.pos.y + PAD]);
+        // solo los píxeles de la capa que corresponde al hallazgo: verde para color, magenta/azul para el resto
+        const want = f.field === 'Relleno o color' ? (r, g, b) => r === 0 && g === 166 && b === 110 : (r, g, b) => (r === 214 && g === 20 && b === 98) || (r === 20 && g === 96 && b === 214);
+        for (const [x0, y0, x1, y1] of rs) {
+          const X0 = Math.max(0, Math.floor(x0 * sc)), Y0 = Math.max(0, Math.floor(y0 * sc)), X1 = Math.min(w - 1, Math.ceil(x1 * sc)), Y1 = Math.min(h - 1, Math.ceil(y1 * sc));
+          for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+            const k = (y * w + x) * 4, q = (y * vis.w + x) * 4;
+            if (!want(vis.pixels[q], vis.pixels[q + 1], vis.pixels[q + 2])) continue;
+            px[k] = vis.pixels[q]; px[k + 1] = vis.pixels[q + 1]; px[k + 2] = vis.pixels[q + 2];
+          }
+        }
+      }
+      return { key: g.key, label: g.label, n: fs.length, pixels: px, w, h,
+        marks: fs.filter(f => f.pos).map(f => ({ n: f.n, status: f.status, x: f.pos.x * sc, y: f.pos.y * sc })),
+        boxes: fs.flatMap(f => zones(f).map(b => ({ n: f.n, status: f.status, x: b.x * sc, y: b.y * sc, w: b.w * sc, h: b.h * sc }))),
+        unplaced: fs.filter(f => !f.pos && !f.box).map(f => f.n) };
+    });
+  }
+
   /* Nombre aproximado de un color de carta, para describir cambios de relleno sin abrir la superposición. */
   function colorName(r, g, b) {
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
@@ -963,7 +997,7 @@
   }
 
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

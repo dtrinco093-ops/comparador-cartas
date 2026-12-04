@@ -170,3 +170,28 @@ test('capa de color: pista opaca vs transparente también en las 4 SID, sin ruid
     assert.ok(col.length <= 4, `demasiadas filas de color (${col.length}) en ${s.title}`);
   }
 });
+
+test('reportes: imagen de diferencias e imagen para revisar no se mezclan', () => {
+  const w = 100, h = 100, white = () => new Uint8ClampedArray(w * h * 4).fill(255);
+  const base = { data: white(), w, h }, vis = { pixels: white(), w, h };
+  const paint = (x, y, rgb) => { const k = (y * w + x) * 4; vis.pixels[k] = rgb[0]; vis.pixels[k + 1] = rgb[1]; vis.pixels[k + 2] = rgb[2]; };
+  paint(10, 10, [214, 20, 98]); // texto cambiado (DIFERENCIA)
+  paint(80, 80, [214, 20, 98]); // trazo (REVISAR)
+  paint(12, 12, [0, 166, 110]);  // verde junto al texto, pero de un hallazgo de color REVISAR
+  const fs = [
+    { n: 1, status: 'DIFERENCIA', field: 'Texto', pos: { x: 10, y: 10 } },
+    { n: 2, status: 'REVISAR', field: 'Dibujo', box: { x: 75, y: 75, w: 10, h: 10 }, pos: { x: 80, y: 80 } },
+    { n: 3, status: 'REVISAR', field: 'Relleno o color', box: { x: 11, y: 11, w: 3, h: 3 } },
+    { n: 4, status: 'DIFERENCIA', field: 'Fecha de diseño' },
+  ];
+  const [dif, rev] = E.statusLayers(base, vis, 1, fs);
+  const at = (L, x, y) => [...L.pixels.slice((y * w + x) * 4, (y * w + x) * 4 + 3)].join(',');
+  assert.strictEqual(dif.n, 2); assert.strictEqual(rev.n, 2);
+  assert.strictEqual(at(dif, 10, 10), '214,20,98');
+  assert.strictEqual(at(dif, 80, 80), '255,255,255', 'el trazo para revisar no aparece en diferencias');
+  assert.strictEqual(at(dif, 12, 12), '255,255,255', 'el verde de un hallazgo para revisar no se filtra por la ventana del texto');
+  assert.strictEqual(at(rev, 80, 80), '214,20,98');
+  assert.strictEqual(at(rev, 12, 12), '0,166,110');
+  assert.deepStrictEqual(dif.unplaced, [4]);
+  assert.deepStrictEqual(dif.marks.map(m => m.n), [1]);
+});

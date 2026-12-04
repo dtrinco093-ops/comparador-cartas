@@ -966,6 +966,40 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     for (let x = 0; x < w; x++) { let run = -1e9; for (let y = 0; y < h; y++) { if (t[y * w + x]) run = y; o[y * w + x] = y - run <= r ? 1 : 0; } run = 1e9; for (let y = h - 1; y >= 0; y--) { if (t[y * w + x]) run = y; if (run - y <= r) o[y * w + x] = 1; } }
     return o;
   }
+
+  /* Imágenes de reporte separadas por estado: "Diferencias" (DIFERENCIA y NO ENCONTRADO) y "Para revisar".
+     Fondo = carta A atenuada; encima, los píxeles reales de la superposición SOLO en las zonas de los hallazgos
+     de ese grupo (así un cambio "para revisar" no ensucia la imagen de diferencias y viceversa).
+     base: {data,w,h} de la carta A; vis: {pixels,w,h} de pixelDiff (misma escala) o null; sc: px por punto. */
+  const LAYERS = [{ key: 'dif', label: 'Diferencias', st: ['DIFERENCIA', 'NO ENCONTRADO'] }, { key: 'rev', label: 'Para revisar', st: ['REVISAR'] }];
+  function statusLayers(base, vis, sc, findings) {
+    const w = base.w, h = vis ? Math.min(base.h, vis.h) : base.h, PAD = 14; // ventana de 14 pt alrededor de un rótulo
+    return LAYERS.map(g => {
+      const fs = findings.filter(f => g.st.includes(f.status));
+      const px = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < w * h * 4; i += 4) { px[i] = 255 - (255 - base.data[i]) * 0.38; px[i + 1] = 255 - (255 - base.data[i + 1]) * 0.38; px[i + 2] = 255 - (255 - base.data[i + 2]) * 0.38; px[i + 3] = 255; }
+      const zones = f => f.zones || (f.box ? [f.box] : []);
+      if (vis) for (const f of fs) {
+        const rs = zones(f).map(b => [b.x - 3, b.y - 3, b.x + b.w + 3, b.y + b.h + 3]);
+        if (!rs.length && f.pos) rs.push([f.pos.x - PAD, f.pos.y - PAD, f.pos.x + PAD, f.pos.y + PAD]);
+        // solo los píxeles de la capa que corresponde al hallazgo: verde para color, magenta/azul para el resto
+        const want = f.field === 'Relleno o color' ? (r, g, b) => r === 0 && g === 166 && b === 110 : (r, g, b) => (r === 214 && g === 20 && b === 98) || (r === 20 && g === 96 && b === 214);
+        for (const [x0, y0, x1, y1] of rs) {
+          const X0 = Math.max(0, Math.floor(x0 * sc)), Y0 = Math.max(0, Math.floor(y0 * sc)), X1 = Math.min(w - 1, Math.ceil(x1 * sc)), Y1 = Math.min(h - 1, Math.ceil(y1 * sc));
+          for (let y = Y0; y <= Y1; y++) for (let x = X0; x <= X1; x++) {
+            const k = (y * w + x) * 4, q = (y * vis.w + x) * 4;
+            if (!want(vis.pixels[q], vis.pixels[q + 1], vis.pixels[q + 2])) continue;
+            px[k] = vis.pixels[q]; px[k + 1] = vis.pixels[q + 1]; px[k + 2] = vis.pixels[q + 2];
+          }
+        }
+      }
+      return { key: g.key, label: g.label, n: fs.length, pixels: px, w, h,
+        marks: fs.filter(f => f.pos).map(f => ({ n: f.n, status: f.status, x: f.pos.x * sc, y: f.pos.y * sc })),
+        boxes: fs.flatMap(f => zones(f).map(b => ({ n: f.n, status: f.status, x: b.x * sc, y: b.y * sc, w: b.w * sc, h: b.h * sc }))),
+        unplaced: fs.filter(f => !f.pos && !f.box).map(f => f.n) };
+    });
+  }
+
   /* Nombre aproximado de un color de carta, para describir cambios de relleno sin abrir la superposición. */
   function colorName(r, g, b) {
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
@@ -1168,7 +1202,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   }
 
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -1493,7 +1527,7 @@ function drawMarkers(ctx, base, sc, fs, sel) {
   ctx.drawImage(base, 0, 0);
   const R = Math.max(9, base.width / 70);
   for (const f of fs) {
-    if (f.box) { ctx.strokeStyle = COL[f.status]; ctx.lineWidth = Math.max(2, R / 4); ctx.strokeRect(f.box.x * sc - 3, f.box.y * sc - 3, f.box.w * sc + 6, f.box.h * sc + 6); }
+    for (const b of (f.zones || (f.box ? [f.box] : []))) { ctx.strokeStyle = COL[f.status]; ctx.lineWidth = Math.max(2, R / 4); ctx.strokeRect(b.x * sc - 3, b.y * sc - 3, b.w * sc + 6, b.h * sc + 6); }
   }
   for (const f of fs) {
     if (!f.pos) continue;
@@ -1565,16 +1599,31 @@ async function buildPdf() {
     doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(pdfSafe(r.title), M + 6, y + 2.5); y += 10;
     doc.setFont('helvetica', 'normal');
     if (r.img) {
-      let base, sc;
-      if (r.vis) { base = r.vis.canvas; sc = r.vis.sc; } else { const o = await renderCanvas(r.img.side, r.img.num, 1400); base = o.c; sc = o.sc; }
-      const c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
-      drawMarkers(c.getContext('2d'), base, sc, r.findings.filter(f => f.status !== 'OK'), null);
-      const maxW = PW - 2 * M, maxH = 200, ar = c.height / c.width;
-      let iw = maxW, ih = iw * ar; if (ih > maxH) { ih = maxH; iw = ih / ar; }
-      doc.addImage(c.toDataURL('image/jpeg', 0.82), 'JPEG', M + (maxW - iw) / 2, y, iw, ih);
-      y += ih + 3; doc.setFontSize(8); doc.setTextColor(90);
-      doc.text(pdfSafe(r.vis ? 'Superposición: magenta = solo en A, azul = solo en B, gris = coincide. Recuadros = zonas con diferencias gráficas.' : `Archivo ${r.img.side}, página ${r.img.num}. Los números corresponden a la columna N° de la tabla.`), M, y + 2);
-      doc.setTextColor(...INK); doc.addPage(); y = M;
+      // Dos imágenes: diferencias y para revisar, cada una con sus zonas y sus números (columna N° de la tabla)
+      const W0 = r.vis ? r.vis.canvas.width : 1400, pl = await renderCanvas(r.img.side, r.img.num, W0), sc = pl.sc;
+      const base = { data: pl.c.getContext('2d').getImageData(0, 0, pl.c.width, pl.c.height).data, w: pl.c.width, h: pl.c.height };
+      const vis = r.vis ? { pixels: r.vis.canvas.getContext('2d').getImageData(0, 0, r.vis.canvas.width, r.vis.canvas.height).data, w: r.vis.canvas.width, h: r.vis.canvas.height } : null;
+      const LAY = E.statusLayers(base, vis, sc, r.findings);
+      const GCOL = { dif: [192, 23, 90], rev: [140, 108, 0] };
+      for (let li = 0; li < LAY.length; li++) {
+        const L = LAY[li], gfs = r.findings.filter(f => (L.key === 'dif' ? ['DIFERENCIA', 'NO ENCONTRADO'] : ['REVISAR']).includes(f.status));
+        if (li > 0) { doc.addPage(); y = M + 2; }
+        doc.setFillColor(...GCOL[L.key]); doc.rect(M, y - 4, PW - 2 * M, 1.6, 'F');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...GCOL[L.key]); doc.text(pdfSafe(`${L.label}: ${L.n}`), M, y + 3);
+        doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); y += 8;
+        if (!L.n) { doc.setFontSize(10); doc.setTextColor(90); doc.text(L.key === 'dif' ? 'Sin diferencias en esta carta.' : 'Nada para revisar en esta carta.', M, y + 2); doc.setTextColor(...INK); y += 8; continue; }
+        const b0 = document.createElement('canvas'); b0.width = L.w; b0.height = L.h; b0.getContext('2d').putImageData(new ImageData(L.pixels, L.w, L.h), 0, 0);
+        const c = document.createElement('canvas'); c.width = L.w; c.height = L.h;
+        drawMarkers(c.getContext('2d'), b0, sc, gfs, null);
+        const maxW = PW - 2 * M, maxH = 236 - y, ar = c.height / c.width;
+        let iw = maxW, ih = iw * ar; if (ih > maxH) { ih = maxH; iw = ih / ar; }
+        doc.addImage(c.toDataURL('image/jpeg', 0.85), 'JPEG', M + (maxW - iw) / 2, y, iw, ih);
+        y += ih + 3; doc.setFontSize(8); doc.setTextColor(90);
+        const cap = (r.vis ? 'Fondo: carta A atenuada. En cada zona marcada, la superposición real: magenta = solo en A, azul = solo en B, verde = relleno o color distinto.' : `Archivo ${r.img.side}, página ${r.img.num}.`) + ' Los números corresponden a la columna N° de la tabla.' + (L.unplaced.length ? ` Sin ubicación en la carta (márgenes y resúmenes): N° ${L.unplaced.join(', ')}.` : '');
+        doc.text(doc.splitTextToSize(pdfSafe(cap), PW - 2 * M), M, y + 2);
+        doc.setTextColor(...INK);
+      }
+      doc.addPage(); y = M;
     }
     const fs = r.findings.filter(f => includeOk || f.status !== 'OK');
     doc.autoTable({ startY: y, margin: { left: M, right: M }, head: [['N°', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Decisión']],
