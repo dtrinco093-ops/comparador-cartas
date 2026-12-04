@@ -1571,7 +1571,7 @@ async function buildPdf() {
   const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const PW = 210, M = 14, BLUE = [45, 108, 174], INK = [17, 25, 34];
   const all = counts(S.results.flatMap(r => r.findings)), includeOk = $('optOk').checked;
-  const table = (fs, y0) => doc.autoTable({ startY: y0, margin: { left: M, right: M }, head: [['N°', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Decisión']],
+  const table = (fs, y0, d = doc) => d.autoTable({ startY: y0, margin: { left: M, right: M }, head: [['N°', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Decisión']],
       body: fs.map(f => [f.n, pdfSafe(f.ref), pdfSafe(f.field), pdfSafe(f.expected), pdfSafe(f.found), ST[f.status], pdfSafe(f.note || ''), '']),
       styles: { fontSize: 7.4, cellPadding: 1.3, overflow: 'linebreak', valign: 'top' }, headStyles: { fillColor: BLUE, fontSize: 7.6 },
       columnStyles: { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 3: { cellWidth: 24, font: 'courier' }, 4: { cellWidth: 26, font: 'courier' }, 5: { cellWidth: 17, fontStyle: 'bold' }, 6: { cellWidth: 44 }, 7: { cellWidth: 15 } },
@@ -1620,15 +1620,22 @@ async function buildPdf() {
         const b0 = document.createElement('canvas'); b0.width = L.w; b0.height = L.h; b0.getContext('2d').putImageData(new ImageData(L.pixels, L.w, L.h), 0, 0);
         const c = document.createElement('canvas'); c.width = L.w; c.height = L.h;
         drawMarkers(c.getContext('2d'), b0, sc, gfs, null);
-        const maxW = PW - 2 * M, maxH = 236 - y, ar = c.height / c.width;
-        let iw = maxW, ih = iw * ar; if (ih > maxH) { ih = maxH; iw = ih / ar; }
-        doc.addImage(c.toDataURL('image/jpeg', 0.85), 'JPEG', M + (maxW - iw) / 2, y, iw, ih);
-        y += ih + 3; doc.setFontSize(8); doc.setTextColor(90);
         const cap = (r.vis ? 'Fondo: carta A atenuada. En cada zona marcada, la superposición real: magenta = solo en A, azul = solo en B, verde = relleno o color distinto.' : `Archivo ${r.img.side}, página ${r.img.num}.`) + ' Los números corresponden a la columna N° de la tabla.' + (L.unplaced.length ? ` Sin ubicación en la carta (márgenes y resúmenes): N° ${L.unplaced.join(', ')}.` : '');
-        doc.text(doc.splitTextToSize(pdfSafe(cap), PW - 2 * M), M, y + 2);
+        doc.setFontSize(8); const capLines = doc.splitTextToSize(pdfSafe(cap), PW - 2 * M), capH = capLines.length * 3.4 + 6;
+        // ¿entra la tabla debajo de la imagen? Se mide dibujándola en un PDF de prueba.
+        const probe = new jsPDF({ unit: 'mm', format: 'a4' }); table(gfs, M, probe);
+        const tabH = probe.getNumberOfPages() === 1 ? probe.lastAutoTable.finalY - M : Infinity;
+        const BOTTOM = 297 - M, maxW = PW - 2 * M, ar = c.height / c.width;
+        let iw = maxW, ih = iw * ar; if (ih > 236 - y) { ih = 236 - y; iw = ih / ar; }
+        const room = BOTTOM - y - capH - tabH - 10, below = room >= ih * 0.7; // 10 mm de holgura: la medición de prueba no es exacta al milímetro // la imagen puede achicarse hasta el 70 % para dejar lugar
+        if (below && room < ih) { ih = room; iw = ih / ar; }
+        doc.addImage(c.toDataURL('image/jpeg', 0.85), 'JPEG', M + (maxW - iw) / 2, y, iw, ih);
+        y += ih + 3; doc.setTextColor(90);
+        doc.text(capLines, M, y + 2);
         doc.setTextColor(...INK);
-        // tabla del mismo grupo, en la página siguiente a su imagen
-        doc.addPage(); table(gfs, M); y = doc.lastAutoTable.finalY + 6;
+        // tabla del mismo grupo: debajo de la imagen si entra; si no, en la página siguiente
+        if (below) table(gfs, y + capH - 3); else { doc.addPage(); table(gfs, M); }
+        y = doc.lastAutoTable.finalY + 6;
       }
     }
     if (!r.img) table(r.findings.filter(f => includeOk || f.status !== 'OK'), y);

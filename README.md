@@ -72,7 +72,7 @@ El reporte HTML (`npm run compare`) y el PDF de la web muestran **dos imágenes 
 - **Diferencias**: los hallazgos en Diferencia y No encontrado.
 - **Para revisar**: los hallazgos en Revisar.
 
-Cada imagen va seguida de su tabla: imagen de diferencias → tabla de diferencias → imagen para revisar → tabla para revisar. Al final van los cambios esperados (y los que coinciden, si se piden).
+Cada imagen va seguida de su tabla: imagen de diferencias → tabla de diferencias → imagen para revisar → tabla para revisar. En el PDF, la tabla va en la misma hoja que su imagen si entra entera; para hacerle lugar, la imagen puede achicarse hasta el 70 %. Si no entra, la tabla empieza en la hoja siguiente. Al final van los cambios esperados (y los que coinciden, si se piden).
 
 En las dos imágenes el fondo es la carta A atenuada. En cada zona marcada aparece la superposición real, pero solo la capa del hallazgo: magenta y azul para texto y trazo, verde para relleno o color. Así un cambio para revisar no ensucia la imagen de diferencias. Los números son los de la columna N° de la tabla. Los hallazgos sin posición en la carta (márgenes, resúmenes) se listan debajo de la imagen.
 
