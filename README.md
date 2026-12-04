@@ -64,6 +64,18 @@ npm run test:web
 
 **Límite de la medición:** la inyección altera el texto ya extraído del PDF. Prueba todo el análisis posterior, pero no la extracción de pdf.js en sí.
 
+## Variante con la línea visual de EANA (uso interno)
+
+`npm run build` también genera `web/eana.html`: la misma página con la paleta (#0072BB / #36BBED) y las tipografías (Encode Sans, Roboto) del sitio público de EANA. Los estilos están en `web/tema-eana.css`. La lógica es la misma, así que la prueba web se puede correr contra esta versión:
+
+```bash
+PAGE=eana.html npm run test:web
+```
+
+- **El logo no está en el repositorio.** Copiá el archivo oficial (pedido a Comunicación, idealmente en SVG) a `web/assets/logo-eana.svg` o `.png` y volvé a correr `npm run build`. Queda embebido en `eana.html`, así que la página sigue siendo un único archivo.
+- `web/eana.html` y `web/assets/` no se versionan. Si el repositorio es público, no queda publicada una página con la marca de la empresa.
+- Usar la marca hace que la herramienta parezca oficial. Antes de difundirla hace falta la aprobación del área que corresponda, y el aviso "no aprueba datos" tiene que seguir visible.
+
 ## Cambios esperados
 
 `config/esperados.json` lista los cambios que vienen de reglas de diseño nuevas. Por ejemplo, la leyenda de unidades bilingüe (regla `leyenda-bilingue`). Un hallazgo que coincide con una regla pasa a estado **Esperado**: no cuenta como diferencia, pero sigue apareciendo en el reporte con el nombre de la regla que lo cubrió.
@@ -102,6 +114,7 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 ```
 src/engine.js         motor (navegador y Node)
 web/index.html        página publicable (motor copiado entre marcadores)
+web/tema-eana.css     estilos de la variante EANA (genera web/eana.html, no versionado)
 cli/compare.js        comparación A vs B por línea de comandos
 cli/report.js         reporte HTML
 test/                 regresión, inyección de errores y prueba web

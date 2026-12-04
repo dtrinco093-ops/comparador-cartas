@@ -27,7 +27,7 @@ const shots = process.argv[2];
     route.fulfill({ path: path.join(root, 'node_modules', LOCAL[k]), contentType: 'application/javascript' });
   });
   await p.route('https://fonts.googleapis.com/**', route => route.abort());
-  await p.goto('file://' + path.join(root, 'web', 'index.html'));
+  await p.goto('file://' + path.join(root, 'web', process.env.PAGE || 'index.html'));
   await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 });
   await p.click('#types button[data-t=sid]');
   await p.setInputFiles('#fileA', path.join(root, 'samples', 'aip.pdf'));

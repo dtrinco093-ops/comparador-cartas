@@ -17,3 +17,22 @@ if (ra < 0 || rb < 0) throw new Error('Faltan los marcadores de reglas en web/in
 html = html.slice(0, ra) + '/*@@RULES_START@@*/\nconst RULES_BASE = ' + JSON.stringify(rules, null, 1) + ';\n' + html.slice(rb);
 fs.writeFileSync(p, html);
 console.log('web/index.html actualizado con src/engine.js');
+
+/* Variante con la línea visual de EANA (uso interno, no se versiona ni se publica como artefacto).
+   El logo NO viene en el repositorio: copiá el archivo oficial a web/assets/logo-eana.svg (o .png)
+   y volvé a correr el build; se embebe en la página para que siga siendo un único archivo. */
+const web = path.join(__dirname, '..', 'web');
+const tema = fs.readFileSync(path.join(web, 'tema-eana.css'), 'utf8');
+const logoFile = ['logo-eana.svg', 'logo-eana.png'].map(f => path.join(web, 'assets', f)).find(f => fs.existsSync(f));
+const logo = logoFile
+  ? `<img src="data:${logoFile.endsWith('.svg') ? 'image/svg+xml' : 'image/png'};base64,${fs.readFileSync(logoFile).toString('base64')}" alt="EANA · Navegación Aérea Argentina">`
+  : '<span class="pill">Logo pendiente: web/assets/logo-eana.svg</span>';
+const FONTS = 'https://fonts.googleapis.com/css2?family=Encode+Sans:wght@500;600;700&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap';
+const swap = (h, a, b) => { if (!h.includes(a)) throw new Error('build eana: no encuentro ' + a.slice(0, 40)); return h.replace(a, b); };
+let eana = html;
+eana = eana.replace(/<link href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"/, `<link href="${FONTS}"`);
+eana = swap(eana, '<title>Comparador de cartas AIP</title>', '<title>Comparador de cartas AIP · EANA</title>');
+eana = swap(eana, '</style>', tema + '\n</style>');
+eana = swap(eana, '<header class="band top">', `<div class="inst"><div class="wrap">${logo}<div class="area">Información aeronáutica<small>Herramienta interna de control · no aprueba datos</small></div></div></div>\n<header class="band top">`);
+fs.writeFileSync(path.join(web, 'eana.html'), eana);
+console.log('web/eana.html generado' + (logoFile ? ' con ' + path.basename(logoFile) : ' (sin logo: falta web/assets/logo-eana.svg)'));
