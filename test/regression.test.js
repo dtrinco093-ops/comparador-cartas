@@ -156,6 +156,8 @@ test('capa de color: hidrografía quitada y pista opaca vs transparente en la ST
   const col = cc.findings.filter(f => f.field === 'Relleno o color');
   const hidro = col.filter(f => /celeste/.test(f.expected)).reduce((n, f) => n + f.zones.length, 0);
   assert.ok(hidro >= 20, 'zonas de hidrografía: ' + hidro);
+  assert.ok(col.filter(f => /celeste/.test(f.expected) !== /celeste/.test(f.found)).every(f => f.status === 'DIFERENCIA'), 'hidrografía en un solo archivo = DIFERENCIA');
+  assert.ok(col.filter(f => !/celeste/.test(f.expected + f.found)).every(f => f.status === 'REVISAR'), 'el resto de los cambios de color sigue en Revisar');
   // pista de SASA (~130, 189 pt): blanca y opaca en A, transparente sobre la grilla urbana en B
   assert.ok(col.some(f => f.expected === 'blanco' && f.found === 'gris muy claro' && f.zones.some(z => Math.abs(z.cx - 130) < 15 && Math.abs(z.cy - 189) < 15)));
 });

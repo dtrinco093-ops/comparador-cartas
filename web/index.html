@@ -991,8 +991,11 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     });
     for (const [chg, zs] of groups) {
       const big = zs.reduce((p, q) => q.px > p.px ? q : p), [ca, cb] = chg.split(' → '), n = zs.reduce((t, z) => t + z.px, 0);
+      // Hidrografía en un solo archivo (celeste de un lado y no del otro): es contenido de la carta que se agregó
+      // o se perdió, no un cambio de estilo. Va como DIFERENCIA (confirmado en SASA: no era intencional).
+      const hidro = /celeste/.test(ca) !== /celeste/.test(cb);
       out.push({ kind: 'Carta vs carta', ref: zs.length === 1 ? 'Zona de color' : `${zs.length} zonas de color`, field: 'Relleno o color', expected: ca, found: cb,
-        status: 'REVISAR', note: `${COLOR_HINT(chg)} ${n} píx. en ${zs.length} zona${zs.length > 1 ? 's' : ''}; en la superposición, en verde.`, pos: { x: big.cx, y: big.cy }, box: big, zones: zs });
+        status: hidro ? 'DIFERENCIA' : 'REVISAR', note: `${hidro ? `Hidrografía (ríos, espejos de agua) ${/celeste/.test(ca) ? 'presente en A y ausente en B' : 'presente en B y ausente en A'}.` : COLOR_HINT(chg)} ${n} píx. en ${zs.length} zona${zs.length > 1 ? 's' : ''}; en la superposición, en verde.`, pos: { x: big.cx, y: big.cy }, box: big, zones: zs });
     }
     return out;
   }

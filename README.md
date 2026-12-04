@@ -85,6 +85,7 @@ La superposición de trazo solo mira tinta oscura (gris < 140). Los rellenos de 
 - Marca un pixel si no tiene un vecino 3×3 de color parecido en el otro archivo (umbral 48), o si la diferencia, aunque sea sutil (≥ 8), ocupa todo el vecindario. Esto último detecta un relleno blanco opaco contra uno transparente sobre gris 244.
 - Descarta el borde de 1 px de la tinta negra (antialiasing de textos y trazos), que ya cubren el texto y la capa de trazo.
 - Agrupa las zonas por par de colores. Por ejemplo, toda la hidrografía quitada sale en una fila con la cantidad de zonas.
+- Hidrografía en un solo archivo (celeste de un lado y no del otro) sale como **Diferencia**: es contenido de la carta que se perdió o se agregó. El resto de los cambios de color sale como **Revisar**.
 
 Medido en SASA (AIP vs SUP A107/2025): pista opaca vs transparente en la STAR y en las 4 SID, hidrografía quitada en la STAR (35 zonas), y grilla urbana y curva de nivel distintas. Revisé a ojo cada zona y ninguna fue falso positivo. **Límite:** el nombre del color es aproximado y la causa ("posible hidrografía", "posible relleno de pista") es una pista, no una certeza.
 
