@@ -71,6 +71,32 @@ const shots = process.argv[2];
     await p.waitForTimeout(1500);
     await p.screenshot({ path: path.join(shots, 'web-cc.png') });
   }
+  // Reporte de diseño vs carta: A = reporte, B = carta + página de texto + tabla (varios PDF en un casillero)
+  const sadf = ['sadf-reporte', 'sadf-carta', 'sadf-texto', 'sadf-tabla'].map(n => path.join(root, 'samples', n + '.pdf'));
+  if (sadf.every(f => require('fs').existsSync(f))) {
+    await p.reload();
+    await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 });
+    await p.click('#types button[data-t=star]');
+    await p.setInputFiles('#fileA', sadf[0]);
+    await p.waitForFunction(() => document.querySelector('#nameA').textContent.includes('reporte'), null, { timeout: 60000 });
+    await p.setInputFiles('#fileB', sadf.slice(1));
+    await p.waitForFunction(() => document.querySelector('#nameB').textContent.includes('+'), null, { timeout: 60000 });
+    console.log(await p.textContent('#nameA'));
+    console.log(await p.textContent('#nameB'));
+    // "Todo" ya incluye el par reporte → carta; se prueba el modo específico
+    const pairsAll = await p.textContent('#pairs');
+    if (!pairsAll.includes('Reporte vs carta')) throw new Error('el modo Todo no emparejó el reporte con la carta');
+    await p.click('#modes button[data-m=rc]');
+    await p.click('#go');
+    await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
+    console.log(await p.textContent('#resTitle'));
+    const txt = await p.textContent('#list');
+    for (const want of ['CURSE', "369'", "S 34°25'42.97\""]) if (!txt.includes(want)) throw new Error('falta en la lista de reporte vs carta: ' + want);
+    if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rc.png'), fullPage: false }); }
+    const dl2 = p.waitForEvent('download', { timeout: 60000 });
+    await p.click('#dlPdf');
+    console.log('PDF reporte vs carta:', (await dl2).suggestedFilename());
+  } else console.log('(sin muestras SADF: se salta reporte vs carta)');
   console.log('errores de consola:', errs.length ? errs : 'ninguno');
   await b.close();
   if (errs.length) process.exit(1);

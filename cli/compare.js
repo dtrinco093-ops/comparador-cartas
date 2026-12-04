@@ -3,6 +3,8 @@
    - tabla vs tabla para cada procedimiento que está en los dos archivos
    - carta vs carta (texto + superposición gráfica) para cada carta que está en los dos
    - consistencia interna de cada tabla y coordenadas de fijos entre todas las tablas
+   - reporte de diseño vs carta (y su texto y tabla) y reporte vs reporte
+   Varios PDF de un mismo lado se unen con "+": node cli/compare.js reporte.pdf carta.pdf+texto.pdf+tabla.pdf
    Uso: node cli/compare.js A.pdf B.pdf [--out carpeta] [--tol-dist 0.1] [--tol-course 0.5] */
 'use strict';
 const fs = require('fs');
@@ -29,10 +31,20 @@ function args(argv) {
   return o;
 }
 
-async function load(file) {
+async function load1(file) {
   const pdf = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(file)), isEvalSupported: false, verbosity: 0 }).promise;
   const data = await E.readDocument(pdf, 'auto');
+  for (const p of data.pages) p.file = file;
   return { file, name: path.basename(file), pdf, data };
+}
+// Un lado puede ser varios PDF ("carta.pdf+texto.pdf+tabla.pdf"): se juntan páginas, tablas y reportes.
+async function load(spec) {
+  const files = spec.split('+').filter(Boolean);
+  const docs = [];
+  for (const f of files) docs.push(await load1(f));
+  if (docs.length === 1) return docs[0];
+  const merge = k => { const m = new Map(); for (const d of docs) for (const [key, v] of d.data[k]) { let q = key, n = 2; while (m.has(q)) q = key + ' (' + n++ + ')'; m.set(q, v); } return m; };
+  return { file: files[0], name: docs.map(d => d.name).join(' + '), data: { pages: docs.flatMap(d => d.data.pages), tables: merge('tables'), reports: merge('reports') } };
 }
 
 // Rasteriza una página con poppler (respeta /Rotate) al ancho pedido.
@@ -52,11 +64,13 @@ async function run(o) {
   const opt = { ...E.DEFAULTS, tolDist: o.tolDist, tolCourse: o.tolCourse };
   const rules = o.esperados && fs.existsSync(o.esperados) ? JSON.parse(fs.readFileSync(o.esperados, 'utf8')).reglas || [] : [];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cmp-'));
+  const only = [];
   const res = { generated: new Date().toISOString(), A: A.name, B: B.name, rules: rules.map(r => ({ id: r.id, desc: r.desc, desde: r.desde })), inventory: {}, sections: [] };
 
   const charts = d => d.data.pages.filter(p => p.kind === 'chart');
   const inv = (d) => ({
-    pages: d.data.pages.map(p => ({ num: p.num, kind: p.kind, proc: p.proc })),
+    pages: d.data.pages.map(p => ({ num: p.num, file: path.basename(p.file || d.file), kind: p.kind, proc: p.proc })),
+    reports: [...d.data.reports.values()].map(r => ({ proc: r.proc, kind: r.kind, pages: r.pages })),
     tables: [...d.data.tables.values()].map(t => ({ proc: t.proc, pages: t.pages, rows: t.rows.length })),
   });
   res.inventory = { A: inv(A), B: inv(B) };
@@ -89,7 +103,7 @@ async function run(o) {
     const sec = { mode: 'cc', proc: pa.proc, title: `${pa.proc} — carta A pág. ${pa.num} vs carta B pág. ${pb.num}`, pageA: pa.num, pageB: pb.num };
     let vis = null;
     if (o.visual) {
-      const WD = 1000, rA = raster(A.file, pa.num, WD, tmp), rB = raster(B.file, pb.num, WD, tmp);
+      const WD = 1000, rA = raster(pa.file || A.file, pa.num, WD, tmp), rB = raster(pb.file || B.file, pb.num, WD, tmp);
       const v = E.pixelDiff(rA, rB, WD / pa.W);
       if (v.warn) f.unshift({ kind: 'Carta vs carta', ref: 'Gráfico', field: 'Superposición', expected: '—', found: v.warn, status: 'REVISAR', note: 'Comprobá que se esté comparando la misma carta' });
       f.push(...E.drawingFindings(v.boxes, v.symbols, { runsA: pa.runs, runsB: pb.runs }));
@@ -106,8 +120,30 @@ async function run(o) {
     res.sections.push(sec);
   }
 
+  // ---- reportes de diseño ----
+  const same = (a, b) => a && b && a.replace(/\s+/g, '').toUpperCase() === b.replace(/\s+/g, '').toUpperCase();
+  const base = p => (p || '').split(' · ')[0];
+  for (const [rs, os, sr, so] of [[A, B, 'A', 'B'], [B, A, 'B', 'A']]) {
+    for (const R of rs.data.reports.values()) {
+      // reporte vs reporte (una sola vez, de A hacia B)
+      const twin = [...os.data.reports.values()].find(x => same(x.proc, R.proc)) || (os.data.reports.size === 1 && rs.data.reports.size === 1 ? [...os.data.reports.values()][0] : null);
+      if (twin) { if (sr === 'A') res.sections.push({ mode: 'rr', proc: R.proc, title: `${R.proc} — reporte A vs reporte B`, findings: sortF(E.compareReports(R, twin)) }); continue; }
+      // reporte vs carta: las cartas, textos y tablas del otro lado con el mismo procedimiento (o todo, si hay una sola carta)
+      const chartsO = os.data.pages.filter(p => p.kind === 'chart');
+      const mine = chartsO.filter(p => same(p.proc, R.proc));
+      const pick = mine.length ? mine : chartsO.filter(p => same(base(p.proc), R.procBase));
+      const pages = (pick.length ? pick : chartsO.length === 1 ? chartsO : []).concat(os.data.pages.filter(p => p.kind === 'other' || (p.kind === 'chart' && !p.proc)));
+      // páginas de texto del mismo procedimiento (p.ej. la de falla de comunicaciones) también cuentan como "carta"
+      for (const p of chartsO) if (!pages.includes(p) && same(base(p.proc), R.procBase)) pages.push(p);
+      const tables = [...os.data.tables.values()].filter(t => same(t.proc, R.proc) || same(base(t.proc), R.procBase));
+      if (!pages.some(p => p.kind === 'chart')) { only.push({ what: 'Reporte', proc: R.proc, side: sr }); continue; }
+      const f = E.compareReportChart(R, { pages, tables }, opt);
+      const main = pages.find(p => p.num === (f[0] && f[0].page)) || pages[0];
+      res.sections.push({ mode: 'rc', proc: R.proc, title: `${R.proc} — reporte ${sr} vs carta ${so} (${path.basename(main.file || os.file)} pág. ${main.num}${tables.length ? ' + tabla' : ''})`, findings: sortF(f) });
+    }
+  }
+
   // ---- inventario sin pareja ----
-  const only = [];
   for (const [p] of tA) if (!tB.has(p)) only.push({ what: 'Tabla', proc: p, side: 'A' });
   for (const [p] of tB) if (!tA.has(p)) only.push({ what: 'Tabla', proc: p, side: 'B' });
   const pc = new Set(cB.map(p => p.proc)), pcA = new Set(charts(A).map(p => p.proc));

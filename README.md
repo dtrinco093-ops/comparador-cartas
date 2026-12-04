@@ -9,8 +9,10 @@ Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal 
 | Carta vs carta | Rótulos cambiados, faltantes o desplazados, símbolos de puntos significativos (GEN 2.3) que faltan o cambian de tipo, más una superposición gráfica (magenta = solo en A, azul = solo en B, verde = relleno o color distinto) |
 | Márgenes | Encabezado, pie y textos de borde, campo por campo: publicación, página AIP, edición, fecha de vigencia, fecha de diseño, notas de cambio (es/en), criterio y área de diseño. Entre archivos (cartas y tablas) y dentro de cada archivo |
 | Carta vs tabla | Fijos, cursos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla |
-| Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84) y variación magnética del procedimiento |
+| Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84), variación magnética del procedimiento y fijos distintos con la misma coordenada (tramos de longitud cero) |
 | Fijos entre tablas | Un mismo fijo debe tener las mismas coordenadas en todas las tablas de A y de B |
+| **Reporte vs carta** | El reporte de diseño (*Instrument Procedure Report* de SID, STAR o aproximación) contra la carta, su página de texto y su tabla. Ver abajo |
+| Reporte vs reporte | Dos versiones del reporte de diseño, sección por sección |
 
 La herramienta **señala** diferencias, pero **no aprueba** datos: cada hallazgo lo revisa y decide quien firma.
 
@@ -26,6 +28,14 @@ Para comparar dos PDF y generar `reporte/reporte.html` y `reporte/resultado.json
 npm run compare -- AIP.pdf SUP.pdf --out reporte
 ```
 
+Varios PDF de un mismo lado se juntan con `+` (por ejemplo, la carta, su página de texto y su tabla contra el reporte de diseño):
+
+```bash
+npm run compare -- reporte.pdf carta.pdf+texto.pdf+tabla.pdf --out reporte
+```
+
+En la página web, cada casillero acepta varios PDF a la vez.
+
 La página web (`web/index.html`) hace lo mismo en el navegador, sin enviar los archivos a ningún servidor. Después de tocar `src/engine.js`, copiá el motor dentro de la página:
 
 ```bash
@@ -34,7 +44,7 @@ npm run build
 
 ## Pruebas
 
-Los PDF de prueba van en `samples/` como `aip.pdf`, `aip-star.pdf` (STAR SASA) y `sup.pdf`. No se versionan; ver "Pendiente".
+Los PDF de prueba van en `samples/` como `aip.pdf`, `aip-star.pdf` (STAR SASA), `sup.pdf` y las muestras SADF del reporte de diseño (`sadf-*.pdf`; el reporte trae nombres y correos del personal, por eso tampoco se versiona). No se versionan; ver "Pendiente".
 
 ```bash
 npm test
@@ -50,7 +60,7 @@ npm run test:web
 
 - `npm test`: regresión. Fija cómo se clasifica cada página, cuántas filas tiene cada tabla y qué hallazgos reales tienen que aparecer.
 - `npm run test:mutation`: **inyección de errores**. Altera un dato por vez (fijo, distancia, curso, coordenada, altitud, FL, velocidad, path terminator o frecuencia), vuelve a correr la comparación y mide qué porcentaje detecta. Falla si la detección total baja del 95 %.
-- `npm run test:web`: abre la página en Chromium, carga los dos PDF, corre el modo "Todo" y verifica que no haya errores.
+- `npm run test:web`: abre la página en Chromium, carga los dos PDF, corre el modo "Todo" y verifica que no haya errores. Si están las muestras SADF (`sadf-reporte.pdf`, `sadf-carta.pdf`, `sadf-texto.pdf`, `sadf-tabla.pdf`), también corre "Reporte vs carta" con tres PDF en el casillero B.
 
 ### Detección medida (AIP AMDT 1/2027 + SUP A107/2025, SASA; 1409 errores inyectados)
 
@@ -75,6 +85,35 @@ El reporte HTML (`npm run compare`) y el PDF de la web muestran **dos imágenes 
 Cada imagen va seguida de su tabla: imagen de diferencias → tabla de diferencias → imagen para revisar → tabla para revisar. En el PDF, la tabla va en la misma hoja que su imagen si entra entera; para hacerle lugar, la imagen puede achicarse hasta el 70 %. Si no entra, la tabla empieza en la hoja siguiente. Al final van los cambios esperados (y los que coinciden, si se piden).
 
 En las dos imágenes el fondo es la carta A atenuada. En cada zona marcada aparece la superposición real, pero solo la capa del hallazgo: magenta y azul para texto y trazo, verde para relleno o color. Así un cambio para revisar no ensucia la imagen de diferencias. Los números son los de la columna N° de la tabla. Los hallazgos sin posición en la carta (márgenes, resúmenes) se listan debajo de la imagen.
+
+## Reporte de diseño vs carta
+
+Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte tiene más datos que la carta; lo que va a la carta está en **azul o celeste**. El color se lee del PDF (el operador de relleno de cada texto), no de una imagen, así que es exacto. Las secciones se reconocen por el **título**, no por el número, porque la numeración cambia entre el reporte de SID, STAR y aproximación.
+
+| Del reporte | En la carta | Cómo se compara |
+|---|---|---|
+| Procedure Identification + designadores, AD Name, ICAO | Título | Igual, sin importar espacios (sirve para títulos girados 90°) |
+| AD Elevation (valor en ft entre paréntesis) | AD ELEV | El valor alineado con el rótulo, en el sentido del texto |
+| Variation (valor y año), TA | Recuadro de MSA, TRANS ALT / TA | Igual |
+| Minimum Sector Altitude | Círculo MSA | Radio, referencia (ARP o ident.) y altitud de cada sector |
+| NAVAID, Fix and Waypoint | Rótulos de fijos | Que esté el fijo. La altitud mínima: si está **en azul** tiene que estar debajo del fijo; si no está en azul solo se compara cuando la carta muestra una. Coordenadas y frecuencia cuando la carta las tiene (redondeo: 5 o más hacia arriba) |
+| Holding | Espera | MHA, velocidad máxima, alejamiento (NM o MIN), WD y los dos rumbos |
+| Controlling Obstacles | Cotas | Cada obstáculo que no es DTM tiene que tener su cota en la carta, en su posición, redondeada (0,5 o más hacia arriba) |
+| Controlling Obstacles (altitud mínima) | **Altitud del tramo** | Para cada tramo, la mayor "Minimum Altitude" de sus obstáculos. Los tramos salen de "Controlling Obstacles (Cont.)" (p.ej. `LANDA - TF #2 (LANDA - DF423)`). Si la cantidad de filas coincide con la de tramos se asignan en orden; si no, por cercanía respetando el orden. En los tramos HM se controla contra la MHA de la espera |
+| Remarks (Highest Point, cambios, fecha de diseño) | Cota máxima, margen | Igual |
+| Textos (STAR/SID text, notas, frustrada) | Notas de la carta y página de texto | Se cubre el texto sin espacios ni signos con los textos de la carta: no importa dónde corta la línea. Una diferencia se muestra palabra por palabra (p.ej. «CURSE» en vez de «COURSE») |
+| (tabla cargada con la carta) | Tabla de codificación | Coordenadas de cada fijo contra el reporte |
+
+**Georreferencia.** Para ubicar cotas y tramos se usa la grilla rotulada de la carta (meridianos y paralelos); los fijos del reporte confirman el ajuste. Si no hay grilla, se ajusta con los rótulos de los fijos descartando los recuadros "fuera de escala". Con la grilla también se controla la **escala gráfica**.
+
+Resultado con el ejemplo SADF (STAR RNP RWY 05, reporte + carta + página de texto + tabla): 99 coincidencias y estos hallazgos, todos verificados a mano:
+
+- Cota `369'`: el obstáculo es 369,72 ft, redondeado da `370'`.
+- Nota en inglés: «On **curse** 272º» en la carta, «On **course**» en el reporte.
+- El reporte numera «1)» el segundo caso del procedimiento de falla en inglés; la página de texto dice «2)».
+- Tabla: LANDA y DF423 tienen la coordenada de DF422 (tramos de 24,7 y 14,5 NM con longitud cero).
+- Escala gráfica: 10 NM ≈ 52 pt; según la grilla 10 NM ≈ 82 pt (Revisar).
+- Revisar: el bloque de comunicaciones del reporte es una imagen; la cota de 223 ft (LANDA → DF423) no aparece; los tramos TF no muestran altitud en la carta (ver Pendiente).
 
 ## Márgenes
 
@@ -183,6 +222,8 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 - La simbología de puntos significativos tiene los límites detallados arriba (TACAN, VORTAC y COP fuera del catálogo; plantillas sin muestra real en Revisar).
 - La superposición gráfica corrige desplazamientos, pero no cambios de escala ni rotaciones.
 - En el SUP los textos verticales del margen se extraen sin espacios ("DISEÑOEANA-NAVEGACIÓN…"). Se comparan sin espacios, así que no da falsas diferencias, pero se muestran así.
+- Reporte de diseño: probado con un solo ejemplo (STAR SADF). El parser del reporte de aproximación (ILS, VOR, RNP) y de SID está armado con las guías, sin un PDF real: puede necesitar ajustes. Los mínimos, la DA/DH, el perfil y la pendiente de ascenso todavía no se comparan.
+- Si el bloque de comunicaciones del reporte es una imagen, no se compara (no hay OCR).
 - La capa de color no detecta cambios de tono menores a 8/255 ni rasgos de menos de ~12 píxeles por celda de 20×20 a la escala de comparación (1000 px de ancho).
 
 ## Estructura
@@ -202,4 +243,6 @@ scripts/build-web.js  copia el motor dentro de la página
 - Subir a GitHub y correr las pruebas en CI. Para eso hay que decidir si los PDF de prueba se versionan.
 - Ampliar el corpus: IAC de otros aeródromos, más STAR y WAC.
 - Detectar subrayado y sobrerrayado de altitudes a partir del dibujo vectorial.
+- Reporte de diseño: en la STAR de SADF solo SEMDI muestra altitud; los tramos TF no tienen rótulo de altitud y salen como "Revisar". Confirmar si en ese tipo de carta va la altitud de cada tramo o si solo se controla donde la carta la publica.
+- Reporte de diseño: sumar mínimos, DA/DH, OCA, perfil, RDH y pendiente de ascenso con un reporte de aproximación y uno de SID reales.
 - Calibrar las plantillas de símbolos sin muestra real (VOR, NDB, DME, sobrevuelo) con cartas que los tengan, y sumar TACAN, VORTAC y COP.

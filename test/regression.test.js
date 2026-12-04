@@ -262,3 +262,115 @@ test('simbología: catálogo GEN 2.3', () => {
   for (const id of ['WPT_PASO_F', 'WPT_PASO_O', 'WPT_SOBRE_F', 'WPT_SOBRE_O', 'TRI_F', 'TRI_O', 'VOR_F', 'VOR_O', 'VORDME_F', 'VORDME_O', 'NDB_F', 'NDB_O', 'DME', 'FAF', 'ATS_MET']) assert.ok(ids.includes(id), id);
   assert.deepStrictEqual(E.SYMBOLS.filter(s => s.real).map(s => s.id).sort(), ['FAF', 'TRI_O', 'VORDME_O', 'WPT_PASO_F', 'WPT_PASO_O']);
 });
+
+/* ---------- Reporte de diseño (STAR RNP RWY 05 SADF): reporte vs carta, texto y tabla ---------- */
+const SADF = ['sadf-reporte', 'sadf-carta', 'sadf-texto', 'sadf-tabla'].map(n => S(n + '.pdf'));
+const haveSadf = SADF.every(f => fs.existsSync(f));
+let sadf;
+const readPdf = async f => E.readDocument(await require('pdfjs-dist/legacy/build/pdf.js').getDocument({ data: new Uint8Array(fs.readFileSync(f)), isEvalSupported: false, verbosity: 0 }).promise, 'auto');
+const getSadf = async () => {
+  if (sadf) return sadf;
+  const [rep, carta, texto, tabla] = await Promise.all(SADF.map(readPdf));
+  const R = [...rep.reports.values()][0];
+  return (sadf = { rep, R, carta, texto, tabla, side: () => ({ pages: [carta.pages[0], texto.pages[0]], tables: [...tabla.tables.values()] }) });
+};
+const clone = pg => ({ ...pg, runs: pg.runs.map(r => ({ ...r })) });
+const setRun = (pg, t, s, nearId) => { const lab = nearId && pg.runs.find(x => x.t === nearId); const r = pg.runs.filter(x => x.t === t).sort((a, b) => lab ? Math.hypot(a.x - lab.x, a.y - lab.y) - Math.hypot(b.x - lab.x, b.y - lab.y) : 0)[0]; assert.ok(r, 'no está el rótulo ' + t); r.s = s; r.t = s.replace(/\s+/g, '').toUpperCase(); delete r.nt; };
+
+test('reporte: clasificación, color azul y secciones (SADF)', { skip: !haveSadf }, async () => {
+  const { rep, R, carta } = await getSadf();
+  assert.ok(rep.pages.every(p => p.kind === 'report' && p.colors));
+  // la carta tiene el título girado 90°: igual se reconoce como carta del procedimiento
+  assert.strictEqual(carta.pages[0].kind, 'chart');
+  assert.strictEqual(carta.pages[0].proc, 'STAR RNP RWY 05 · SNT 1U - LANDA 1U - TENIL 1U - VURID 1U');
+  assert.strictEqual(R.proc, 'STAR RNP RWY 05 · SNT 1U - LANDA 1U - TENIL 1U - VURID 1U');
+  assert.deepStrictEqual([R.adName, R.icao, R.adElev.ft, R.ta, R.variation.deg, R.variation.dir, R.variation.year], ['SAN FERNANDO', 'SADF', 11, 10000, 10, 'W', '2026']);
+  assert.deepStrictEqual({ ref: R.msa.ref, radius: R.msa.radius, alt: R.msa.sectors[0].alt }, { ref: 'ARP', radius: 25, alt: 3000 });
+  assert.strictEqual(R.fixes.length, 14);
+  // solo la altitud de SEMDI está en azul (va a la carta)
+  assert.deepStrictEqual(R.fixes.filter(f => f.altBlue).map(f => f.ident), ['SEMDI']);
+  assert.deepStrictEqual(R.holdings.map(h => [h.ident, h.alt, h.ias, h.courses.join('/'), h.legNM, h.wd]), [['LANDA', 5000, 210, '173/353', 4, 5.2], ['TENIL', 7000, 220, '349/169', 4, 5.6], ['SNT', 5000, 210, '122/302', 4, 5.2]]);
+  assert.deepStrictEqual([R.highest.elev, R.highest.label], [802.17, 803]);
+});
+
+test('reporte: altitud máxima por tramo (Controlling Obstacles → tramos)', { skip: !haveSadf }, async () => {
+  const { R } = await getSadf();
+  assert.strictEqual(R.obstacles.length, 28);
+  assert.strictEqual(R.legs.length, 30);
+  const leg = (t, n) => R.legs.find(l => l.trans === t && l.n === n);
+  assert.strictEqual(leg('LANDA', 1).maxAlt.ft, 5000); // HM
+  assert.strictEqual(leg('TENIL', 1).maxAlt.ft, 7000);
+  assert.strictEqual(leg('LANDA', 2).maxAlt.ft, 4000);
+  // SNT tiene 3 filas TF para 5 tramos: se asignan por cercanía respetando el orden
+  assert.deepStrictEqual(R.obstacles.filter(o => o.name === 'SNT' && o.leg === 'TF').map(o => o.legRef.from + '-' + o.legRef.to), ['SNT-DF422', 'SNT-DF422', 'DF422-DF410']);
+});
+
+test('reporte vs carta + texto + tabla (SADF): hallazgos reales', { skip: !haveSadf }, async () => {
+  const { R, side } = await getSadf();
+  const fs_ = E.compareReportChart(R, side());
+  const bad = fs_.filter(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO').map(f => `${f.ref}|${f.field}|${f.found}`);
+  assert.deepStrictEqual(bad.sort(), [
+    "11. STAR text (If Required)|Texto|«2» en vez de «1»", // el reporte numera "1)" el segundo caso en inglés
+    "11. STAR text (If Required)|Texto|«CURSE» en vez de «COURSE»", // "On curse" en la carta
+    "DF423|Coordenadas (tabla)|S 34°25'42.97\" W 058°50'03.80\"", // coordenada copiada de DF422 en la tabla
+    "LANDA|Coordenadas (tabla)|S 34°25'42.97\" W 058°50'03.80\"",
+    "Obstáculo 370'|Cota en la carta|369'", // 369,72 ft se redondea a 370
+  ].sort());
+  const ok = (ref, field) => assert.strictEqual((fs_.find(f => f.ref === ref && f.field === field) || {}).status, 'OK', ref + ' ' + field);
+  ok('Encabezado', 'AD ELEV'); ok('Encabezado', 'Altitud de transición'); ok('Encabezado', 'Variación magnética (año)');
+  ok('MSA', 'Radio y referencia'); ok('MSA', 'Altitud sector 0°–360°'); ok('SEMDI', 'Altitud mínima del fijo');
+  ok('Espera LANDA', 'Altitud mínima (MHA)'); ok('Espera TENIL', 'Velocidad máxima'); ok('Espera SNT', 'Rumbo magnético');
+  ok('Obstáculo más alto', 'Cota máxima'); ok('Obstáculo 596\'', 'Cota en la carta');
+  // la escala gráfica no coincide con la grilla de la carta (10 NM ≈ 52 pt contra ≈ 82 pt)
+  assert.strictEqual(fs_.find(f => f.field === 'Escala gráfica vs grilla').status, 'REVISAR');
+});
+
+test('reporte vs carta: detecta errores sembrados en la carta', { skip: !haveSadf }, async () => {
+  const { R, carta, texto } = await getSadf();
+  const cases = [
+    ['ADELEV', null, "11'", "12'", 'Encabezado|AD ELEV'],
+    [null, null, "10000'", "1000'", 'Encabezado|Altitud de transición'],
+    ['LANDA', null, "MHA5000'", "MHA6000'", 'Espera LANDA|Altitud mínima (MHA)'],
+    ['TENIL', null, "MAX220KT", "MAX230KT", 'Espera TENIL|Velocidad máxima'],
+    ['SEMDI', null, "4000'", "5000'", 'SEMDI|Altitud mínima del fijo'],
+    [null, null, "3000'", "3500'", 'MSA|Altitud sector 0°–360°'],
+    [null, null, "10ºW(2026)", "10ºW (2025)", 'Encabezado|Variación magnética (año)'],
+    [null, null, "312'", "321'", "Obstáculo 312'|Cota en la carta"],
+    [null, null, "DF423", "DF432", 'DF423|Fijo en la carta'],
+  ];
+  for (const [nearId, , from, to, key] of cases) {
+    const pg = clone(carta.pages[0]);
+    setRun(pg, from, to, nearId);
+    const f = E.compareReportChart(R, { pages: [pg, texto.pages[0]], tables: [] }).filter(x => `${x.ref}|${x.field}` === key);
+    assert.ok(f.length && f.every(x => x.status !== 'OK'), `${from} → ${to} no se detectó (${key}): ${JSON.stringify(f.map(x => x.status))}`);
+  }
+  // nota de la carta con una palabra cambiada
+  const pg = clone(carta.pages[0]);
+  const r = pg.runs.find(x => x.s.startsWith('SNT - LANDA - TENIL - VURID: MAX 250KT')); r.s = 'SNT - LANDA - TENIL - VURID: MAX 230KT'; r.t = r.s.replace(/\s+/g, '').toUpperCase();
+  const f = E.compareReportChart(R, { pages: [pg, texto.pages[0]], tables: [] }).find(x => x.expected === 'SNT - LANDA - TENIL - VURID: MAX 250KT');
+  assert.strictEqual(f.status, 'DIFERENCIA'); assert.match(f.found, /230KT|230/);
+});
+
+test('reporte vs reporte: igual consigo mismo y detecta cambios', { skip: !haveSadf }, async () => {
+  const { R } = await getSadf();
+  const same = E.compareReports(R, R);
+  assert.ok(same.length > 100 && same.every(f => f.status === 'OK'), same.filter(f => f.status !== 'OK').map(f => f.ref + ' ' + f.field).join(', '));
+  const B = JSON.parse(JSON.stringify(R, (k, v) => (k === 'legRef' || k === 'rows' ? undefined : v)));
+  B.fixes.find(f => f.ident === 'DF423').alt.ft = 4500;
+  B.obstacles[3].elev = 361.05;
+  B.holdings[1].ias = 230;
+  B.texts[2].text = 'SNT - LANDA - TENIL - VURID: MAX 230KT';
+  B.ta = 11000;
+  const A = JSON.parse(JSON.stringify(R, (k, v) => (k === 'legRef' || k === 'rows' ? undefined : v)));
+  const d = E.compareReports(A, B).filter(f => f.status !== 'OK').map(f => `${f.ref}|${f.field}`);
+  for (const want of ['Fijo DF423|Altitud mínima', 'Espera TENIL|Velocidad máx.', 'Variación|Altitud de transición', 'Texto|Párrafo']) assert.ok(d.includes(want), want + ' en ' + d.join(', '));
+  assert.ok(d.some(x => x.startsWith('Obstáculo LANDA -Arrival - TF') && x.endsWith('Elevación')));
+});
+
+test('tabla SADF: tramos de longitud cero y fijos con la misma coordenada', { skip: !haveSadf }, async () => {
+  const { tabla } = await getSadf();
+  const t = [...tabla.tables.values()][0];
+  const f = E.checkTable(t, { ...E.DEFAULTS, side: 'B' });
+  assert.ok(f.some(x => x.ref === 'LANDA → DF423' && x.status === 'DIFERENCIA'));
+  assert.ok(f.some(x => x.field === 'Coordenadas' && /LANDA/.test(x.ref) && /DF423/.test(x.ref) && /DF422/.test(x.ref)));
+});

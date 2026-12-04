@@ -2,7 +2,7 @@
 'use strict';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', ESPERADO: 'Esperado', OK: 'Coincide' };
-const MODE = { tt: 'Tabla vs tabla', cons: 'Consistencia interna', fix: 'Fijos entre tablas', cc: 'Carta vs carta', marg: 'Márgenes de cada archivo' };
+const MODE = { rc: 'Reporte de diseño vs carta', rr: 'Reporte vs reporte', tt: 'Tabla vs tabla', cons: 'Consistencia interna', fix: 'Fijos entre tablas', cc: 'Carta vs carta', marg: 'Márgenes de cada archivo' };
 const cnt = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, ESPERADO: 0, OK: 0 }; fs.forEach(f => c[f.status]++); return c; };
 
 function rows(fs, showOk) {
@@ -29,7 +29,7 @@ function layers(s, r) {
 }
 
 exports.html = r => {
-  const groups = ['tt', 'fix', 'cons', 'marg', 'cc'];
+  const groups = ['rc', 'rr', 'tt', 'fix', 'cons', 'marg', 'cc'];
   const tot = cnt(r.sections.flatMap(s => s.findings));
   const secs = groups.map(g => {
     const S = r.sections.filter(s => s.mode === g);
@@ -39,7 +39,7 @@ exports.html = r => {
       const c = cnt(s.findings);
       const ok = g === 'cons' && !c.DIFERENCIA && !c.REVISAR && !c['NO ENCONTRADO'];
       return `<details class="sec" ${ok ? '' : 'open'}><summary><span class="t">${esc(s.title)}</span><span class="c"><b class="d">${c.DIFERENCIA + c['NO ENCONTRADO']}</b> dif · <b class="r">${c.REVISAR}</b> rev · ${c.ESPERADO ? c.ESPERADO + ' esp · ' : ''}${c.OK} ok</span></summary>
-      ${s.layers ? layers(s, r) : rows(s.findings, g === 'tt')}</details>`;
+      ${s.layers ? layers(s, r) : rows(s.findings, g === 'tt' || g === 'rc' || g === 'rr')}</details>`;
     }).join('')}</section>`;
   }).join('');
   const un = r.unpaired.length ? `<section class="grp"><h2>Sin pareja en el otro archivo</h2><p class="lead">No se comparan contra el otro archivo. Las tablas igual pasan por la consistencia interna y el registro de fijos.</p><ul class="un">${r.unpaired.map(u => `<li><b>${u.what}</b> ${esc(u.proc)} <span>solo en ${u.side}${u.page ? ' · pág. ' + u.page : ''}</span></li>`).join('')}</ul></section>` : '';
