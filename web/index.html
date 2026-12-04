@@ -30,6 +30,11 @@ h1,h2,h3{font-family:Archivo,"IBM Plex Sans",sans-serif;line-height:1.05;margin:
 .prof text{font:600 16px "IBM Plex Sans",sans-serif;fill:#fff}
 .prof .sm{font:500 12px "IBM Plex Mono",monospace;fill:#cfe0f2}
 .setup{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
+#dlBox{max-width:min(560px,calc(100vw - 32px));border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);padding:20px}
+#dlBox::backdrop{background:rgb(0 0 0/.45)}
+#dlBox h3{margin:0 0 8px}#dlBox p{margin:0 0 12px;line-height:1.45}
+#dlBox textarea{width:100%;height:160px;font:13px "IBM Plex Mono",monospace;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);padding:8px;margin-bottom:12px}
+.dlAct{display:flex;flex-wrap:wrap;gap:8px}.dlAct button{font:500 15px "IBM Plex Sans",sans-serif;min-height:44px;padding:8px 14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:4px;cursor:pointer}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:20px}
 .panel h2{font-size:21px;font-weight:700;margin-bottom:12px;display:flex;gap:10px;align-items:baseline}
 .panel h2 b{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--aip);color:#fff;font-size:15px;flex:none}
@@ -196,6 +201,17 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
 <footer class="band"><div class="wrap">Prototipo. Probado con cartas IAC, SID y STAR y sus tablas de codificación de la AIP Argentina (formato MicroStation, incluidas tablas apaisadas). Detección medida con errores inyectados: ver el repositorio. Las cartas escaneadas (imagen) no se pueden leer: necesitan PDF con texto.</div></footer>
 <div class="toast" id="toast" role="status"></div>
+<dialog id="dlBox" aria-labelledby="dlTit">
+  <h3 id="dlTit">No se pudo descargar</h3>
+  <p id="dlWhy"></p>
+  <textarea id="dlTxt" readonly hidden aria-label="Contenido del archivo"></textarea>
+  <div class="dlAct">
+    <button type="button" id="dlPerm" hidden>Activar descargas</button>
+    <button type="button" id="dlRetry">Reintentar</button>
+    <button type="button" id="dlCopy" hidden>Copiar contenido</button>
+    <button type="button" id="dlClose">Cerrar</button>
+  </div>
+</dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
@@ -1735,16 +1751,49 @@ $('tabs').addEventListener('click', e => { const b = e.target.closest('button');
 $('list').addEventListener('click', e => { const tr = e.target.closest('tr.f'); if (!tr) return; S.sel = +tr.dataset.n === S.sel ? null : +tr.dataset.n; renderList(); renderView(); });
 
 /* ---- exportación ---- */
+/* Descargas: la página corre dentro del visor de claude.ai, que no deja descargar con un enlace común;
+   el archivo se entrega con la capacidad "downloads" (el visor pide confirmación). Si el visor no la ofrece
+   o el permiso está negado, se explica por qué y se ofrece una salida (activar el permiso o copiar el contenido). */
+const api = async name => { try { return window.claude && typeof window.claude.use === 'function' ? await window.claude.use(name) : null; } catch { return null; } };
 async function saveFile(name, data) {
-  try {
-    if (window.claude && typeof window.claude.use === 'function') {
-      const dl = await window.claude.use('downloads');
-      if (dl) { await dl.save({ filename: name, data }); toast('Archivo listo: ' + name); return; }
+  const dl = await api('downloads');
+  if (dl) {
+    try { await dl.save({ filename: name, data }); toast('Archivo listo: ' + name); return; }
+    catch (err) {
+      const c = (err && err.code) || 'unavailable';
+      if (c === 'declined') { toast('Descarga cancelada.'); return; }
+      if (c === 'rate_limited') return dlFail(name, data, 'Hay otra descarga esperando confirmación. Respondé esa ventana o esperá unos segundos y tocá Reintentar.');
+      if (c === 'host_unavailable') return dlFail(name, data, 'Esta app de Claude no puede guardar archivos (pasa en algunos teléfonos Android). Abrí la página en un navegador o en una computadora.');
+      if (c === 'too_large') return dlFail(name, data, 'El archivo es demasiado grande para este visor. Probá con menos pares de comparación.');
+      if (/not_granted|capability/.test(c)) return dlFail(name, data, 'Las descargas están desactivadas para esta página. Activalas con el botón de abajo (o desde el menú Permisos del artefacto) y tocá Reintentar.', true);
+      return dlFail(name, data, 'El visor no aceptó el archivo (' + c + '). Tocá Reintentar; si sigue, abrí la página en claude.ai con tu cuenta.');
     }
-  } catch (err) { if (err && err.code === 'declined') return; if (err && err.code && !/unavailable|not_granted|capability/.test(err.code)) { toast('No se pudo descargar: ' + (err.message || err.code)); return; } }
-  try { const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data])); const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); }
-  catch (err) { toast('Este visor no permite descargas. Usá "Copiar registro".'); }
+  }
+  const perms = await api('permissions');
+  const st = perms ? await perms.state('downloads').catch(() => 'unavailable') : 'unavailable';
+  if (st === 'denied') return dlFail(name, data, 'Las descargas están desactivadas para esta página. Activalas con el botón de abajo (o desde el menú Permisos del artefacto) y tocá Reintentar.', true);
+  if (!window.claude) { // página abierta fuera del visor (archivo local o servidor propio): descarga común
+    const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data])); const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 4000); return;
+  }
+  dlFail(name, data, 'Este visor no ofrece descargas (pasa, por ejemplo, si abriste el enlace sin iniciar sesión en claude.ai o desde una app que no las permite). Iniciá sesión en claude.ai y abrí el enlace de nuevo, o abrilo en un navegador de computadora.');
 }
+let dlLast = null;
+async function dlFail(name, data, why, perm) {
+  dlLast = { name, data };
+  $('dlWhy').textContent = why;
+  $('dlPerm').hidden = !perm;
+  // CSV y JSON se pueden copiar a mano; el PDF no
+  let txt = typeof data === 'string' ? data : (data instanceof Blob && /json|csv|text/.test(data.type) ? await data.text() : null);
+  if (txt == null && /\.(csv|json)$/.test(name) && data instanceof Blob) txt = await data.text();
+  $('dlTxt').hidden = $('dlCopy').hidden = txt == null;
+  $('dlTxt').value = txt == null ? '' : txt.replace(/^\uFEFF/, '');
+  if (txt == null) $('dlWhy').textContent += ' Mientras tanto, «Copiar registro» copia los hallazgos para pegarlos en Excel.';
+  const d = $('dlBox'); if (d.showModal) { if (!d.open) d.showModal(); } else toast(why);
+}
+$('dlClose').addEventListener('click', () => $('dlBox').close());
+$('dlRetry').addEventListener('click', () => { $('dlBox').close(); if (dlLast) saveFile(dlLast.name, dlLast.data); });
+$('dlPerm').addEventListener('click', async () => { const p = await api('permissions'); if (!p) { toast('Abrí el menú Permisos del artefacto y activá las descargas.'); return; } try { await p.manage(); } catch { toast('Abrí el menú Permisos del artefacto y activá las descargas.'); } });
+$('dlCopy').addEventListener('click', async () => { const t = $('dlTxt'); try { await navigator.clipboard.writeText(t.value); toast('Contenido copiado: pegalo en Excel o en un archivo de texto.'); } catch { t.focus(); t.select(); toast('Seleccioné el texto: copialo con Ctrl+C.'); } });
 const stamp = () => { const d = S.when || new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
 function rowsFlat(includeOk) { const o = []; S.results.forEach(r => r.findings.forEach(f => { if (includeOk || f.status !== 'OK') o.push([r.title, f.n, f.ref, f.field, f.expected, f.found, ST[f.status], f.note || '', f.page ? (f.side || '') + ' p.' + f.page : '']); })); return o; }
 function csv() { const H = ['Par', 'N', 'Item', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observacion', 'Pagina']; return '﻿' + [H].concat(rowsFlat(true)).map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n'); }
