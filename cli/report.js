@@ -2,7 +2,7 @@
 'use strict';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', ESPERADO: 'Esperado', OK: 'Coincide' };
-const MODE = { tt: 'Tabla vs tabla', cons: 'Consistencia interna', fix: 'Fijos entre tablas', cc: 'Carta vs carta' };
+const MODE = { tt: 'Tabla vs tabla', cons: 'Consistencia interna', fix: 'Fijos entre tablas', cc: 'Carta vs carta', marg: 'Márgenes de cada archivo' };
 const cnt = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, ESPERADO: 0, OK: 0 }; fs.forEach(f => c[f.status]++); return c; };
 
 function rows(fs, showOk) {
@@ -13,7 +13,7 @@ function rows(fs, showOk) {
 }
 
 exports.html = r => {
-  const groups = ['tt', 'fix', 'cons', 'cc'];
+  const groups = ['tt', 'fix', 'cons', 'marg', 'cc'];
   const tot = cnt(r.sections.flatMap(s => s.findings));
   const secs = groups.map(g => {
     const S = r.sections.filter(s => s.mode === g);
@@ -22,7 +22,7 @@ exports.html = r => {
       const c = cnt(s.findings);
       const ok = g === 'cons' && !c.DIFERENCIA && !c.REVISAR && !c['NO ENCONTRADO'];
       return `<details class="sec" ${ok ? '' : 'open'}><summary><span class="t">${esc(s.title)}</span><span class="c"><b class="d">${c.DIFERENCIA + c['NO ENCONTRADO']}</b> dif · <b class="r">${c.REVISAR}</b> rev · ${c.ESPERADO ? c.ESPERADO + ' esp · ' : ''}${c.OK} ok</span></summary>
-      ${s.overlay ? `<figure><img src="${s.overlay}" alt="Superposición de ${esc(s.proc)}: gris = igual, magenta = solo en A, azul = solo en B, recuadros = zonas con diferencias"><figcaption><i class="k a"></i>solo en A (${esc(r.A)}) <i class="k b"></i>solo en B (${esc(r.B)}) <i class="k y"></i>zona con diferencias · ${(100 * (s.ratio || 0)).toFixed(1)} % del dibujo distinto</figcaption></figure>` : ''}
+      ${s.overlay ? `<figure><img src="${s.overlay}" alt="Superposición de ${esc(s.proc)}: gris = igual, magenta = solo en A, azul = solo en B, verde = relleno o color distinto, recuadros = zonas con diferencias"><figcaption><i class="k a"></i>solo en A (${esc(r.A)}) <i class="k b"></i>solo en B (${esc(r.B)}) <i class="k g"></i>relleno o color distinto <i class="k y"></i>zona con diferencias · ${(100 * (s.ratio || 0)).toFixed(1)} % del dibujo distinto</figcaption></figure>` : ''}
       ${rows(s.findings, g === 'tt')}</details>`;
     }).join('')}</section>`;
   }).join('');
@@ -51,7 +51,7 @@ td{padding:6px 10px;border-bottom:1px solid var(--line);vertical-align:top}td.v{
 .s-DIFERENCIA .pill,.s-NO .pill{color:var(--dif)}.s-REVISAR .pill{color:var(--rev)}.s-OK .pill{color:var(--ok);border-style:dashed}.s-ESPERADO .pill{color:var(--esp);border-style:dotted}.tot .e b{color:var(--esp)}.rules{background:var(--card);border:1px solid var(--line);padding:10px 14px;margin:0 0 10px}.rules li{margin:4px 0}.rules code{font-family:"JetBrains Mono",monospace;font-size:12.5px}
 .clean{padding:4px 14px 14px;color:var(--mute);margin:0}
 figure{margin:0 14px 12px;border:1px solid var(--line)}figure img{display:block;width:100%;max-width:640px;margin:0 auto;height:auto;background:#fff}
-figcaption{font-size:13px;color:var(--mute);padding:8px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}.k{display:inline-block;width:12px;height:12px}.k.a{background:#d61462}.k.b{background:#1460d6}.k.y{border:2px solid #f2be00}
+figcaption{font-size:13px;color:var(--mute);padding:8px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}.k{display:inline-block;width:12px;height:12px}.k.a{background:#d61462}.k.b{background:#1460d6}.k.g{background:#00a66e}.k.y{border:2px solid #f2be00}
 .un{list-style:none;padding:0;margin:0;display:grid;gap:4px}.un li{background:var(--card);border:1px solid var(--line);padding:6px 10px}.un span{color:var(--mute);font-size:13px}
 footer{color:var(--mute);font-size:13px;margin-top:40px;border-top:1px solid var(--line);padding-top:12px}
 @media(max-width:640px){table,thead,tbody,tr,td{display:block}thead{display:none}tr{padding:8px 0;border-bottom:1px solid var(--line)}td{border:0;padding:2px 12px}}

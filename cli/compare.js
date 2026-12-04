@@ -74,6 +74,8 @@ async function run(o) {
     const f = E.checkTable(t, { ...opt, side });
     res.sections.push({ mode: 'cons', proc: t.proc, title: `${t.proc} — consistencia interna (${side} pág. ${t.pages.join(', ')})`, findings: sortF(f) });
   }
+  // ---- márgenes: coherencia dentro de cada archivo ----
+  for (const [side, d] of [['A', A], ['B', B]]) res.sections.push({ mode: 'marg', proc: 'Márgenes ' + side, title: `Márgenes de ${side}: edición, fecha, fecha de diseño, notas de cambio y página AIP`, findings: sortF(E.checkMarginsFile(d.data.pages, side)) });
   // ---- fijos entre todas las tablas (A y B) ----
   const all = [...[...tA.values()].map(t => ({ side: 'A', t })), ...[...tB.values()].map(t => ({ side: 'B', t }))];
   res.sections.push({ mode: 'fix', proc: 'Registro de fijos', title: 'Coordenadas de un mismo fijo en todas las tablas (A y B)', findings: sortF(E.checkFixRegistry(all)) });
@@ -89,7 +91,7 @@ async function run(o) {
       const WD = 1000, rA = raster(A.file, pa.num, WD, tmp), rB = raster(B.file, pb.num, WD, tmp);
       const v = E.pixelDiff(rA, rB, WD / pa.W);
       if (v.warn) f.unshift({ kind: 'Carta vs carta', ref: 'Gráfico', field: 'Superposición', expected: '—', found: v.warn, status: 'REVISAR', note: 'Comprobá que se esté comparando la misma carta' });
-      v.boxes.forEach((bx, k) => f.push({ kind: 'Carta vs carta', ref: 'Zona gráfica ' + (k + 1), field: 'Dibujo', expected: '—', found: bx.frac + ' % de píxeles distintos', status: 'REVISAR', note: 'Diferencia de trazo o símbolo (ver superposición: magenta = solo en A, azul = solo en B)', box: bx }));
+      f.push(...E.drawingFindings(v.boxes));
       const png = new PNG({ width: v.w, height: v.h }); png.data = Buffer.from(v.pixels.buffer);
       // cajas de zonas con diferencias
       for (const bx of v.boxes) box(png, bx, v.sc);

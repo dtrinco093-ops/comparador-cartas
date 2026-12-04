@@ -230,10 +230,104 @@
       if (pg.kind !== 'table') continue;
       const rows = parseTablePage(pg);
       const key = pg.proc || ('Tabla pág. ' + pg.num);
-      if (!map.has(key)) map.set(key, { proc: key, title: pg.title, pages: [], rows: [] });
-      const t = map.get(key); t.pages.push(pg.num); t.rows.push(...rows);
+      if (!map.has(key)) map.set(key, { proc: key, title: pg.title, pages: [], rows: [], margins: [] });
+      const t = map.get(key); t.pages.push(pg.num); t.rows.push(...rows); t.margins.push(marginInfo(pg));
     }
     return map;
+  }
+
+  /* ---------- Márgenes: encabezado, pie y textos de borde (fecha de diseño, cambios, criterio) ----------
+     Se leen como campos con nombre y se comparan campo por campo, no como rótulos sueltos.
+     Así "Fecha de diseño: MAY 2025" contra "DISEÑO EANA" sale como "falta la fecha de diseño en B",
+     y no como un par de textos mal emparejados. */
+  const MES = '(?:ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|SETIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE|ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)(?![A-ZÁÉÍÓÚ])';
+  const MARGIN_RUN = [
+    ['disenio', /^\s*(?:FECHA\s*DE\s*)?DISE[ÑN]O/i],
+    ['cambios', /^\s*CAMBIOS\s*:/i],
+    ['changes', /^\s*CHANGES\s*:/i],
+    ['criterio', /^\s*(?:PANS\s*-?\s*OPS|TERPS)/i],
+    ['area', /^\s*DIRECCI[ÓO]N/i],
+  ];
+  const isMarginRun = (pg, r) => { const ny = r.y / pg.H; return ny < 0.045 || ny > 0.955 || MARGIN_RUN.some(([, re]) => re.test(r.s)); };
+  const nrm = v => (v || '').toUpperCase().replace(/\s+/g, '').replace(/\.$/, '');
+  function marginInfo(pg) {
+    const m = { page: pg.num, kind: pg.kind, proc: pg.proc || '' };
+    const line = f => pg.runs.filter(r => f(r.y / pg.H)).sort((a, b) => a.x - b.x).map(r => r.s).join(' ').replace(/\s+/g, ' ').trim();
+    const head = line(y => y < 0.045), foot = line(y => y > 0.92), hf = head + ' ' + foot; // pie: en tablas apaisadas de la AIP está al 93,7 %
+    let x;
+    if (/AIP\s*ARGENTINA/i.test(hf)) m.publicacion = 'AIP ARGENTINA';
+    if ((x = hf.match(/\b([A-Z]{4})\s*(AD\s*2\s*\.\s*[A-Z]+\s*\d*|ENR\s*[\d.]+[\d]|GEN\s*[\d.]+[\d])/))) m.pagina = (x[1] + ' ' + x[2]).replace(/\s+(?=[\d.])|(?<=AD)\s+/g, '');
+    if ((x = foot.match(/(AMDT\s*AIRAC\s*\d+\s*\/\s*\d{4}|AIRAC\s*AMDT\s*\d+\s*\/\s*\d{4}|AMDT\s*\d+\s*\/\s*\d{4}|SUP\s*(?:AIRAC\s*)?A?\s*\d+\s*\/\s*\d{4})/i) || hf.match(/(AMDT\s*AIRAC\s*\d+\s*\/\s*\d{4}|SUP\s*(?:AIRAC\s*)?A?\s*\d+\s*\/\s*\d{4})/i))) m.edicion = x[1].replace(/\s+/g, ' ').replace(/\s*\/\s*/, '/');
+    if ((x = foot.match(new RegExp('\\b(\\d{1,2})\\s*(' + MES + ')\\s*(\\d{4})', 'i')))) m.fecha = `${x[1]} ${x[2].toUpperCase()} ${x[3]}`;
+    if (/DEPARTAMENTO\s*INFORMACI[ÓO]N\s*AERON[ÁA]UTICA/i.test(hf)) m.departamento = 'DEPARTAMENTO INFORMACIÓN AERONÁUTICA';
+    for (const r of pg.runs) for (const [k, re] of MARGIN_RUN) if (re.test(r.s) && !m[k]) {
+      m[k] = r.s.replace(/\s+/g, ' ').trim();
+      if (k === 'disenio') { const d = r.s.match(new RegExp('(' + MES + ')\\.?\\s*(\\d{4})', 'i')); m.disenioFecha = d ? `${d[1].toUpperCase().slice(0, 3)} ${d[2]}` : ''; }
+      if (k === 'cambios' || k === 'changes') m[k + 'Txt'] = r.s.replace(/^\s*\w+\s*:\s*/, '').trim();
+    }
+    return m;
+  }
+  const MFIELDS = [
+    ['publicacion', 'Publicación', 'REVISAR', 'Esperable entre publicaciones distintas (AIP, SUP)'],
+    ['pagina', 'Página AIP', 'DIFERENCIA', 'El procedimiento cambió de página'],
+    ['edicion', 'Edición', 'REVISAR', 'Esperable entre publicaciones distintas (AMDT, SUP)'],
+    ['fecha', 'Fecha de vigencia', 'REVISAR', 'Esperable entre publicaciones distintas (AMDT, SUP)'],
+    ['departamento', 'Responsable de publicación', 'DIFERENCIA', ''],
+    ['disenio', 'Fecha de diseño', 'DIFERENCIA', ''],
+    ['cambios', 'Cambios (es)', 'REVISAR', 'La nota de cambios se reescribe en cada edición: verificá que describa lo que realmente cambió'],
+    ['changes', 'Changes (en)', 'REVISAR', 'La nota de cambios se reescribe en cada edición: verificá que describa lo que realmente cambió'],
+    ['criterio', 'Criterio de diseño', 'DIFERENCIA', ''],
+    ['area', 'Área de diseño', 'DIFERENCIA', ''],
+  ];
+  function compareMargins(mA, mB, kind, proc) {
+    const out = [];
+    const n = Math.max(mA.length, mB.length);
+    for (let i = 0; i < n; i++) {
+      const a = mA[i] || {}, b = mB[i] || {}, ref = n > 1 ? `Margen hoja ${i + 1}/${n}` : 'Margen';
+      for (const [k, label, st, note] of MFIELDS) {
+        const va = a[k], vb = b[k];
+        if (!va && !vb) continue;
+        const base = { proc, kind, ref, field: label, expected: va || '—', found: vb || '—', page: a.page || b.page, side: a.page ? 'A' : 'B' };
+        if (k === 'disenio') {
+          const da = a.disenioFecha, db = b.disenioFecha;
+          if (da && db && da === db) { out.push(F({ ...base, status: 'OK' })); continue; }
+          const why = !va ? 'A no tiene fecha de diseño' : !vb ? 'B no tiene fecha de diseño' : !da && !db ? 'Ninguno indica fecha' : !da ? 'Falta la fecha de diseño en A' : !db ? 'Falta la fecha de diseño en B' : `Fecha de diseño distinta (${da} vs ${db}): esperable solo si hubo rediseño`;
+          out.push(F({ ...base, status: !da || !db ? 'DIFERENCIA' : 'REVISAR', note: why }));
+          continue;
+        }
+        if (nrm(va) === nrm(vb)) { out.push(F({ ...base, status: 'OK' })); continue; }
+        out.push(F({ ...base, status: !va || !vb ? 'REVISAR' : st, note: !va ? 'Solo aparece en B' : !vb ? 'Solo aparece en A' : note }));
+      }
+    }
+    return out;
+  }
+  /* Coherencia de márgenes dentro de un mismo archivo: todas las hojas con la misma edición y fecha,
+     cada carta con fecha de diseño y nota de cambios en los dos idiomas, sin páginas AIP repetidas
+     y sin errores de tipeo evidentes (mayúsculas mezcladas como "ACtualización"). */
+  function checkMarginsFile(pages, side) {
+    const out = [], ms = pages.filter(p => p.kind === 'chart' || p.kind === 'table').map(marginInfo);
+    const K = 'Márgenes del archivo', P = `Márgenes ${side}`;
+    for (const [k, label] of [['edicion', 'Edición'], ['fecha', 'Fecha de vigencia']]) {
+      const cnt = new Map(); for (const m of ms) if (m[k]) cnt.set(m[k], (cnt.get(m[k]) || 0) + 1);
+      if (!cnt.size) continue;
+      const maj = [...cnt].sort((a, b) => b[1] - a[1])[0][0];
+      for (const m of ms) {
+        if (!m[k]) { out.push(F({ proc: P, kind: K, ref: `${side} pág. ${m.page}`, field: label, expected: maj, found: '—', status: 'REVISAR', note: 'No se encontró en el pie de la hoja', page: m.page, side })); continue; }
+        out.push(F({ proc: P, kind: K, ref: `${side} pág. ${m.page}`, field: label, expected: maj, found: m[k], status: m[k] === maj ? 'OK' : 'DIFERENCIA', note: m[k] === maj ? '' : 'Esta hoja tiene otra edición que el resto del archivo', page: m.page, side }));
+      }
+    }
+    const seen = new Map();
+    for (const m of ms) if (m.pagina) { if (seen.has(m.pagina)) out.push(F({ proc: P, kind: K, ref: `${side} pág. ${m.page}`, field: 'Página AIP', expected: `única (ya usada en pág. ${seen.get(m.pagina)})`, found: m.pagina, status: 'DIFERENCIA', note: 'Dos hojas con el mismo número de página AIP', page: m.page, side })); else seen.set(m.pagina, m.page); }
+    for (const m of ms.filter(m => m.kind === 'chart')) {
+      const ref = `${side} pág. ${m.page} · ${m.proc}`;
+      out.push(F({ proc: P, kind: K, ref, field: 'Fecha de diseño', expected: 'presente', found: m.disenioFecha || (m.disenio ? `sin fecha ("${m.disenio}")` : '—'), status: m.disenioFecha ? 'OK' : 'REVISAR', note: m.disenioFecha ? '' : 'La carta no indica fecha de diseño', page: m.page, side }));
+      if (!!m.cambios !== !!m.changes) out.push(F({ proc: P, kind: K, ref, field: 'Nota de cambios', expected: 'en español y en inglés', found: m.cambios ? 'solo en español' : 'solo en inglés', status: 'REVISAR', page: m.page, side }));
+      for (const k of ['disenio', 'cambios', 'changes', 'criterio', 'area']) {
+        const w = (m[k] || '').match(/\b[A-ZÁÉÍÓÚÑ]{2}[a-záéíóúñ]{2,}\w*/);
+        if (w) out.push(F({ proc: P, kind: K, ref, field: 'Tipeo en margen', expected: w[0][0] + w[0].slice(1).toLowerCase(), found: w[0], status: 'REVISAR', note: `Mayúsculas mezcladas en "${m[k]}"`, page: m.page, side }));
+      }
+    }
+    return out;
   }
 
   /* ---------- Geodesia (Vincenty inversa, WGS-84) ---------- */
@@ -337,6 +431,7 @@
   }
   function compareTables(tA, tB, opt) {
     const out = [];
+    if (tA.margins && tB.margins) out.push(...compareMargins(tA.margins, tB.margins, 'Tabla vs tabla', tA.proc));
     for (const [a, b] of alignRows(tA.rows, tB.rows)) {
       if (!a) { out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(b), seq: b.seq, field: 'Fila', expected: '—', found: 'Fila presente solo en B', status: 'DIFERENCIA', page: b.page, side: 'B' })); continue; }
       if (!b) { out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(a), seq: a.seq, field: 'Fila', expected: 'Fila presente solo en A', found: '—', status: 'DIFERENCIA', page: a.page, side: 'A' })); continue; }
@@ -588,9 +683,14 @@
     // no explica la falta de un rótulo legible (antes un cambio real junto a un ilegible quedaba en Revisar).
     const illAu = illA.filter(a => !illB.some(b => near2(a, b))), illBu = illB.filter(b => !illA.some(a => near2(a, b)));
     const nearIll = (r, list) => list.find(q => near2(r, q));
+    const mg = compareMargins([marginInfo(pA)], [marginInfo(pB)], 'Carta vs carta', pA.proc);
+    out.push(...mg);
+    // resto del encabezado y del pie: si cambió algo que ningún campo explica, igual se avisa
     const fA = A0.filter(inFrame).map(r => r.s).join(' · '), fB = B0.filter(inFrame).map(r => r.s).join(' · ');
-    if (fA !== fB) out.push(F({ kind: 'Carta vs carta', ref: 'Encabezado / pie', field: 'Datos de edición', expected: fA || '—', found: fB || '—', status: 'REVISAR', note: 'Esperable si las cartas vienen de publicaciones distintas (AIP, AMDT, SUP)', page: pA.num, side: 'A' }));
-    const A = A0.filter(r => !inFrame(r)), B = B0.filter(r => !inFrame(r));
+    const HF = ['Publicación', 'Página AIP', 'Edición', 'Fecha de vigencia', 'Responsable de publicación'];
+    if (nrm(fA) !== nrm(fB) && !mg.some(f => HF.includes(f.field) && f.status !== 'OK'))
+      out.push(F({ kind: 'Carta vs carta', ref: 'Margen', field: 'Encabezado / pie', expected: fA || '—', found: fB || '—', status: 'REVISAR', note: 'Cambió un texto del encabezado o del pie que no es edición, fecha ni página', page: pA.num, side: 'A' }));
+    const A = A0.filter(r => !inFrame(r) && !isMarginRun(pA, r)), B = B0.filter(r => !inFrame(r) && !isMarginRun(pB, r));
     const usedB = new Set(), unA = [];
     const tol = opt.chartPosTol;
     for (const a of A) {
@@ -661,6 +761,36 @@
     for (let x = 0; x < w; x++) { let run = -1e9; for (let y = 0; y < h; y++) { if (t[y * w + x]) run = y; o[y * w + x] = y - run <= r ? 1 : 0; } run = 1e9; for (let y = h - 1; y >= 0; y--) { if (t[y * w + x]) run = y; if (run - y <= r) o[y * w + x] = 1; } }
     return o;
   }
+  /* Nombre aproximado de un color de carta, para describir cambios de relleno sin abrir la superposición. */
+  function colorName(r, g, b) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mx - mn < 16) return mx >= 250 ? 'blanco' : mx >= 225 ? 'gris muy claro' : mx >= 140 ? 'gris' : 'negro';
+    if (b >= r + 20 && b >= g - 12) return 'celeste o azul';
+    if (g > r + 10 && g > b + 10) return 'verde';
+    if (r > g + 8 && g > b + 8) return r - b > 90 ? 'marrón (relieve)' : 'beige (relieve)';
+    if (r > 150 && g > 150 && b < r - 50) return 'amarillo';
+    if (r > g + 40 && b > g + 20) return 'magenta';
+    return 'otro color';
+  }
+  const COLOR_HINT = k => /celeste/.test(k) ? 'Posible hidrografía (ríos, espejos de agua) agregada o quitada.'
+    : /^blanco → gris|^gris[^→]* → blanco/.test(k) ? 'Posible relleno de pista o de zona urbana (opaco vs. transparente).'
+    : /relieve/.test(k) ? 'Posible cambio en el sombreado de relieve o en la curva de nivel.' : 'Cambio de color o de relleno.';
+  /* Hallazgos de la superposición: una fila por zona de trazo y, para color, una fila por tipo de cambio
+     (agrupa todas las zonas con el mismo par de colores: p.ej. toda la hidrografía quitada sale en una fila). */
+  function drawingFindings(boxes) {
+    const out = [], groups = new Map();
+    boxes.forEach((bx, k) => {
+      if (bx.kind !== 'color') { out.push({ kind: 'Carta vs carta', ref: 'Zona gráfica ' + (k + 1), field: 'Dibujo', expected: '—', found: bx.frac + ' % de píxeles distintos', status: 'REVISAR', note: 'Diferencia de trazo o símbolo (ver superposición: magenta = solo en A, azul = solo en B)', pos: { x: bx.cx, y: bx.cy }, box: bx }); return; }
+      if (!groups.has(bx.change)) groups.set(bx.change, []);
+      groups.get(bx.change).push(bx);
+    });
+    for (const [chg, zs] of groups) {
+      const big = zs.reduce((p, q) => q.px > p.px ? q : p), [ca, cb] = chg.split(' → '), n = zs.reduce((t, z) => t + z.px, 0);
+      out.push({ kind: 'Carta vs carta', ref: zs.length === 1 ? 'Zona de color' : `${zs.length} zonas de color`, field: 'Relleno o color', expected: ca, found: cb,
+        status: 'REVISAR', note: `${COLOR_HINT(chg)} ${n} píx. en ${zs.length} zona${zs.length > 1 ? 's' : ''}; en la superposición, en verde.`, pos: { x: big.cx, y: big.cy }, box: big, zones: zs });
+    }
+    return out;
+  }
   function pixelDiff(A, B, sc) {
     const w = A.w, h = Math.min(A.h, B.h), hB = B.h;
     const mA = darkMask(A.data, A.w, A.h), mB = darkMask(B.data, B.w, B.h);
@@ -688,20 +818,71 @@
       if (onlyA || onlyB) { nDiff++; cnt[Math.floor(y / G) * gx + Math.floor(x / G)]++; }
       px[k] = r; px[k + 1] = g; px[k + 2] = bl; px[k + 3] = 255;
     }
-    const hot = new Uint8Array(gx * gy), seen = new Uint8Array(gx * gy), boxes = [];
-    for (let i = 0; i < cnt.length; i++) hot[i] = cnt[i] >= 14 ? 1 : 0;
-    for (let i = 0; i < hot.length; i++) {
-      if (!hot[i] || seen[i]) continue;
-      const st = [i]; seen[i] = 1; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, sum = 0;
-      while (st.length) { const c = st.pop(), cx = c % gx, cy = (c - cx) / gx; x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); y0 = Math.min(y0, cy); y1 = Math.max(y1, cy); sum += cnt[c];
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= gx || ny >= gy) continue; const q = ny * gx + nx; if (hot[q] && !seen[q]) { seen[q] = 1; st.push(q); } } }
-      const cyf = ((y0 + y1 + 1) / 2 * G) / h;
-      if (cyf < 0.045 || cyf > 0.955) continue;
-      boxes.push({ x: x0 * G / sc, y: y0 * G / sc, w: (x1 - x0 + 1) * G / sc, h: (y1 - y0 + 1) * G / sc, cx: (x0 + x1 + 1) / 2 * G / sc, cy: (y0 + y1 + 1) / 2 * G / sc, frac: (100 * sum / ((x1 - x0 + 1) * (y1 - y0 + 1) * G * G)).toFixed(1) });
+    /* Capa de color: tonos claros que la máscara de tinta (gris < 140) no ve — rellenos de pista,
+       hidrografía, grilla urbana, sombreado de relieve. Compara RGB con el mismo alineamiento y exige que
+       el pixel de A no tenga ningún vecino 3x3 de B con color parecido (tolera 1 px de antialiasing). */
+    const eA = dilate(mA, w, A.h, 1), eB = dilate(mB, w, hB, 1);
+    const cnt2 = new Uint32Array(gx * gy), CT = 48, ST = 8, CMIN = 12, pairs = new Map();
+    let nCol = 0;
+    const dd = A.data, de = B.data;
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      const k = (y * w + x) * 4;
+      if (px[k] !== 255 || px[k + 1] !== 255 || px[k + 2] !== 255) { if (!(px[k] === 185 && px[k + 1] === 185)) continue; }
+      if (mA[y * w + x]) continue;
+      const o = off[Math.floor(y / T) * tx + Math.floor(x / T)], bx = x + o.dx, by = y + o.dy;
+      if (bx < 1 || by < 1 || bx >= w - 1 || by >= hB - 1 || at(mB, w, hB, bx, by)) continue;
+      // bordes de tinta (antialiasing de textos y trazos negros): ya los cubre la capa de trazo y el texto
+      if (eA[y * w + x] || at(eB, w, hB, bx, by)) continue;
+      let best2 = 1e9;
+      for (let j = -1; j <= 1 && best2 > CT; j++) for (let i = -1; i <= 1; i++) {
+        const q = ((by + j) * w + bx + i) * 4;
+        const dlt = Math.max(Math.abs(dd[k] - de[q]), Math.abs(dd[k + 1] - de[q + 1]), Math.abs(dd[k + 2] - de[q + 2]));
+        if (dlt < best2) best2 = dlt;
+      }
+      // y al revés: un pixel de B sin vecino parecido en A (rasgo agregado en B). Basta con que falle uno de los dos.
+      // cambio de relleno sutil (p.ej. pista blanca 255 vs. transparente sobre gris 244): diferencia exacta >= ST
+      // en todo el vecindario 3x3, cosa que un borde corrido 1 px no produce
+      let area = true;
+      for (let j = -1; j <= 1 && area; j++) for (let i = -1; i <= 1; i++) {
+        const p1 = ((y + j) * w + x + i) * 4, p2 = ((by + j) * w + bx + i) * 4;
+        if (Math.max(Math.abs(dd[p1] - de[p2]), Math.abs(dd[p1 + 1] - de[p2 + 1]), Math.abs(dd[p1 + 2] - de[p2 + 2])) < ST) { area = false; break; }
+      }
+      if (best2 <= CT && !area) {
+        const q0 = (by * w + bx) * 4;
+        let best3 = 1e9;
+        for (let j = -1; j <= 1 && best3 > CT; j++) for (let i = -1; i <= 1; i++) {
+          const q = ((y + j) * w + x + i) * 4;
+          const dlt = Math.max(Math.abs(de[q0] - dd[q]), Math.abs(de[q0 + 1] - dd[q + 1]), Math.abs(de[q0 + 2] - dd[q + 2]));
+          if (dlt < best3) best3 = dlt;
+        }
+        if (best3 <= CT) continue;
+      }
+      nCol++; const cell = Math.floor(y / G) * gx + Math.floor(x / G); cnt2[cell]++;
+      const q1 = (by * w + bx) * 4, key = colorName(dd[k], dd[k + 1], dd[k + 2]) + ' → ' + colorName(de[q1], de[q1 + 1], de[q1 + 2]);
+      if (!pairs.has(cell)) pairs.set(cell, new Map()); const pm = pairs.get(cell); pm.set(key, (pm.get(key) || 0) + 1);
+      px[k] = 0; px[k + 1] = 166; px[k + 2] = 110; // verde: relleno o color distinto
     }
+    const zones = (cnt, minC, kind) => {
+      const hot = new Uint8Array(gx * gy), seen = new Uint8Array(gx * gy), out = [];
+      for (let i = 0; i < cnt.length; i++) hot[i] = cnt[i] >= minC ? 1 : 0;
+      for (let i = 0; i < hot.length; i++) {
+        if (!hot[i] || seen[i]) continue;
+        const st = [i]; seen[i] = 1; let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, sum = 0; const zp = new Map();
+        while (st.length) { const c = st.pop(), cx = c % gx, cy = (c - cx) / gx; x0 = Math.min(x0, cx); x1 = Math.max(x1, cx); y0 = Math.min(y0, cy); y1 = Math.max(y1, cy); sum += cnt[c]; if (kind === 'color' && pairs.has(c)) for (const [kk, n] of pairs.get(c)) zp.set(kk, (zp.get(kk) || 0) + n);
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const nx = cx + dx, ny = cy + dy; if (nx < 0 || ny < 0 || nx >= gx || ny >= gy) continue; const q = ny * gx + nx; if (hot[q] && !seen[q]) { seen[q] = 1; st.push(q); } } }
+        const cyf = ((y0 + y1 + 1) / 2 * G) / h;
+        if (cyf < 0.045 || cyf > 0.955) continue;
+        out.push({ kind, change: kind === 'color' ? [...zp].sort((p, q) => q[1] - p[1])[0][0] : undefined, px: sum, x: x0 * G / sc, y: y0 * G / sc, w: (x1 - x0 + 1) * G / sc, h: (y1 - y0 + 1) * G / sc, cx: (x0 + x1 + 1) / 2 * G / sc, cy: (y0 + y1 + 1) / 2 * G / sc, frac: (100 * sum / ((x1 - x0 + 1) * (y1 - y0 + 1) * G * G)).toFixed(1) });
+      }
+      return out;
+    };
+    const boxes = zones(cnt, 14, 'trazo');
+    const inside = (c, b) => c.cx >= b.x && c.cx <= b.x + b.w && c.cy >= b.y && c.cy <= b.y + b.h;
+    const cboxes = zones(cnt2, CMIN, 'color').filter(c => !boxes.some(b => inside(c, b)));
+    boxes.push(...cboxes);
     boxes.sort((p, q) => p.cy - q.cy || p.cx - q.cx);
     const ratio = nDark ? nDiff / nDark : 0;
-    return { pixels: px, w, h, sc, boxes: boxes.slice(0, 60), ratio, warn: ratio > 0.25 ? `${Math.round(ratio * 100)} % del dibujo no coincide` : '' };
+    return { pixels: px, w, h, sc, boxes: boxes.slice(0, 60), ratio, colorPx: nCol, warn: ratio > 0.25 ? `${Math.round(ratio * 100)} % del dibujo no coincide` : '' };
   }
 
   /* --- Fijos repetidos entre procedimientos (y entre archivos) ---
@@ -779,7 +960,7 @@
   }
 
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

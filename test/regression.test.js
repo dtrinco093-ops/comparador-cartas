@@ -125,3 +125,46 @@ test('AIP vs SUP: la leyenda queda ESPERADA en las 4 cartas y el resto no cambia
     assert.ok(s.findings.some(f => f.expected === '127.75' && f.status === 'DIFERENCIA'), 'ATIS sigue siendo diferencia: ' + s.title);
   }
 });
+
+/* ---- Márgenes y capa de color (AIP STAR SASA AMDT 1/2027 vs SUP A107/2025) ---- */
+const haveStar = have && fs.existsSync(S('aip-star.pdf'));
+let resStar;
+const getStar = async () => (resStar = resStar || await run({ files: [S('aip-star.pdf'), S('sup.pdf')], tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: true, esperados: path.join(__dirname, '..', 'config', 'esperados.json') }));
+
+test('márgenes: fecha de diseño ausente en el SUP (cartas y tablas), por campo y no como texto suelto', { skip: !haveStar }, async () => {
+  const r = await getStar();
+  const cc = r.sections.find(s => s.mode === 'cc'), tt = r.sections.find(s => s.mode === 'tt');
+  assert.ok(cc.findings.some(f => f.field === 'Fecha de diseño' && f.status === 'DIFERENCIA' && /MAY 2025/.test(f.expected) && /Falta la fecha de diseño en B/.test(f.note)));
+  assert.strictEqual(tt.findings.filter(f => f.field === 'Fecha de diseño' && f.status === 'DIFERENCIA').length, 2, 'las dos hojas de la tabla');
+  assert.ok(cc.findings.some(f => f.field === 'Cambios (es)' && f.found === 'Cambios:MSA.'));
+  assert.ok(tt.findings.some(f => f.field === 'Edición' && f.expected === 'AMDT AIRAC 1/2027' && f.found === 'SUP AIRAC A 107/2025'), 'pie de tabla apaisada (93,7 % de la altura)');
+  // los textos de margen no deben aparecer como rótulos sueltos mal emparejados
+  for (const s of r.sections.filter(s => s.mode === 'cc')) assert.ok(!s.findings.some(f => f.field === 'Texto' && /DISE[ÑN]O|DIRECCI|CAMBIOS|CHANGES|PANS/i.test(f.expected + f.found)), s.title);
+});
+
+test('márgenes del archivo: tipeo "ACtualización" en la AIP y cartas del SUP sin fecha de diseño', { skip: !haveStar }, async () => {
+  const r = await getStar();
+  const mA = r.sections.find(s => s.mode === 'marg' && s.proc === 'Márgenes A'), mB = r.sections.find(s => s.mode === 'marg' && s.proc === 'Márgenes B');
+  assert.ok(mA.findings.some(f => f.field === 'Tipeo en margen' && f.found === 'ACtualización'));
+  assert.strictEqual(mB.findings.filter(f => f.field === 'Fecha de diseño' && f.status === 'REVISAR').length, 9);
+  assert.ok(!mA.findings.some(f => f.status === 'DIFERENCIA'), 'la AIP tiene la misma edición en todas las hojas');
+});
+
+test('capa de color: hidrografía quitada y pista opaca vs transparente en la STAR', { skip: !haveStar }, async () => {
+  const r = await getStar();
+  const cc = r.sections.find(s => s.mode === 'cc');
+  const col = cc.findings.filter(f => f.field === 'Relleno o color');
+  const hidro = col.filter(f => /celeste/.test(f.expected)).reduce((n, f) => n + f.zones.length, 0);
+  assert.ok(hidro >= 20, 'zonas de hidrografía: ' + hidro);
+  // pista de SASA (~130, 189 pt): blanca y opaca en A, transparente sobre la grilla urbana en B
+  assert.ok(col.some(f => f.expected === 'blanco' && f.found === 'gris muy claro' && f.zones.some(z => Math.abs(z.cx - 130) < 15 && Math.abs(z.cy - 189) < 15)));
+});
+
+test('capa de color: pista opaca vs transparente también en las 4 SID, sin ruido de bordes de texto', { skip: !have }, async () => {
+  const r = await run({ files: [S('aip.pdf'), S('sup.pdf')], tolDist: E.DEFAULTS.tolDist, tolCourse: E.DEFAULTS.tolCourse, visual: true, esperados: path.join(__dirname, '..', 'config', 'esperados.json') });
+  for (const s of r.sections.filter(s => s.mode === 'cc')) {
+    const col = s.findings.filter(f => f.field === 'Relleno o color');
+    assert.ok(col.some(f => f.expected === 'blanco' && f.found === 'gris muy claro'), 'pista: ' + s.title);
+    assert.ok(col.length <= 4, `demasiadas filas de color (${col.length}) en ${s.title}`);
+  }
+});

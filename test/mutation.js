@@ -103,7 +103,7 @@ function chartMutations(doc, name, opt) {
         const info = `${name} pág. ${pg.num} ${pg.proc}: "${r.s}" → "${bad}"`;
         const cc = E.compareChartsText(pg, mp, opt);
         const inFrame = r.y / pg.H < 0.045 || r.y / pg.H > 0.955;
-        rec('Carta vs carta', M.field, cc.some(f => (f.status === 'DIFERENCIA' && (f.expected === r.s || f.found === bad)) || (inFrame && f.field === 'Datos de edición' && f.status !== 'OK')), info);
+        rec('Carta vs carta', M.field, cc.some(f => (f.status === 'DIFERENCIA' && (f.expected === r.s || f.found === bad)) || (inFrame && f.ref === 'Margen' && f.status !== 'OK')), info);
         if (table && ['Altitud', 'Nivel de vuelo', 'Curso', 'Distancia', 'Fijo'].includes(M.field)) {
           // ¿el valor original está ligado a la tabla? si no, la mutación no es medible en carta vs tabla
           const base = E.compareChartTable(pg, table, opt).filter(f => f.status === 'OK' && f.pos && Math.hypot(f.pos.x - r.x, f.pos.y - r.y) < 0.5);

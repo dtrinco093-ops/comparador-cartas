@@ -6,7 +6,8 @@ Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal 
 |---|---|
 | **Todo** | Todo lo de abajo de una vez, entre un archivo A (referencia) y un archivo B (a controlar) |
 | Tabla vs tabla | Fila por fila: fijo, coordenadas, path terminator, fly-over, distancia, cursos, viraje, altitud, velocidad, especificación de navegación y RNP |
-| Carta vs carta | Rótulos cambiados, faltantes o desplazados, más una superposición gráfica (magenta = solo en A, azul = solo en B) |
+| Carta vs carta | Rótulos cambiados, faltantes o desplazados, más una superposición gráfica (magenta = solo en A, azul = solo en B, verde = relleno o color distinto) |
+| Márgenes | Encabezado, pie y textos de borde, campo por campo: publicación, página AIP, edición, fecha de vigencia, fecha de diseño, notas de cambio (es/en), criterio y área de diseño. Entre archivos (cartas y tablas) y dentro de cada archivo |
 | Carta vs tabla | Fijos, cursos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla |
 | Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84) y variación magnética del procedimiento |
 | Fijos entre tablas | Un mismo fijo debe tener las mismas coordenadas en todas las tablas de A y de B |
@@ -33,7 +34,7 @@ npm run build
 
 ## Pruebas
 
-Los PDF de prueba van en `samples/` como `aip.pdf` y `sup.pdf`. No se versionan; ver "Pendiente".
+Los PDF de prueba van en `samples/` como `aip.pdf`, `aip-star.pdf` (STAR SASA) y `sup.pdf`. No se versionan; ver "Pendiente".
 
 ```bash
 npm test
@@ -56,13 +57,36 @@ npm run test:web
 | Modo | Detección |
 |---|---|
 | Tabla vs tabla (todos los campos) | 100 % |
-| Carta vs carta (altitud, FL, curso, distancia, fijo, frecuencia) | 100 % |
+| Carta vs carta (altitud, FL, curso, distancia, fijo, frecuencia, incluidos encabezado y pie) | 100 % |
 | Carta vs tabla (altitud, FL, curso, distancia, fijo) | 100 % |
 | Consistencia interna: distancia ±1 NM y curso verdadero ±1° | 100 % |
 | Consistencia interna: distancia ±0,1 NM | 91 % (límite de la tolerancia de 0,06 NM) |
 | Consistencia interna: coordenada ±0,01" | 25 % (≈0,3 m: está por debajo de la resolución de distancias y cursos publicados) |
 
 **Límite de la medición:** la inyección altera el texto ya extraído del PDF. Prueba todo el análisis posterior, pero no la extracción de pdf.js en sí.
+
+## Márgenes
+
+Los textos de margen se leen como **campos con nombre**, no como rótulos sueltos:
+
+| Campo | Entre A y B | Dentro de cada archivo |
+|---|---|---|
+| Fecha de diseño | Diferencia si falta en uno o no tiene fecha; Revisar si es distinta (válido solo si hubo rediseño) | Revisar si una carta no la tiene |
+| Notas de cambio (es / en) | Revisar: se reescriben en cada edición | Revisar si está en un solo idioma; tipeos con mayúsculas mezcladas ("ACtualización") |
+| Edición y fecha de vigencia | Revisar (esperable entre AMDT y SUP) | Diferencia si una hoja tiene otra edición que el resto |
+| Página AIP, publicación, responsable, criterio y área de diseño | Diferencia si cambian; Revisar si están en uno solo | Diferencia si dos hojas tienen la misma página AIP |
+
+Si cambia otro texto del encabezado o del pie que ningún campo explica, sale igual como "Encabezado / pie".
+
+## Capa de color (rellenos y tonos claros)
+
+La superposición de trazo solo mira tinta oscura (gris < 140). Los rellenos de pista, la hidrografía, la grilla urbana y el relieve son más claros y no los veía. La capa de color compara RGB con el mismo alineamiento:
+
+- Marca un pixel si no tiene un vecino 3×3 de color parecido en el otro archivo (umbral 48), o si la diferencia, aunque sea sutil (≥ 8), ocupa todo el vecindario. Esto último detecta un relleno blanco opaco contra uno transparente sobre gris 244.
+- Descarta el borde de 1 px de la tinta negra (antialiasing de textos y trazos), que ya cubren el texto y la capa de trazo.
+- Agrupa las zonas por par de colores. Por ejemplo, toda la hidrografía quitada sale en una fila con la cantidad de zonas.
+
+Medido en SASA (AIP vs SUP A107/2025): pista opaca vs transparente en la STAR y en las 4 SID, hidrografía quitada en la STAR (35 zonas), y grilla urbana y curva de nivel distintas. Revisé a ojo cada zona y ninguna fue falso positivo. **Límite:** el nombre del color es aproximado y la causa ("posible hidrografía", "posible relleno de pista") es una pista, no una certeza.
 
 ## Variante con la línea visual de EANA (uso interno)
 
@@ -108,6 +132,8 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 - Algunos rótulos (cursos y marcas de latitud y longitud en el SUP) usan fuentes sin mapeo de caracteres y salen ilegibles como texto. Se marcan como "Revisar" y solo se controlan en la superposición gráfica.
 - No verifica la simbología de altitudes (subrayado y sobrerrayado: "a", "a o por encima", "a o por debajo"). Hay que hacerlo a ojo.
 - La superposición gráfica corrige desplazamientos, pero no cambios de escala ni rotaciones.
+- En el SUP los textos verticales del margen se extraen sin espacios ("DISEÑOEANA-NAVEGACIÓN…"). Se comparan sin espacios, así que no da falsas diferencias, pero se muestran así.
+- La capa de color no detecta cambios de tono menores a 8/255 ni rasgos de menos de ~12 píxeles por celda de 20×20 a la escala de comparación (1000 px de ancho).
 
 ## Estructura
 
