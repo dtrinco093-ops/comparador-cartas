@@ -408,3 +408,54 @@ test('celdas: carta vs tabla y consistencia apuntan a la celda de la fila correc
   const row = t.rows.find(r => r.fix === 'SEMDI' && /4000/.test(r.alt));
   assert.deepStrictEqual(semdi.cells[0].box, row.cell.alt);
 });
+
+/* --- Casos de SANC (SUP A130/2026 vs AMDT AIRAC 1/2027) --- */
+// Tramo sintético: fila normalizada con coordenadas y valores
+const row = (seq, fix, pt, lat, lon, dist, crsM, crsT) => ({ seq: String(seq), fix, pt, lat, lon, coordTxt: `${lat},${lon}`, dist, crsM, crsT, page: 1 });
+test('transiciones de SID: cada una empieza con CF al reiniciarse la secuencia (no se encadenan entre sí)', () => {
+  // dos transiciones que arrancan con el mismo CF; si se encadenaran saldría un tramo SORTI → NC025 inexistente
+  const t = { proc: 'SID', rows: [
+    row(10, 'NC025', 'CF', -28.50, -65.70, '3.5', '019', '012.0'),
+    row(20, 'ENVOK', 'TF', -28.19, -65.65, '18.8', '', ''),
+    row(30, 'SORTI', 'TF', -27.72, -65.43, '30.6', '', ''),
+    row(10, 'NC025', 'CF', -28.50, -65.70, '3.5', '019', '012.0'),
+    row(20, 'KOPLO', 'TF', -28.60, -65.80, '6.8', '', ''),
+  ] };
+  const fs = E.checkTable(t, { ...E.DEFAULTS, side: 'A' });
+  assert.ok(!fs.some(f => /SORTI → NC025/.test(f.ref)), 'no debe existir el tramo SORTI → NC025');
+  assert.ok(fs.some(f => f.ref === 'NC025 → KOPLO'), 'la segunda transición se controla desde su CF');
+});
+test('márgenes: el pie se lee renglón por renglón (tabla de descenso pegada al pie) y "Fechad e diseño" con espacios corridos', () => {
+  const run = (s, x, y, ang = 0) => ({ s, t: s.replace(/\s+/g, '').toUpperCase(), x, y, x0: x, y0: y, ang, len: s.length * 4, h: 6 });
+  const pg = { num: 1, kind: 'chart', W: 420, H: 595, runs: [
+    run('DEPARTAMENTO INFORMACIÓN AERONÁUTICA', 100, 574), run('SUP', 218, 574), run('A130/2026', 253, 574), run('6 AGOSTO 2026', 353, 574),
+    run('480', 113, 556), run('3:20', 113, 550), run('ALT', 233, 550), run('3160', 282, 550), run('(1652)', 283, 556), run('2070', 357, 550),
+    run('Fechad e diseño: MAY 2025 - EANA', 400, 260, 90),
+  ] };
+  const m = E.marginInfo(pg);
+  assert.strictEqual(m.edicion, 'SUP A130/2026');
+  assert.strictEqual(m.fecha, '6 AGOSTO 2026');
+  assert.strictEqual(m.disenioFecha, 'MAY 2025');
+});
+const haveSanc = fs.existsSync(S('sanc-sup.pdf')) && fs.existsSync(S('sanc-amdt.pdf'));
+test('SANC: "30,6" con coma se lee como 30.6 y sale como formato a revisar, no como diferencia de distancia', { skip: !haveSanc }, async () => {
+  for (const f of ['sanc-sup.pdf', 'sanc-amdt.pdf']) {
+    const t = (await readPdf(S(f))).tables.get('STAR RNP RWY 02');
+    const envok = t.rows.find(r => r.fix === 'ENVOK');
+    assert.strictEqual(envok.dist, '30.6');
+    const fs2 = E.checkTable(t, { ...E.DEFAULTS, side: 'A' });
+    assert.ok(!fs2.some(x => x.status === 'DIFERENCIA'), 'sin diferencias: ' + JSON.stringify(fs2.filter(x => x.status === 'DIFERENCIA').map(x => x.ref + ' ' + x.note)));
+    const fmt = fs2.find(x => /formato/.test(x.field));
+    assert.ok(fmt && fmt.status === 'REVISAR' && fmt.found === '30,6' && fmt.cells.length === 1);
+    // y el curso magnético de KAKAN → BRANC (084 / 077.9) sigue saliendo para revisar
+    assert.ok(fs2.some(x => /Variación/.test(x.field) && /BRANC/.test(x.ref)));
+  }
+});
+test('SANC: sin falsos avisos de márgenes en el SUP; la hoja SUSPENDIDA de 2023 del AMDT sí se informa', { skip: !haveSanc }, async () => {
+  const sup = await readPdf(S('sanc-sup.pdf')), amdt = await readPdf(S('sanc-amdt.pdf'));
+  assert.deepStrictEqual(E.checkMarginsFile(sup.pages, 'A').filter(f => f.status !== 'OK').map(f => f.ref + ' ' + f.field), []);
+  const b = E.checkMarginsFile(amdt.pages, 'B').filter(f => f.status === 'DIFERENCIA');
+  assert.ok(b.some(f => f.field === 'Edición' && /2\/2023/.test(f.found)));
+  // SID del SUP: sin tramos inventados entre transiciones
+  for (const k of ['SID RNP RWY 02', 'SID RNP RWY 20']) assert.deepStrictEqual(E.checkTable(sup.tables.get(k), { ...E.DEFAULTS, side: 'A' }).filter(f => f.status !== 'OK').map(f => f.ref), []);
+});

@@ -252,12 +252,15 @@
     const c = parseCoord(r.coord || '');
     o.lat = c ? c.lat : null; o.lon = c ? c.lon : null;
     o.coordTxt = c ? c.txt : (r.coord || '').trim();
-    const cm = (r.course || '').match(/(\d{3}(?:\.\d)?)\s*\(?\s*(\d{3}(?:\.\d+)?)?\s*\)?/);
+    // coma decimal ("30,6"): se lee como punto y se anota, porque la tabla usa punto (se informa como formato en la consistencia)
+    const dec = v => (v || '').replace(/(\d),(\d)/g, '$1.$2');
+    o.commas = ['dist', 'course', 'rnp'].filter(k => /\d,\d/.test(r[k] || '')).map(k => ({ k, raw: (r[k] || '').replace(/\s+/g, ' ').trim() }));
+    const cm = dec(r.course).match(/(\d{3}(?:\.\d)?)\s*\(?\s*(\d{3}(?:\.\d+)?)?\s*\)?/);
     o.crsM = cm ? cm[1] : (/N\/A/i.test(r.course || '') ? 'N/A' : tok(r.course || ''));
     o.crsT = cm && cm[2] ? cm[2] : '';
     o.pt = tok(r.pt || ''); o.fo = tok(r.fo || ''); o.turn = tok(r.turn || '');
-    o.dist = tok(r.dist || ''); o.alt = tok(r.alt || ''); o.speed = tok(r.speed || '');
-    o.nav = (r.nav || '').replace(/\s+/g, ' ').trim().toUpperCase(); o.rnp = tok(r.rnp || '');
+    o.dist = tok(dec(r.dist)); o.alt = tok(r.alt || ''); o.speed = tok(r.speed || '');
+    o.nav = (r.nav || '').replace(/\s+/g, ' ').trim().toUpperCase(); o.rnp = tok(dec(r.rnp));
     return o;
   }
   function parseCoord(s) {
@@ -289,7 +292,7 @@
      y no como un par de textos mal emparejados. */
   const MES = '(?:ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|SETIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE|ENE|FEB|MAR|ABR|MAY|JUN|JUL|AGO|SEP|SET|OCT|NOV|DIC)(?![A-ZÁÉÍÓÚ])';
   const MARGIN_RUN = [
-    ['disenio', /^\s*(?:FECHA\s*DE\s*)?DISE[ÑN]O/i],
+    ['disenio', /^\s*(?:F\s*E\s*C\s*H\s*A\s*D\s*E\s*)?D\s*I\s*S\s*E\s*[ÑN]\s*O/i], // tolera espacios corridos ("Fechad e diseño")
     ['cambios', /^\s*CAMBIOS\s*:/i],
     ['changes', /^\s*CHANGES\s*:/i],
     ['criterio', /^\s*(?:PANS\s*-?\s*OPS|TERPS)/i],
@@ -306,10 +309,16 @@
     return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
   }
   // dónde está escrito cada campo del margen (para marcarlo con un círculo en el PDF)
-  const MARGIN_AT = { publicacion: /AIP\s*ARGENTINA/i, pagina: /\b[A-Z]{4}\s*(?:AD\s*2\s*\.|ENR\s*\d|GEN\s*\d)/, edicion: /AMDT|SUP\s*(?:AIRAC\s*)?A?\s*\d/i, fecha: new RegExp('\\b\\d{1,2}\\s*' + MES + '\\s*\\d{4}', 'i'), departamento: /DEPARTAMENTO/i };
+  const MARGIN_AT = { publicacion: /AIP\s*ARGENTINA/i, pagina: /\b[A-Z]{4}\s*(?:AD\s*2\s*\.|ENR\s*\d|GEN\s*\d)/, edicion: /AMDT|^SUP\b/i, fecha: new RegExp('\\b\\d{1,2}\\s*' + MES + '\\s*\\d{4}', 'i'), departamento: /DEPARTAMENTO/i };
   function marginInfo(pg) {
     const m = { page: pg.num, kind: pg.kind, proc: pg.proc || '', at: {} };
-    const line = f => pg.runs.filter(r => f(r.y / pg.H)).sort((a, b) => a.x - b.x).map(r => r.s).join(' ').replace(/\s+/g, ' ').trim();
+    // renglón por renglón (separados con " | "): en las cartas de aproximación la tabla de descenso queda pegada al pie
+    // y, ordenando solo por x, sus números se intercalaban con "SUP A130/2026"
+    const line = f => {
+      const rs = pg.runs.filter(r => f(r.y / pg.H)).sort((a, b) => a.y - b.y), rows = [];
+      for (const r of rs) { const row = rows.find(q => Math.abs(q.y - r.y) < 3); if (row) row.rs.push(r); else rows.push({ y: r.y, rs: [r] }); }
+      return rows.map(q => q.rs.sort((a, b) => a.x - b.x).map(r => r.s).join(' ')).join(' | ').replace(/\s+/g, ' ').trim();
+    };
     const head = line(y => y < 0.045), foot = line(y => y > 0.92), hf = head + ' ' + foot; // pie: en tablas apaisadas de la AIP está al 93,7 %
     let x;
     if (/AIP\s*ARGENTINA/i.test(hf)) m.publicacion = 'AIP ARGENTINA';
@@ -437,9 +446,14 @@
   const cellsOf = (...cs) => cs.filter(c => c && c.box);
 
   // Divide la tabla en tramos (cada fila IF inicia uno)
+  // Una transición nueva empieza con un IF o cuando la secuencia vuelve a empezar (en las SID cada transición arranca con un CF desde la pista).
   function segments(rows) {
-    const segs = []; let cur = null;
-    for (const r of rows) { if (r.pt === 'IF' || !cur) { cur = []; segs.push(cur); } cur.push(r); }
+    const segs = []; let cur = null, prev = null;
+    for (const r of rows) {
+      const restart = prev && /^\d+$/.test(r.seq) && /^\d+$/.test(prev.seq) && +r.seq <= +prev.seq;
+      if (r.pt === 'IF' || !cur || restart) { cur = []; segs.push(cur); }
+      cur.push(r); prev = r;
+    }
     return segs;
   }
 
@@ -461,7 +475,9 @@
           if (p.fix !== r.fix && /^\d/.test(r.dist) && +r.dist > 0.1) out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Distancia (NM)', expected: r.dist, found: '0.00 (calc.)', status: 'DIFERENCIA', note: `${r.fix} tiene las mismas coordenadas que ${p.fix}: revisar la coordenada copiada`, page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'coordTxt', opt.side), cellOf(p, 'coordTxt', opt.side)) }));
           continue;
         }
-        if (/^\d/.test(r.dist)) {
+        if (/^\d/.test(r.dist) && !Number.isFinite(+r.dist)) {
+          out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Distancia (NM)', expected: g.nm.toFixed(2) + ' (calc.)', found: r.dist, status: 'REVISAR', note: 'No se pudo leer el valor publicado como número', page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'dist', opt.side)) }));
+        } else if (/^\d/.test(r.dist)) {
           const dd = Math.abs(g.nm - +r.dist);
           out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Distancia (NM)', expected: r.dist, found: g.nm.toFixed(2) + ' (calc.)',
             status: dd <= tolD ? 'OK' : (dd <= tolD * 3 ? 'REVISAR' : 'DIFERENCIA'),
@@ -474,6 +490,10 @@
             note: cd <= tolC ? '' : `Diferencia ${cd.toFixed(1)}° con el rumbo geodésico entre fijos` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'crsT', opt.side)) }));
         }
       }
+    }
+    for (const r of t.rows) for (const c of (r.commas || [])) {
+      const label = { dist: 'Distancia (NM)', course: 'Curso', rnp: 'RNP' }[c.k];
+      out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(r), seq: r.seq, field: label + ' · formato', expected: c.raw.replace(/(\d),(\d)/g, '$1.$2'), found: c.raw, status: 'REVISAR', note: 'Separador decimal con coma; el resto de la tabla usa punto. El valor se leyó igual para los controles.', page: r.page, side: opt.side, cells: cellsOf(cellOf(r, c.k, opt.side)) }));
     }
     if (decl.length > 1) {
       const sorted = decl.map(d => d.d).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
