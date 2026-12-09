@@ -15,7 +15,7 @@
 :root{color-scheme:light dark;
 --bg:light-dark(#f6f7f5,#0d1217);--card:light-dark(#ffffff,#151c23);--ink:light-dark(#111922,#e4e9ee);--mute:light-dark(#5a6672,#93a1ad);
 --line:light-dark(#d9dee2,#26313b);--aip:light-dark(#2d6cae,#2a5f97);--aip2:light-dark(#e6eef7,#16283a);--sup:#f2d000;
---diff:light-dark(#c0175a,#ff5c97);--esp:light-dark(#2f5d9a,#8fb4ee);--miss:light-dark(#c2410c,#ff8a4c);--rev:light-dark(#8a6d00,#f2d000);--ok:light-dark(#5f6f7c,#8796a3)}
+--diff:light-dark(#c0175a,#ff5c97);--esp:light-dark(#2f5d9a,#8fb4ee);--miss:light-dark(#c2410c,#ff8a4c);--rev:light-dark(#8a6d00,#f2d000);--ok:light-dark(#5f6f7c,#8796a3);--del:#c62828}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
@@ -52,6 +52,9 @@ h1,h2,h3{font-family:Archivo,"IBM Plex Sans",sans-serif;line-height:1.05;margin:
 .drop span{font-size:14px;color:var(--mute);overflow-wrap:anywhere}
 .drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .drop.has{border-style:solid;border-color:var(--aip)}
+.slot{display:flex;flex-direction:column;gap:8px;min-width:0}
+.del{display:none;align-self:flex-start;align-items:center;gap:7px;border:0;border-radius:6px;padding:7px 14px 7px 11px;background:var(--del);color:#fff;font:600 14px/1 "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}
+.del.on{display:inline-flex}.del:hover{filter:brightness(1.1)}.del:focus-visible{outline:2px solid var(--del);outline-offset:2px}
 .opts{display:grid;gap:10px}
 .opts label{display:flex;gap:10px;align-items:center;font-size:15px}
 .opts input[type=number]{width:84px;font:16px "IBM Plex Mono",monospace;padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
@@ -147,8 +150,10 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         <div class="step">
           <h2><b>3</b>Archivos PDF</h2>
           <div class="drops">
-            <label class="drop" id="dropA"><strong id="labA">Archivo A</strong><span id="nameA">Arrastrá o elegí uno o varios PDF</span><input type="file" accept="application/pdf,.pdf" id="fileA" multiple></label>
-            <label class="drop" id="dropB"><strong id="labB">Archivo B</strong><span id="nameB">Arrastrá o elegí uno o varios PDF</span><input type="file" accept="application/pdf,.pdf" id="fileB" multiple></label>
+            <div class="slot"><label class="drop" id="dropA"><strong id="labA">Archivo A</strong><span id="nameA">Arrastrá o elegí uno o varios PDF</span><input type="file" accept="application/pdf,.pdf" id="fileA" multiple></label>
+              <button type="button" class="del" id="delA"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
+            <div class="slot"><label class="drop" id="dropB"><strong id="labB">Archivo B</strong><span id="nameB">Arrastrá o elegí uno o varios PDF</span><input type="file" accept="application/pdf,.pdf" id="fileB" multiple></label>
+              <button type="button" class="del" id="delB"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
           </div>
           <div class="busy" id="busy"><div class="spin"></div><span id="busyTxt">Leyendo PDF…</span></div>
         </div>
@@ -2385,6 +2390,7 @@ async function loadFile(side, files) {
     const D = S.docs[side].data, nR = D.reports.size, nS = D.pages.filter(p => p.kind === 'suspended').length;
     $('name' + side).textContent = `${S.docs[side].name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart').length} cartas · ${D.tables.size} tablas${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}${nS ? ` · ${nS} ${nS === 1 ? 'hoja SUSPENDIDA' : 'hojas SUSPENDIDAS'} (no se ${nS === 1 ? 'compara' : 'comparan'})` : ''}`;
     $('drop' + side).classList.add('has');
+    $('del' + side).classList.add('on'); $('del' + side).querySelector('span').textContent = docs.length > 1 ? `Eliminar los ${docs.length} archivos` : 'Eliminar archivo';
     if (nR && S.mode !== 'rc' && S.mode !== 'rr' && S.mode !== 'all') { S.mode = side === 'B' && S.docs.A && S.docs.A.data.reports.size ? 'rr' : 'rc'; renderSeg(); }
   }
   $('busy').classList.remove('on');
@@ -2399,8 +2405,22 @@ async function reread() {
   }
   buildPairs();
 }
+// Quita lo cargado en un casillero para poder cargar otro. Los resultados se borran porque dependen de ese archivo.
+function clearFile(side) {
+  const had = S.docs[side]; if (!had) return;
+  delete S.docs[side];
+  for (const k of [...S.cache.keys()]) if (k.startsWith(side + ':')) S.cache.delete(k);
+  $('file' + side).value = '';
+  $('name' + side).textContent = 'Arrastrá o elegí uno o varios PDF';
+  $('drop' + side).classList.remove('has'); $('del' + side).classList.remove('on');
+  if (S.results.length) { S.results = []; S.sel = null; $('res').classList.remove('show'); }
+  buildPairs(); drawProf();
+  toast(`${had.pdfs.length > 1 ? 'Archivos eliminados' : 'Archivo eliminado'} del casillero ${side}: ${had.name}. Podés cargar otro.`);
+  $('file' + side).focus();
+}
 for (const side of ['A', 'B']) {
   const inp = $('file' + side), drop = $('drop' + side);
+  $('del' + side).addEventListener('click', () => clearFile(side));
   inp.addEventListener('change', () => loadFile(side, inp.files));
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('on'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('on'));

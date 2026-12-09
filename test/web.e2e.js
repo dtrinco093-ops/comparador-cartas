@@ -38,6 +38,14 @@ const shots = process.argv[2];
   await p.waitForFunction(() => document.querySelector('#nameB').textContent.includes('pág'), null, { timeout: 60000 });
   console.log(await p.textContent('#nameA'));
   console.log(await p.textContent('#nameB'));
+  // eliminar el archivo B y volver a cargarlo
+  if (!(await p.isVisible('#delB'))) throw new Error('el botón Eliminar del casillero B tiene que verse con un archivo cargado');
+  await p.click('#delB');
+  if (await p.isVisible('#delB')) throw new Error('tras eliminar, el botón tiene que ocultarse');
+  if ((await p.textContent('#nameB')).includes('pág')) throw new Error('tras eliminar, el casillero B tiene que quedar vacío');
+  await p.setInputFiles('#fileB', path.join(root, 'samples', 'sup.pdf'));
+  await p.waitForFunction(() => document.querySelector('#nameB').textContent.includes('pág'), null, { timeout: 60000 });
+  console.log('eliminar y recargar B: ok');
   console.log('pares activos:', await p.$$eval('#pairs input:checked', x => x.length));
   await p.click('#go');
   await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 180000 });

@@ -34,7 +34,7 @@ Varios PDF de un mismo lado se juntan con `+` (por ejemplo, la carta, su página
 npm run compare -- reporte.pdf carta.pdf+texto.pdf+tabla.pdf --out reporte
 ```
 
-En la página web, cada casillero acepta varios PDF a la vez.
+En la página web, cada casillero acepta varios PDF a la vez. Debajo de cada casillero cargado aparece el botón rojo **Eliminar** (con un cesto): vacía ese casillero para cargar otro archivo. Si ya había resultados, se borran, porque dependen de ese archivo. Cargar un PDF encima de otro también lo reemplaza.
 
 La página web (`web/index.html`) hace lo mismo en el navegador, sin enviar los archivos a ningún servidor. Después de tocar `src/engine.js`, copiá el motor dentro de la página:
 
