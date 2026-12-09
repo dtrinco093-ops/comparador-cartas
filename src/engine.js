@@ -20,7 +20,7 @@
       const ang = Math.atan2(-m[1], m[0]) / DEG; // antihorario, como se ve en pantalla
       const len = it.width || 0;
       const n = Math.max(1, s.length);
-      items.push({ s, x: m[4], y: m[5], ang, len, cw: len / n });
+      items.push({ s, x: m[4], y: m[5], ang, len, cw: len / n, h: Math.hypot(m[2], m[3]) || 7 });
     }
     return { W, H, items, runs: buildRuns(items) };
   }
@@ -71,7 +71,7 @@
       const nrm = [u[1], -u[0]];
       const hh = cw * 0.7;
       const cx = (first.x + endx) / 2 + nrm[0] * hh, cy = (first.y + endy) / 2 + nrm[1] * hh;
-      runs.push({ s: s.trim(), t: tok(s), x: cx, y: cy, x0: first.x, y0: first.y, ang: first.ang, len: Math.hypot(endx - first.x, endy - first.y) });
+      runs.push({ s: s.trim(), t: tok(s), x: cx, y: cy, x0: first.x, y0: first.y, ang: first.ang, len: Math.hypot(endx - first.x, endy - first.y), h: Math.max(...g.map(t => t.h || 7)) });
     }
     return runs;
   }
@@ -162,7 +162,7 @@
     for (const it of pg.items) {
       if (Math.abs(it.ang) > 3) continue;
       const parts = it.s.split(/(\s+)/); let off = 0; const cw = it.len / Math.max(1, it.s.length);
-      for (const p of parts) { if (p.trim()) out.push({ s: p, x: it.x + off * cw, y: it.y, len: p.length * cw }); off += p.length; }
+      for (const p of parts) { if (p.trim()) out.push({ s: p, x: it.x + off * cw, y: it.y, len: p.length * cw, h: it.h || 7 }); off += p.length; }
     }
     return out;
   }
@@ -208,19 +208,42 @@
           if (/^[NSEW]$/.test(p) && q + 2 < parts.length && /^\d/.test(parts[q + 2])) { p = p + parts[q + 1] + parts[q + 2]; q += 2; }
           if (p.trim()) {
             const k = colOf(it.x + (off + p.length / 2) * cw);
-            (cells[k] = cells[k] || []).push({ s: p, x: it.x + off * cw, y: it.y });
+            (cells[k] = cells[k] || []).push({ s: p, x: it.x + off * cw, y: it.y, len: p.length * cw, h: it.h || 7 });
           }
           off += p.length;
         }
       }
-      const row = { page: pg.num, y: s.y, x: s.x };
+      const row = { page: pg.num, y: s.y, x: s.x, cell: {} };
       for (const k of keys) {
         const arr = (cells[k] || []).sort((a, b) => (Math.abs(a.y - b.y) > 2 ? a.y - b.y : a.x - b.x));
         row[k] = arr.map(a => a.s).join(' ').replace(/\s+/g, ' ').trim();
+        if (arr.length) row.cell[k] = wordsBox(arr);
       }
+      row.box = wordsBox(Object.values(cells).flat().concat([{ x: s.x, y: s.y, len: s.len, h: s.h || 7 }]));
       return normRow(row);
     });
+    // área de la tabla en la página (encabezado + filas): para recortar la imagen en el PDF
+    if (rows.length) {
+      // se suma la franja del título (renglones horizontales hasta 70 pt por encima del encabezado de columnas)
+      const title = pg.items.filter(it => Math.abs(it.ang) < 3 && it.y < headY - 14 && it.y > headY - 70);
+      const a0 = unionBox([wordsBox(Object.values(head)), title.length ? wordsBox(title) : null].concat(rows.map(r => r.box)));
+      // y el renglón que sigue a la última fila (p.ej. "Fecha de diseño"), para no cortarlo a la mitad
+      const foot = pg.items.filter(it => Math.abs(it.ang) < 3 && it.y > a0.y + a0.h && it.y < a0.y + a0.h + 16);
+      const a = unionBox([a0, foot.length ? wordsBox(foot) : null]), P = 8;
+      rows.area = { x: a.x - P, y: a.y - P, w: a.w + 2 * P, h: a.h + 2 * P };
+    }
     return rows;
+  }
+  // caja (en puntos de la página) que encierra un conjunto de palabras; y es la línea base del texto
+  function wordsBox(ws) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const w of ws) { const h = w.h || 7; x0 = Math.min(x0, w.x); x1 = Math.max(x1, w.x + (w.len || h * 0.6)); y0 = Math.min(y0, w.y - h * 0.8); y1 = Math.max(y1, w.y + h * 0.22); }
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
+  function unionBox(bs) {
+    bs = bs.filter(Boolean); if (!bs.length) return null;
+    const x0 = Math.min(...bs.map(b => b.x)), y0 = Math.min(...bs.map(b => b.y)), x1 = Math.max(...bs.map(b => b.x + b.w)), y1 = Math.max(...bs.map(b => b.y + b.h));
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
   function normRow(r) {
     const o = { ...r };
@@ -255,6 +278,7 @@
       const key = pg.proc || ('Tabla pág. ' + pg.num);
       if (!map.has(key)) map.set(key, { proc: key, title: pg.title, pages: [], rows: [], margins: [] });
       const t = map.get(key); t.pages.push(pg.num); t.rows.push(...rows); t.margins.push(marginInfo(pg));
+      (t.areas = t.areas || {})[pg.num] = rows.area || null;
     }
     return map;
   }
@@ -273,8 +297,18 @@
   ];
   const isMarginRun = (pg, r) => { const ny = r.y / pg.H; return ny < 0.045 || ny > 0.955 || MARGIN_RUN.some(([, re]) => re.test(r.s)); };
   const nrm = v => (v || '').toUpperCase().replace(/\s+/g, '').replace(/\.$/, '');
+  // caja de un run (texto horizontal o rotado), en puntos de la página
+  function runBox(r) {
+    const a = (r.ang || 0) * DEG, u = [Math.cos(a), -Math.sin(a)], up = [u[1], -u[0]], h = r.h || 7, L = r.len || h;
+    const b0 = [r.x0 - up[0] * h * 0.22, r.y0 - up[1] * h * 0.22];
+    const P = [b0, [b0[0] + u[0] * L, b0[1] + u[1] * L], [b0[0] + up[0] * h * 1.02, b0[1] + up[1] * h * 1.02], [b0[0] + u[0] * L + up[0] * h * 1.02, b0[1] + u[1] * L + up[1] * h * 1.02]];
+    const xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  }
+  // dónde está escrito cada campo del margen (para marcarlo con un círculo en el PDF)
+  const MARGIN_AT = { publicacion: /AIP\s*ARGENTINA/i, pagina: /\b[A-Z]{4}\s*(?:AD\s*2\s*\.|ENR\s*\d|GEN\s*\d)/, edicion: /AMDT|SUP\s*(?:AIRAC\s*)?A?\s*\d/i, fecha: new RegExp('\\b\\d{1,2}\\s*' + MES + '\\s*\\d{4}', 'i'), departamento: /DEPARTAMENTO/i };
   function marginInfo(pg) {
-    const m = { page: pg.num, kind: pg.kind, proc: pg.proc || '' };
+    const m = { page: pg.num, kind: pg.kind, proc: pg.proc || '', at: {} };
     const line = f => pg.runs.filter(r => f(r.y / pg.H)).sort((a, b) => a.x - b.x).map(r => r.s).join(' ').replace(/\s+/g, ' ').trim();
     const head = line(y => y < 0.045), foot = line(y => y > 0.92), hf = head + ' ' + foot; // pie: en tablas apaisadas de la AIP está al 93,7 %
     let x;
@@ -287,6 +321,16 @@
       m[k] = r.s.replace(/\s+/g, ' ').trim();
       if (k === 'disenio') { const d = r.s.match(new RegExp('(' + MES + ')\\.?\\s*(\\d{4})', 'i')); m.disenioFecha = d ? `${d[1].toUpperCase().slice(0, 3)} ${d[2]}` : ''; }
       if (k === 'cambios' || k === 'changes') m[k + 'Txt'] = r.s.replace(/^\s*\w+\s*:\s*/, '').trim();
+      m.at[k] = runBox(r);
+    }
+    const hfRuns = pg.runs.filter(r => r.y / pg.H < 0.045 || r.y / pg.H > 0.92);
+    // un campo puede venir partido en varios textos seguidos del mismo renglón ("AMDT" + "AIRAC 1/2027"): se encadenan
+    const chain = r => { const out = [r]; let last = r; for (let n = 0; n < 6; n++) { const end = last.x0 + last.len, nx = pg.runs.find(q => !out.includes(q) && Math.abs(q.ang) < 3 && Math.abs(q.y0 - last.y0) < 2 && q.x0 > end - 1 && q.x0 - end < (last.h || 7) * 1.2); if (!nx) break; out.push(nx); last = nx; } return out; };
+    for (const [k, re] of Object.entries(MARGIN_AT)) if (m[k]) { const r = hfRuns.find(r => re.test(r.s)) || pg.runs.find(r => (r.y / pg.H < 0.12 || r.y / pg.H > 0.85) && re.test(r.s)); if (r) m.at[k] = Math.abs(r.ang) < 3 && k !== 'departamento' ? unionBox(chain(r).map(runBox)) : runBox(r); }
+    // "AIP" y "ARGENTINA" a veces quedan como dos textos separados en el mismo renglón
+    if (m.publicacion && !m.at.publicacion) {
+      const a = hfRuns.find(r => /^AIP$/i.test(r.t)), b = a && hfRuns.find(r => /^ARGENTINA/i.test(r.t) && Math.abs(r.y - a.y) < 3 && r.x0 > a.x0 && r.x0 - a.x0 < 120);
+      if (a) m.at.publicacion = unionBox([runBox(a), b ? runBox(b) : null]);
     }
     return m;
   }
@@ -310,7 +354,8 @@
       for (const [k, label, st, note] of MFIELDS) {
         const va = a[k], vb = b[k];
         if (!va && !vb) continue;
-        const base = { proc, kind, ref, field: label, expected: va || '—', found: vb || '—', page: a.page || b.page, side: a.page ? 'A' : 'B' };
+        const at = (m, tab) => m.at && m.at[k] && va !== vb ? { tab, page: m.page, box: m.at[k] } : null;
+        const base = { proc, kind, ref, field: label, expected: va || '—', found: vb || '—', page: a.page || b.page, side: a.page ? 'A' : 'B', cells: cellsOf(at(a, 'A'), at(b, 'B')) };
         if (k === 'disenio') {
           const da = a.disenioFecha, db = b.disenioFecha;
           if (da && db && da === db) { out.push(F({ ...base, status: 'OK' })); continue; }
@@ -385,6 +430,11 @@
   /* ---------- Hallazgos ---------- */
   function F(o) { return Object.assign({ status: 'OK', note: '' }, o); }
   const rowRef = r => `Seq ${r.seq} · ${r.fix}`;
+  // Ubicación de un dato en la página de la tabla (para marcarlo con un círculo en el PDF).
+  // tab: 'A' / 'B' (lado de la tabla) o 'T' (la única tabla de una comparación carta vs tabla).
+  const CELLCOL = { coordTxt: 'coord', crsM: 'course', crsT: 'course' };
+  const cellOf = (r, k, tab) => r && r.page != null ? { tab: tab || 'T', page: r.page, box: (r.cell && r.cell[CELLCOL[k] || k]) || r.box || null } : null;
+  const cellsOf = (...cs) => cs.filter(c => c && c.box);
 
   // Divide la tabla en tramos (cada fila IF inicia uno)
   function segments(rows) {
@@ -408,20 +458,20 @@
         const ref = `${p.fix} → ${r.fix}`;
         if (g.nm < 0.05) {
           // dos fijos distintos en el mismo punto con una distancia publicada: casi siempre una coordenada copiada
-          if (p.fix !== r.fix && /^\d/.test(r.dist) && +r.dist > 0.1) out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Distancia (NM)', expected: r.dist, found: '0.00 (calc.)', status: 'DIFERENCIA', note: `${r.fix} tiene las mismas coordenadas que ${p.fix}: revisar la coordenada copiada`, page: r.page, side: opt.side }));
+          if (p.fix !== r.fix && /^\d/.test(r.dist) && +r.dist > 0.1) out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Distancia (NM)', expected: r.dist, found: '0.00 (calc.)', status: 'DIFERENCIA', note: `${r.fix} tiene las mismas coordenadas que ${p.fix}: revisar la coordenada copiada`, page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'coordTxt', opt.side), cellOf(p, 'coordTxt', opt.side)) }));
           continue;
         }
         if (/^\d/.test(r.dist)) {
           const dd = Math.abs(g.nm - +r.dist);
           out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Distancia (NM)', expected: r.dist, found: g.nm.toFixed(2) + ' (calc.)',
             status: dd <= tolD ? 'OK' : (dd <= tolD * 3 ? 'REVISAR' : 'DIFERENCIA'),
-            note: dd <= tolD ? '' : `Diferencia ${dd.toFixed(2)} NM entre lo publicado y lo calculado desde las coordenadas`, page: r.page, side: opt.side }));
+            note: dd <= tolD ? '' : `Diferencia ${dd.toFixed(2)} NM entre lo publicado y lo calculado desde las coordenadas`, page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'dist', opt.side)) }));
         }
         if (r.crsT && /^\d/.test(r.crsT)) {
           const c1 = Math.abs(angDiff(g.az1, +r.crsT)), c2 = Math.abs(angDiff(g.az2, +r.crsT)), cd = Math.min(c1, c2);
           out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Curso verdadero (°)', expected: r.crsT, found: g.az1.toFixed(1) + ' (calc.)',
             status: cd <= tolC ? 'OK' : (r.pt === 'CF' || cd <= tolC * 3 ? 'REVISAR' : 'DIFERENCIA'),
-            note: cd <= tolC ? '' : `Diferencia ${cd.toFixed(1)}° con el rumbo geodésico entre fijos` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: opt.side }));
+            note: cd <= tolC ? '' : `Diferencia ${cd.toFixed(1)}° con el rumbo geodésico entre fijos` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'crsT', opt.side)) }));
         }
       }
     }
@@ -429,7 +479,7 @@
       const sorted = decl.map(d => d.d).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
       for (const d of decl) {
         const dev = Math.abs(d.d - med);
-        if (dev > 1.0) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(d.r), seq: d.r.seq, field: 'Variación (M−T)', expected: med.toFixed(1) + '°', found: d.d.toFixed(1) + '°', status: 'REVISAR', note: 'La diferencia magnético−verdadero de este tramo no coincide con el resto del procedimiento', page: d.r.page, side: opt.side }));
+        if (dev > 1.0) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(d.r), seq: d.r.seq, field: 'Variación (M−T)', expected: med.toFixed(1) + '°', found: d.d.toFixed(1) + '°', status: 'REVISAR', note: 'La diferencia magnético−verdadero de este tramo no coincide con el resto del procedimiento', page: d.r.page, side: opt.side, cells: cellsOf(cellOf(d.r, 'crsM', opt.side)) }));
       }
     }
     // coordenadas del mismo fijo repetidas con distinto valor
@@ -437,10 +487,10 @@
     for (const r of t.rows) { if (r.lat == null) continue; if (!byFix.has(r.fix)) byFix.set(r.fix, []); byFix.get(r.fix).push(r); }
     const byCoord = new Map();
     for (const [fx, arr] of byFix) { const k = arr[0].coordTxt; if (!byCoord.has(k)) byCoord.set(k, []); byCoord.get(k).push(fx); }
-    for (const [k, fxs] of byCoord) if (fxs.length > 1) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: fxs.join(' = '), field: 'Coordenadas', expected: 'una coordenada por fijo', found: k, status: 'REVISAR', note: 'Fijos distintos con la misma coordenada exacta', page: byFix.get(fxs[0])[0].page, side: opt.side }));
+    for (const [k, fxs] of byCoord) if (fxs.length > 1) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: fxs.join(' = '), field: 'Coordenadas', expected: 'una coordenada por fijo', found: k, status: 'REVISAR', note: 'Fijos distintos con la misma coordenada exacta', page: byFix.get(fxs[0])[0].page, side: opt.side, cells: cellsOf(...fxs.map(fx => cellOf(byFix.get(fx)[0], 'coordTxt', opt.side))) }));
     for (const [fx, arr] of byFix) {
       const u = [...new Set(arr.map(r => r.coordTxt))];
-      if (u.length > 1) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: fx, field: 'Coordenadas', expected: u[0], found: u.slice(1).join(' / '), status: 'DIFERENCIA', note: 'El mismo fijo aparece con coordenadas distintas dentro de la tabla', page: arr[0].page, side: opt.side }));
+      if (u.length > 1) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: fx, field: 'Coordenadas', expected: u[0], found: u.slice(1).join(' / '), status: 'DIFERENCIA', note: 'El mismo fijo aparece con coordenadas distintas dentro de la tabla', page: arr[0].page, side: opt.side, cells: cellsOf(...arr.map(r => cellOf(r, 'coordTxt', opt.side))) }));
     }
     return out;
   }
@@ -464,19 +514,19 @@
     const out = [];
     if (tA.margins && tB.margins) out.push(...compareMargins(tA.margins, tB.margins, 'Tabla vs tabla', tA.proc));
     for (const [a, b] of alignRows(tA.rows, tB.rows)) {
-      if (!a) { out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(b), seq: b.seq, field: 'Fila', expected: '—', found: 'Fila presente solo en B', status: 'DIFERENCIA', page: b.page, side: 'B' })); continue; }
-      if (!b) { out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(a), seq: a.seq, field: 'Fila', expected: 'Fila presente solo en A', found: '—', status: 'DIFERENCIA', page: a.page, side: 'A' })); continue; }
-      if (a.fix !== b.fix) out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: 'Seq ' + a.seq, seq: a.seq, field: 'Identificador de fijo', expected: a.fix, found: b.fix, status: 'DIFERENCIA', page: a.page, side: 'A' }));
+      if (!a) { out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(b), seq: b.seq, field: 'Fila', expected: '—', found: 'Fila presente solo en B', status: 'DIFERENCIA', page: b.page, side: 'B', cells: cellsOf(cellOf(b, 'row', 'B')) })); continue; }
+      if (!b) { out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(a), seq: a.seq, field: 'Fila', expected: 'Fila presente solo en A', found: '—', status: 'DIFERENCIA', page: a.page, side: 'A', cells: cellsOf(cellOf(a, 'row', 'A')) })); continue; }
+      if (a.fix !== b.fix) out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: 'Seq ' + a.seq, seq: a.seq, field: 'Identificador de fijo', expected: a.fix, found: b.fix, status: 'DIFERENCIA', page: a.page, side: 'A', cells: cellsOf(cellOf(a, 'fix', 'A'), cellOf(b, 'fix', 'B')) }));
       for (const [k, label] of FIELDS) {
         let va = a[k] || '', vb = b[k] || '';
         if (k === 'coordTxt' && a.lat != null && b.lat != null) {
           const same = Math.abs(a.lat - b.lat) < 0.005 / 3600 && Math.abs(a.lon - b.lon) < 0.005 / 3600;
-          out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(a), seq: a.seq, field: label, expected: va, found: vb, status: same ? 'OK' : 'DIFERENCIA', page: a.page, side: 'A' }));
+          out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(a), seq: a.seq, field: label, expected: va, found: vb, status: same ? 'OK' : 'DIFERENCIA', page: a.page, side: 'A', cells: cellsOf(cellOf(a, k, 'A'), cellOf(b, k, 'B')) }));
           continue;
         }
         const na = k === 'nav' ? va.replace(/\s/g, '') : va, nb = k === 'nav' ? vb.replace(/\s/g, '') : vb;
         if (!va && !vb) continue;
-        out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(a), seq: a.seq, field: label, expected: va || '(vacío)', found: vb || '(vacío)', status: na === nb ? 'OK' : 'DIFERENCIA', page: a.page, side: 'A' }));
+        out.push(F({ proc: tA.proc, kind: 'Tabla vs tabla', ref: rowRef(a), seq: a.seq, field: label, expected: va || '(vacío)', found: vb || '(vacío)', status: na === nb ? 'OK' : 'DIFERENCIA', page: a.page, side: 'A', cells: cellsOf(cellOf(a, k, 'A'), cellOf(b, k, 'B')) }));
       }
     }
     return out;
@@ -507,14 +557,14 @@
     const out = [];
     const L = chartLabels(pg);
     const occ = fx => L.fixes.filter(f => f.t === fx);
-    const base = { proc: t.proc, kind: 'Carta vs tabla', page: pg.num, side: 'C' };
+    const base0 = { proc: t.proc, kind: 'Carta vs tabla', page: pg.num, side: 'C' }, base = base0;
     const tableFixes = new Set(t.rows.map(r => r.fix));
     // 1) Fijos de la tabla en la carta
     for (const fx of tableFixes) {
       const o = occ(fx);
       const anyText = pg.runs.some(r => r.t.includes(fx));
       const isRw = /^RW\d/.test(fx);
-      out.push(F({ ...base, ref: fx, field: 'Fijo', expected: fx, found: o.length ? `${o.length} rótulo(s)` : (anyText ? 'solo en notas/textos' : '—'),
+      out.push(F({ ...base, _row: t.rows.find(x => x.fix === fx), _col: 'fix', ref: fx, field: 'Fijo', expected: fx, found: o.length ? `${o.length} rótulo(s)` : (anyText ? 'solo en notas/textos' : '—'),
         status: o.length ? 'OK' : (anyText || isRw ? 'REVISAR' : 'NO ENCONTRADO'),
         note: o.length ? '' : isRw ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales)' : (anyText ? 'El identificador aparece en un texto pero no como rótulo de fijo' : 'El fijo de la tabla no figura en la carta'), pos: o[0] || null }));
     }
@@ -523,7 +573,7 @@
     for (const f of L.fixes) {
       if (tableFixes.has(f.t) || seen.has(f.t)) continue; seen.add(f.t);
       const twin = [...tableFixes].filter(x => x.length === f.t.length && [...x].filter((ch, k) => ch !== f.t[k]).length === 1).sort((a, b) => occ(a).length - occ(b).length)[0]; // si hay varios candidatos, el que quedó sin rótulo
-      if (twin) out.push(F({ ...base, ref: twin, field: 'Fijo', expected: twin, found: f.t, status: 'DIFERENCIA', note: 'Rótulo casi igual a un fijo de la tabla: posible error de tipeo', pos: f }));
+      if (twin) out.push(F({ ...base, _row: t.rows.find(x => x.fix === twin), _col: 'fix', ref: twin, field: 'Fijo', expected: twin, found: f.t, status: 'DIFERENCIA', note: 'Rótulo casi igual a un fijo de la tabla: posible error de tipeo', pos: f }));
       else out.push(F({ ...base, ref: f.t, field: 'Fijo', expected: '—', found: f.t, status: 'REVISAR', note: 'Rótulo con formato de fijo que no figura en la tabla de este procedimiento', pos: f }));
     }
     // 3) Tramos: curso y distancia
@@ -544,14 +594,14 @@
         };
         // Se juntan todos los tramos y después se asignan rótulos 1 a 1 (ver más abajo):
         // un mismo rótulo "9.0" ya no puede justificar dos tramos distintos.
-        const check = (field, val, labels, fmt) => { if (val && /^\d/.test(val)) pending.push({ ref, seq: r.seq, field, val, labels, fmt, combos, near }); };
-        if (r.crsM && /^\d{3}/.test(r.crsM)) check('Curso magnético', r.crsM.slice(0, 3), L.crs, v => v + 'º');
+        const check = (field, val, labels, fmt, col) => { if (val && /^\d/.test(val)) pending.push({ ref, seq: r.seq, field, val, labels, fmt, combos, near, row: r, col }); };
+        if (r.crsM && /^\d{3}/.test(r.crsM)) check('Curso magnético', r.crsM.slice(0, 3), L.crs, v => v + 'º', 'crsM');
         if (r.dist && /^\d/.test(r.dist)) {
           if (hold) {
             const v = r.dist.replace(/\.0$/, '');
             const lab = pg.runs.find(x => new RegExp('^' + v.replace('.', '\\.') + '(\\.0)?NM$').test(x.t));
-            out.push(F({ ...base, ref, seq: r.seq, field: 'Distancia de alejamiento', expected: r.dist + ' NM', found: lab ? lab.s : '—', status: lab ? 'OK' : 'NO ENCONTRADO', pos: lab || (B[0] || null) }));
-          } else check('Distancia (NM)', r.dist, L.dist, v => v + ' NM');
+            out.push(F({ ...base, _row: r, _col: 'dist', ref, seq: r.seq, field: 'Distancia de alejamiento', expected: r.dist + ' NM', found: lab ? lab.s : '—', status: lab ? 'OK' : 'NO ENCONTRADO', pos: lab || (B[0] || null) }));
+          } else check('Distancia (NM)', r.dist, L.dist, v => v + ' NM', 'dist');
         }
       }
     }
@@ -562,7 +612,7 @@
     pairs.sort((x, y) => x.d - y.d);
     for (const pr of pairs) { if (got.has(pr.qi) || used.has(pr.lab)) continue; got.set(pr.qi, pr.lab); used.add(pr.lab); }
     pending.forEach((q, qi) => {
-      const { ref, seq, field, val, labels, fmt, combos, near } = q;
+      const { ref, seq, field, val, labels, fmt, combos, near } = q, base = { ...base0, _row: q.row, _col: q.col };
       if (got.has(qi)) { out.push(F({ ...base, ref, seq, field, expected: fmt(val), found: fmt(val), status: 'OK', pos: got.get(qi) })); return; }
       if (!combos.length) {
         const any = labels.find(l => l.v === val);
@@ -599,8 +649,8 @@
         const rdh = rdhL && (rdhL.t.match(/RDH(\d{2,3})/) || [])[1];
         if (thr && rdh) {
           const sum = +thr + +rdh;
-          out.push(F({ ...base, ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: `THR ${thr}' + RDH ${rdh}' = ${sum}'`, status: sum === +v ? 'OK' : 'DIFERENCIA', note: sum === +v ? '' : 'La altitud del umbral en la tabla no coincide con elevación del umbral + RDH de la carta', pos: rdhL }));
-        } else out.push(F({ ...base, ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: '—', status: 'REVISAR', note: 'No se encontraron elevación del umbral y RDH para verificar', pos: null }));
+          out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: `THR ${thr}' + RDH ${rdh}' = ${sum}'`, status: sum === +v ? 'OK' : 'DIFERENCIA', note: sum === +v ? '' : 'La altitud del umbral en la tabla no coincide con elevación del umbral + RDH de la carta', pos: rdhL }));
+        } else out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: '—', status: 'REVISAR', note: 'No se encontraron elevación del umbral y RDH para verificar', pos: null }));
         continue;
       }
       const o = occ(r.fix);
@@ -609,26 +659,26 @@
       near.sort((p, q) => p.d - q.d);
       const hit = near.find(n => n.a.v === v);
       if (hit) {
-        out.push(F({ ...base, ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: hit.a.s, status: 'OK', note: 'Valor coincide; la simbología (sub/sobrerrayado) se verifica a ojo', pos: hit.a }));
+        out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: hit.a.s, status: 'OK', note: 'Valor coincide; la simbología (sub/sobrerrayado) se verifica a ojo', pos: hit.a }));
         // Si el fijo está rotulado más de una vez, cada rótulo tiene que llevar una altitud de la tabla.
         const okVals = new Set(t.rows.filter(x => x.fix === r.fix).map(x => altVal(x.alt)).filter(Boolean));
         for (const f of o) {
           const n = L.alts.map(a => ({ a, d: Math.hypot(a.x - f.x, a.y - f.y) })).filter(z => z.d < opt.altRadius && !/MHA|MSA/.test(z.a.t)).sort((p, q) => p.d - q.d)[0];
-          if (n && n.a !== hit.a && !okVals.has(n.a.v)) out.push(F({ ...base, ref, seq: r.seq, field: 'Altitud (otro rótulo del fijo)', expected: r.alt, found: n.a.s, status: 'REVISAR', note: 'Otro rótulo del mismo fijo muestra una altitud que no está en la tabla (¿error o cota de terreno?)', pos: n.a }));
+          if (n && n.a !== hit.a && !okVals.has(n.a.v)) out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud (otro rótulo del fijo)', expected: r.alt, found: n.a.s, status: 'REVISAR', note: 'Otro rótulo del mismo fijo muestra una altitud que no está en la tabla (¿error o cota de terreno?)', pos: n.a }));
         }
       }
       // Prioridad: un rótulo junto al fijo con otro valor pesa más que encontrar el valor en un texto.
-      else if (near.length) out.push(F({ ...base, ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: near[0].a.s, status: 'DIFERENCIA', note: 'La altitud rotulada junto al fijo es distinta', pos: near[0].a }));
+      else if (near.length) out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: near[0].a.s, status: 'DIFERENCIA', note: 'La altitud rotulada junto al fijo es distinta', pos: near[0].a }));
       else if (new RegExp('\\b' + v + '(FT|\'|\\b)').test(pg.runs.map(x => x.s.toUpperCase()).join(' ')))
-        out.push(F({ ...base, ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: v + ' (en texto)', status: 'REVISAR', note: 'El valor figura en un texto de la carta (p.ej. frustrada) pero no junto al fijo', pos: o[0] || null }));
-      else out.push(F({ ...base, ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: '—', status: 'REVISAR', note: 'No se encontró altitud rotulada junto al fijo', pos: o[0] || null }));
+        out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: v + ' (en texto)', status: 'REVISAR', note: 'El valor figura en un texto de la carta (p.ej. frustrada) pero no junto al fijo', pos: o[0] || null }));
+      else out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: '—', status: 'REVISAR', note: 'No se encontró altitud rotulada junto al fijo', pos: o[0] || null }));
     }
     // 5) Velocidades (presencia)
     const sp = new Set(t.rows.map(r => (r.speed.match(/(\d{3})/) || [])[1]).filter(Boolean));
     const allT = pg.runs.map(r => r.t).join(' ');
     for (const v of sp) {
       const lab = pg.runs.find(r => new RegExp('(MAX)?' + v + 'KT').test(r.t));
-      out.push(F({ ...base, ref: 'Velocidad', field: 'Límite de velocidad', expected: v + ' KT', found: lab ? lab.s : '—', status: lab ? 'OK' : 'REVISAR', note: lab ? 'Presente en la carta (no se vincula a un fijo puntual)' : 'No se encontró el límite de velocidad en la carta', pos: lab || null }));
+      out.push(F({ ...base, _row: t.rows.find(r => (r.speed.match(/(\d{3})/) || [])[1] === v), _col: 'speed', ref: 'Velocidad', field: 'Límite de velocidad', expected: v + ' KT', found: lab ? lab.s : '—', status: lab ? 'OK' : 'REVISAR', note: lab ? 'Presente en la carta (no se vincula a un fijo puntual)' : 'No se encontró el límite de velocidad en la carta', pos: lab || null }));
     }
     // 6) Texto de aproximación frustrada (inglés) vs tabla
     const ma = pg.runs.map(r => r.s).join(' ').match(/Missed Approach:[^]*?(?=Aproximaci|$)/i);
@@ -637,7 +687,7 @@
       while ((m = re.exec(ma[0]))) {
         const row = t.rows.find(r => r.fix === m[2].toUpperCase() && r.crsM && r.crsM.startsWith(m[1]));
         const anyRow = t.rows.find(r => r.fix === m[2].toUpperCase() && /^\d/.test(r.crsM));
-        out.push(F({ ...base, ref: 'Frustrada → ' + m[2].toUpperCase(), field: 'Curso en texto de frustrada', expected: anyRow ? anyRow.crsM + 'º' : '—', found: m[1] + 'º', status: row ? 'OK' : (anyRow ? 'DIFERENCIA' : 'REVISAR'), note: row ? '' : (anyRow ? 'El texto de la frustrada no coincide con la tabla' : 'Fijo del texto no encontrado en la tabla') }));
+        out.push(F({ ...base, _row: row || anyRow, _col: 'crsM', ref: 'Frustrada → ' + m[2].toUpperCase(), field: 'Curso en texto de frustrada', expected: anyRow ? anyRow.crsM + 'º' : '—', found: m[1] + 'º', status: row ? 'OK' : (anyRow ? 'DIFERENCIA' : 'REVISAR'), note: row ? '' : (anyRow ? 'El texto de la frustrada no coincide con la tabla' : 'Fijo del texto no encontrado en la tabla') }));
       }
     }
     // 7) Curso de aproximación final
@@ -648,9 +698,10 @@
       const finalRows = t.rows.filter(r => /^RW/.test(r.fix) && /^\d/.test(r.crsM));
       if (near && finalRows.length) {
         const v = near.t.slice(0, 3);
-        out.push(F({ ...base, ref: 'Aproximación final', field: 'FINAL APCH CRS', expected: finalRows[0].crsM + 'º', found: near.t, status: finalRows[0].crsM.startsWith(v) ? 'OK' : 'DIFERENCIA', pos: near }));
+        out.push(F({ ...base, _row: finalRows[0], _col: 'crsM', ref: 'Aproximación final', field: 'FINAL APCH CRS', expected: finalRows[0].crsM + 'º', found: near.t, status: finalRows[0].crsM.startsWith(v) ? 'OK' : 'DIFERENCIA', pos: near }));
       }
     }
+    for (const f of out) { if ('_row' in f) { f.cells = cellsOf(cellOf(f._row, f._col, 'T')); delete f._row; delete f._col; } }
     return out;
   }
 

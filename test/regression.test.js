@@ -374,3 +374,37 @@ test('tabla SADF: tramos de longitud cero y fijos con la misma coordenada', { sk
   assert.ok(f.some(x => x.ref === 'LANDA → DF423' && x.status === 'DIFERENCIA'));
   assert.ok(f.some(x => x.field === 'Coordenadas' && /LANDA/.test(x.ref) && /DF423/.test(x.ref) && /DF422/.test(x.ref)));
 });
+
+/* --- Ubicación de celdas para marcar las diferencias con un círculo en el PDF --- */
+const inBox = (b, a) => b.x >= a.x - 1 && b.y >= a.y - 1 && b.x + b.w <= a.x + a.w + 1 && b.y + b.h <= a.y + a.h + 1;
+test('celdas: tabla vs tabla marca la misma celda en A y en B (MUBOK 2G, especificación de navegación)', { skip: !have }, async () => {
+  const [A, B] = await Promise.all([readPdf(S('aip.pdf')), readPdf(S('sup.pdf'))]);
+  const k = 'SID RNP RWY 20 · MUBOK 2G', a = A.tables.get(k), b = B.tables.get(k);
+  const nav = E.compareTables(a, b, E.DEFAULTS).filter(f => f.status === 'DIFERENCIA' && /navegaci/.test(f.field));
+  assert.strictEqual(nav.length, 3);
+  for (const f of nav) {
+    assert.deepStrictEqual(f.cells.map(c => c.tab), ['A', 'B']);
+    const [ca, cb] = f.cells;
+    assert.ok(a.pages.includes(ca.page) && b.pages.includes(cb.page), 'cada celda en una hoja de su tabla');
+    assert.ok(inBox(ca.box, a.areas[ca.page]) && inBox(cb.box, b.areas[cb.page]), 'la celda cae dentro del área de la tabla');
+    assert.ok(ca.box.w > 20 && ca.box.w < 80 && ca.box.h > 5 && ca.box.h < 30, 'tamaño de celda razonable: ' + JSON.stringify(ca.box));
+  }
+  // las filas van en orden: la celda de la fila 20 está debajo de la de la fila 10
+  assert.ok(nav[1].cells[0].box.y > nav[0].cells[0].box.y);
+  // la fecha de diseño (margen) queda ubicada en A, que es donde está escrita
+  const dis = E.compareTables(a, b, E.DEFAULTS).find(f => f.field === 'Fecha de diseño');
+  assert.deepStrictEqual(dis.cells.map(c => c.tab), ['A']);
+});
+test('celdas: carta vs tabla y consistencia apuntan a la celda de la fila correcta (SADF)', { skip: !haveSadf }, async () => {
+  const [carta, tabla] = await Promise.all([readPdf(SADF[1]), readPdf(SADF[3])]);
+  const t = [...tabla.tables.values()][0];
+  const cons = E.checkTable(t, { ...E.DEFAULTS, side: 'B' }).filter(f => /mismas coordenadas/.test(f.note));
+  assert.ok(cons.length >= 2);
+  for (const f of cons) { assert.strictEqual(f.cells.length, 2); assert.ok(f.cells.every(c => c.tab === 'B' && t.pages.includes(c.page))); }
+  const ct = E.compareChartTable(carta.pages[0], t, E.DEFAULTS);
+  const withCells = ct.filter(f => f.cells && f.cells.length);
+  assert.ok(withCells.length > ct.length / 2, 'la mayoría de los hallazgos de carta vs tabla tienen celda');
+  const semdi = ct.find(f => f.field === 'Altitud' && /SEMDI/.test(f.ref));
+  const row = t.rows.find(r => r.fix === 'SEMDI' && /4000/.test(r.alt));
+  assert.deepStrictEqual(semdi.cells[0].box, row.cell.alt);
+});

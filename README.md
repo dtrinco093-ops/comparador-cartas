@@ -86,6 +86,16 @@ Cada imagen va seguida de su tabla: imagen de diferencias → tabla de diferenci
 
 En las dos imágenes el fondo es la carta A atenuada. En cada zona marcada aparece la superposición real, pero solo la capa del hallazgo: magenta y azul para texto y trazo, verde para relleno o color. Así un cambio para revisar no ensucia la imagen de diferencias. Los números son los de la columna N° de la tabla. Los hallazgos sin posición en la carta (márgenes, resúmenes) se listan debajo de la imagen.
 
+### Tablas marcadas con círculos (PDF de la web)
+
+Al leer una tabla de codificación se guarda la caja de cada celda, el área de la tabla y dónde está escrito cada campo del margen (fecha de diseño, edición, fecha de vigencia, página AIP). Con eso, el PDF y la vista en pantalla muestran la tabla real con un **círculo numerado** en la celda de cada hallazgo. El número es el de la columna N°.
+
+- **Tabla vs tabla**: en la misma hoja, la tabla A arriba y la tabla B abajo, recortadas al área de la tabla. La misma celda queda marcada en las dos. Si la tabla ocupa varias hojas, se emparejan por orden (hoja 1 de A con hoja 1 de B) y solo salen las hojas que tienen marcas. Los textos del margen con diferencias se agregan como franjas aparte, separadas por una línea punteada. Después va la tabla de hallazgos: en la misma hoja si entra y, si no, en la siguiente.
+- **Carta vs tabla**: la carta con sus marcas y, debajo, la hoja de la tabla con las celdas marcadas, en la misma hoja del PDF. La tabla tiene prioridad de ancho (hasta el 62 % de la altura) y la carta usa el resto. Si hay marcas en varias hojas de la tabla, sale una hoja del PDF por cada una, con la carta mostrando solo los hallazgos de esa hoja.
+- También se marcan las celdas de los hallazgos de consistencia (por ejemplo, las dos coordenadas iguales de un tramo de longitud cero).
+
+Los hallazgos sin celda (por ejemplo, un fijo que aparece en la carta y no en la tabla) se listan debajo de la imagen.
+
 ## Reporte de diseño vs carta
 
 Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte tiene más datos que la carta; lo que va a la carta está en **azul o celeste**. El color se lee del PDF (el operador de relleno de cada texto), no de una imagen, así que es exacto. Las secciones se reconocen por el **título**, no por el número, porque la numeración cambia entre el reporte de SID, STAR y aproximación.
