@@ -159,7 +159,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <label><input type="checkbox" id="optCons" checked> Verificar consistencia interna de cada tabla (distancia y curso verdadero calculados desde las coordenadas, WGS-84)</label>
               <label><input type="number" id="tolD" step="0.01" min="0" value="0.06"> Tolerancia de distancia (NM)</label>
               <label><input type="number" id="tolC" step="0.1" min="0" value="0.2"> Tolerancia de curso verdadero (°)</label>
-              <label><input type="checkbox" id="optOk" checked> Incluir los ítems que coinciden en el reporte (registro completo)</label>
+              <label><input type="checkbox" id="optOk"> Incluir los ítems que coinciden en el reporte (registro completo)</label>
               <label>Revisor <input type="text" id="who" placeholder="Nombre para el reporte" autocomplete="name"></label>
             </div>
             <h3 style="font-size:17px;margin:18px 0 4px">Cambios esperados</h3>
@@ -335,7 +335,14 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     }
     return out;
   }
+  // Hoja con el sello "SUSPENDIDA" (palabra sola en letra grande, en general roja y en diagonal): no se compara.
+  // Se exige la palabra sola y de al menos 12 pt para no confundirla con una nota como "procedimiento suspendido".
+  const isSuspended = pg => (pg.runs || []).some(r => /^(SUSPENDID[AO]|SUSPENDED)$/.test(r.t) && (r.h || 0) >= 12);
   function classifyPage(pg, chartType) {
+    const c = classifyPage0(pg, chartType);
+    return isSuspended(pg) && c.kind !== 'report' ? { ...c, kind: 'suspended', was: c.kind } : c;
+  }
+  function classifyPage0(pg, chartType) {
     const all = pg.items.map(i => i.s).join(' ');
     if (isReportPage(pg, all)) return { kind: 'report', proc: '', title: '' };
     const isTable = /\bSeq\b/.test(all) && /Terminator/i.test(all) && /Coordinates/i.test(all);
@@ -2375,8 +2382,8 @@ async function loadFile(side, files) {
   if (docs.length) {
     S.docs[side] = { pdfs: docs.map(d => d.pdf), names: docs.map(d => d.name), data: mergeDocs(docs), name: docs.map(d => d.name).join(' + ') };
     for (const k of [...S.cache.keys()]) if (k.startsWith(side + ':')) S.cache.delete(k);
-    const D = S.docs[side].data, nR = D.reports.size;
-    $('name' + side).textContent = `${S.docs[side].name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart').length} cartas · ${D.tables.size} tablas${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}`;
+    const D = S.docs[side].data, nR = D.reports.size, nS = D.pages.filter(p => p.kind === 'suspended').length;
+    $('name' + side).textContent = `${S.docs[side].name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart').length} cartas · ${D.tables.size} tablas${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}${nS ? ` · ${nS} ${nS === 1 ? 'hoja SUSPENDIDA' : 'hojas SUSPENDIDAS'} (no se ${nS === 1 ? 'compara' : 'comparan'})` : ''}`;
     $('drop' + side).classList.add('has');
     if (nR && S.mode !== 'rc' && S.mode !== 'rr' && S.mode !== 'all') { S.mode = side === 'B' && S.docs.A && S.docs.A.data.reports.size ? 'rr' : 'rc'; renderSeg(); }
   }
@@ -2824,8 +2831,11 @@ $('dlPerm').addEventListener('click', async () => { const p = await api('permiss
 $('dlCopy').addEventListener('click', async () => { const t = $('dlTxt'); try { await navigator.clipboard.writeText(t.value); toast('Contenido copiado: pegalo en Excel o en un archivo de texto.'); } catch { t.focus(); t.select(); toast('Seleccioné el texto: copialo con Ctrl+C.'); } });
 const stamp = () => { const d = S.when || new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
 function rowsFlat(includeOk) { const o = []; S.results.forEach(r => r.findings.forEach(f => { if (includeOk || f.status !== 'OK') o.push([r.title, f.n, f.ref, f.field, f.expected, f.found, ST[f.status], f.note || '', f.page ? (f.side || '') + ' p.' + f.page : '']); })); return o; }
-function csv() { const H = ['Par', 'N', 'Item', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observacion', 'Pagina']; return '﻿' + [H].concat(rowsFlat(true)).map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n'); }
+function csv() { const H = ['Par', 'N', 'Item', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observacion', 'Pagina']; return '﻿' + [H].concat(rowsFlat($('optOk').checked)).map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n'); }
 $('dlCsv').addEventListener('click', () => saveFile(`registro-diferencias-${stamp()}.csv`, csv()));
+// hojas con el sello SUSPENDIDA: no se comparan, solo se informan
+const suspended = () => ['A', 'B'].flatMap(sd => S.docs[sd] ? S.docs[sd].data.pages.filter(p => p.kind === 'suspended').map(p => ({ side: sd, p })) : []);
+const suspTxt = () => suspended().map(({ side, p }) => `${side}${S.docs[side].pdfs.length > 1 ? ' · ' + p.fname : ''} pág. ${p.pnum || p.num}${p.proc ? ' (' + p.proc + ')' : ''}`).join(', ');
 $('cpy').addEventListener('click', async () => { const t = [['Par', 'N', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Página']].concat(rowsFlat($('optOk').checked)).map(r => r.join('\t')).join('\n'); try { await navigator.clipboard.writeText(t); toast('Registro copiado (pegalo en Excel)'); } catch { toast('El navegador no permitió copiar.'); } });
 
 const pdfSafe = s => String(s ?? '').replace(/→/g, '>').replace(/[−‐‑]/g, '-').replace(/[^\x00-\xFF—–‘’“”•…]/g, '');
@@ -2879,7 +2889,9 @@ async function buildPdf() {
   doc.setFontSize(9.5);
   const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name]].filter(f => f[1]);
   files.forEach(([k, n]) => { doc.text(pdfSafe(`Archivo ${k}: ${n}`), M, y); y += 5; });
-  doc.text(pdfSafe(`Tolerancias: distancia ${opts().tolDist} NM · curso verdadero ${opts().tolCourse}°`), M, y); y += 8;
+  doc.text(pdfSafe(`Tolerancias: distancia ${opts().tolDist} NM · curso verdadero ${opts().tolCourse}°`), M, y); y += 5;
+  if (suspended().length) { const l = doc.splitTextToSize(pdfSafe(`Hojas con sello SUSPENDIDA, no comparadas: ${suspTxt()}.`), PW - 2 * M); doc.text(l, M, y); y += l.length * 4.2; }
+  y += 3;
   const boxes = [['Diferencias', all.DIFERENCIA, [192, 23, 90]], ['No encontrados', all['NO ENCONTRADO'], [194, 65, 12]], ['Para revisar', all.REVISAR, [168, 132, 0]], ['Esperados', all.ESPERADO, [47, 93, 154]], ['Coinciden', all.OK, [95, 111, 124]]];
   const bw = (PW - 2 * M) / 5;
   boxes.forEach(([l, n, c], i) => { const x = M + i * bw; doc.setFillColor(...c); doc.rect(x, y, bw - 3, 2, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(...INK); doc.text(String(n), x, y + 11); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(l, x, y + 16); });

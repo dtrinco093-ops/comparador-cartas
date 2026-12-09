@@ -451,11 +451,15 @@ test('SANC: "30,6" con coma se lee como 30.6 y sale como formato a revisar, no c
     assert.ok(fs2.some(x => /Variación/.test(x.field) && /BRANC/.test(x.ref)));
   }
 });
-test('SANC: sin falsos avisos de márgenes en el SUP; la hoja SUSPENDIDA de 2023 del AMDT sí se informa', { skip: !haveSanc }, async () => {
+test('SANC: sin falsos avisos de márgenes; las hojas con sello SUSPENDIDA del AMDT no se comparan', { skip: !haveSanc }, async () => {
   const sup = await readPdf(S('sanc-sup.pdf')), amdt = await readPdf(S('sanc-amdt.pdf'));
   assert.deepStrictEqual(E.checkMarginsFile(sup.pages, 'A').filter(f => f.status !== 'OK').map(f => f.ref + ' ' + f.field), []);
-  const b = E.checkMarginsFile(amdt.pages, 'B').filter(f => f.status === 'DIFERENCIA');
-  assert.ok(b.some(f => f.field === 'Edición' && /2\/2023/.test(f.found)));
+  // hojas 4, 5 y 6 (AMDT AIRAC 2/2023, sello rojo en diagonal): fuera de cartas, tablas y márgenes
+  assert.deepStrictEqual(amdt.pages.filter(p => p.kind === 'suspended').map(p => p.num), [4, 5, 6]);
+  assert.strictEqual(amdt.pages[4].was, 'chart');
+  assert.deepStrictEqual(E.checkMarginsFile(amdt.pages, 'B').filter(f => f.status === 'DIFERENCIA').map(f => f.ref + ' ' + f.field), []);
+  // ninguna otra muestra tiene hojas suspendidas ("Cancela / This cancels" del SUP no cuenta)
+  assert.deepStrictEqual(sup.pages.filter(p => p.kind === 'suspended').map(p => p.num), []);
   // SID del SUP: sin tramos inventados entre transiciones
   for (const k of ['SID RNP RWY 02', 'SID RNP RWY 20']) assert.deepStrictEqual(E.checkTable(sup.tables.get(k), { ...E.DEFAULTS, side: 'A' }).filter(f => f.status !== 'OK').map(f => f.ref), []);
 });

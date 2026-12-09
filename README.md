@@ -84,6 +84,10 @@ El reporte HTML (`npm run compare`) y el PDF de la web muestran **dos imágenes 
 
 Cada imagen va seguida de su tabla: imagen de diferencias → tabla de diferencias → imagen para revisar → tabla para revisar. En el PDF, la tabla va en la misma hoja que su imagen si entra entera; para hacerle lugar, la imagen puede achicarse hasta el 70 %. Si no entra, la tabla empieza en la hoja siguiente. Al final van los cambios esperados (y los que coinciden, si se piden).
 
+**Coincidencias:** por defecto, el PDF, el CSV y el registro copiado traen solo diferencias, no encontrados, ítems para revisar y esperados. Para el registro completo hay que tildar «Incluir los ítems que coinciden» en Opciones (en la línea de comandos, `--con-coincidencias`). El total de coincidencias se sigue mostrando como número en el resumen.
+
+**Hojas suspendidas:** una hoja con el sello «SUSPENDIDA» (la palabra sola, en letra de 12 pt o más) no se compara: queda fuera de cartas, tablas, márgenes y reportes. Se informa en el casillero del archivo («3 hojas SUSPENDIDAS (no se comparan)»), en la primera hoja del PDF y en la línea de comandos. Una nota de texto como «procedimiento suspendido» no la activa.
+
 En las dos imágenes el fondo es la carta A atenuada. En cada zona marcada aparece la superposición real, pero solo la capa del hallazgo: magenta y azul para texto y trazo, verde para relleno o color. Así un cambio para revisar no ensucia la imagen de diferencias. Los números son los de la columna N° de la tabla. Los hallazgos sin posición en la carta (márgenes, resúmenes) se listan debajo de la imagen.
 
 ### Tablas marcadas con círculos (PDF de la web)

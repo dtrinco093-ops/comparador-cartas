@@ -112,7 +112,14 @@
     }
     return out;
   }
+  // Hoja con el sello "SUSPENDIDA" (palabra sola en letra grande, en general roja y en diagonal): no se compara.
+  // Se exige la palabra sola y de al menos 12 pt para no confundirla con una nota como "procedimiento suspendido".
+  const isSuspended = pg => (pg.runs || []).some(r => /^(SUSPENDID[AO]|SUSPENDED)$/.test(r.t) && (r.h || 0) >= 12);
   function classifyPage(pg, chartType) {
+    const c = classifyPage0(pg, chartType);
+    return isSuspended(pg) && c.kind !== 'report' ? { ...c, kind: 'suspended', was: c.kind } : c;
+  }
+  function classifyPage0(pg, chartType) {
     const all = pg.items.map(i => i.s).join(' ');
     if (isReportPage(pg, all)) return { kind: 'report', proc: '', title: '' };
     const isTable = /\bSeq\b/.test(all) && /Terminator/i.test(all) && /Coordinates/i.test(all);

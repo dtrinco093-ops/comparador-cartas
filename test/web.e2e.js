@@ -29,6 +29,8 @@ const shots = process.argv[2];
   await p.route('https://fonts.googleapis.com/**', route => route.abort());
   await p.goto('file://' + path.join(root, 'web', process.env.PAGE || 'index.html'));
   await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 });
+  // por defecto los reportes no traen los ítems que coinciden: lo elige el usuario
+  if (await p.isChecked('#optOk')) throw new Error('el tilde «Incluir los ítems que coinciden» tiene que arrancar desmarcado');
   await p.click('#types button[data-t=sid]');
   await p.setInputFiles('#fileA', path.join(root, 'samples', 'aip.pdf'));
   await p.waitForFunction(() => document.querySelector('#nameA').textContent.includes('pág'), null, { timeout: 60000 });

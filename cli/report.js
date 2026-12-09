@@ -28,7 +28,7 @@ function layers(s, r) {
   return `<p class="cap key">Fondo: carta A atenuada. En cada zona marcada, la superposición real: <i class="k a"></i>solo en A (${esc(r.A)}) <i class="k b"></i>solo en B (${esc(r.B)}) <i class="k g"></i>relleno o color distinto. ${(100 * (s.ratio || 0)).toFixed(1)} % del dibujo distinto.</p><div class="lays">${s.layers.map(one).join('')}</div>${rest.length ? `<div class="lay rest"><h3>Cambios esperados <span>${rest.length}</span></h3>${rows(rest, false)}</div>` : ''}`;
 }
 
-exports.html = r => {
+exports.html = (r, opt = {}) => {
   const groups = ['rc', 'rr', 'tt', 'fix', 'cons', 'marg', 'cc'];
   const tot = cnt(r.sections.flatMap(s => s.findings));
   const secs = groups.map(g => {
@@ -39,9 +39,10 @@ exports.html = r => {
       const c = cnt(s.findings);
       const ok = g === 'cons' && !c.DIFERENCIA && !c.REVISAR && !c['NO ENCONTRADO'];
       return `<details class="sec" ${ok ? '' : 'open'}><summary><span class="t">${esc(s.title)}</span><span class="c"><b class="d">${c.DIFERENCIA + c['NO ENCONTRADO']}</b> dif · <b class="r">${c.REVISAR}</b> rev · ${c.ESPERADO ? c.ESPERADO + ' esp · ' : ''}${c.OK} ok</span></summary>
-      ${s.layers ? layers(s, r) : rows(s.findings, g === 'tt' || g === 'rc' || g === 'rr')}</details>`;
+      ${s.layers ? layers(s, r) : rows(s.findings, !!opt.showOk)}</details>`;
     }).join('')}</section>`;
   }).join('');
+  const sus = (r.suspended || []).length ? `<section class="grp"><h2>Hojas suspendidas</h2><p class="lead">Tienen el sello SUSPENDIDA: no se comparan.</p><ul class="un">${r.suspended.map(u => `<li><b>${esc(u.file)}</b> ${esc(u.proc)} <span>${u.side} · pág. ${u.page}</span></li>`).join('')}</ul></section>` : '';
   const un = r.unpaired.length ? `<section class="grp"><h2>Sin pareja en el otro archivo</h2><p class="lead">No se comparan contra el otro archivo. Las tablas igual pasan por la consistencia interna y el registro de fijos.</p><ul class="un">${r.unpaired.map(u => `<li><b>${u.what}</b> ${esc(u.proc)} <span>solo en ${u.side}${u.page ? ' · pág. ' + u.page : ''}</span></li>`).join('')}</ul></section>` : '';
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Registro de comparación</title>
@@ -79,6 +80,6 @@ footer{color:var(--mute);font-size:13px;margin-top:40px;border-top:1px solid var
 <header><h1>Registro de comparación</h1><p>Tabla vs tabla, carta vs carta, consistencia interna y fijos entre tablas.</p>
 <div class="files"><b>A</b><span>${esc(r.A)}</span><b>B</b><span>${esc(r.B)}</span><b>Fecha</b><span>${esc(new Date(r.generated).toLocaleString('es-AR'))}</span></div></header>
 <main><div class="tot"><div class="d"><b>${tot.DIFERENCIA + tot['NO ENCONTRADO']}</b>diferencias</div><div class="r"><b>${tot.REVISAR}</b>para revisar</div><div class="e"><b>${tot.ESPERADO}</b>esperados</div><div class="o"><b>${tot.OK}</b>coinciden</div><div><b>${r.unpaired.length}</b>sin pareja</div></div>
-${r.rules && r.rules.length ? `<section class="grp"><h2>Cambios esperados aplicados</h2><p class="lead">Reglas de config/esperados.json. Lo que coincide pasa a «Esperado» y no se cuenta como diferencia.</p><ul class="rules">${r.rules.map(x => `<li><code>${esc(x.id)}</code> ${esc(x.desc)}${x.desde ? ` <span class="lead">(desde ${esc(x.desde)})</span>` : ''}</li>`).join('')}</ul></section>` : ''}${secs}${un}
+${r.rules && r.rules.length ? `<section class="grp"><h2>Cambios esperados aplicados</h2><p class="lead">Reglas de config/esperados.json. Lo que coincide pasa a «Esperado» y no se cuenta como diferencia.</p><ul class="rules">${r.rules.map(x => `<li><code>${esc(x.id)}</code> ${esc(x.desc)}${x.desde ? ` <span class="lead">(desde ${esc(x.desde)})</span>` : ''}</li>`).join('')}</ul></section>` : ''}${secs}${sus}${un}
 <footer>La herramienta señala diferencias; no aprueba datos. Cada hallazgo lo revisa y decide quien firma. Los rótulos con fuentes no legibles como texto solo se controlan en la superposición gráfica.</footer></main></body></html>`;
 };

@@ -5,7 +5,7 @@
    - consistencia interna de cada tabla y coordenadas de fijos entre todas las tablas
    - reporte de diseño vs carta (y su texto y tabla) y reporte vs reporte
    Varios PDF de un mismo lado se unen con "+": node cli/compare.js reporte.pdf carta.pdf+texto.pdf+tabla.pdf
-   Uso: node cli/compare.js A.pdf B.pdf [--out carpeta] [--tol-dist 0.1] [--tol-course 0.5] */
+   Uso: node cli/compare.js A.pdf B.pdf [--out carpeta] [--tol-dist 0.1] [--tol-course 0.5] [--con-coincidencias] */
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -25,6 +25,7 @@ function args(argv) {
     else if (a === '--no-visual') o.visual = false;
     else if (a === '--esperados') o.esperados = argv[++i];
     else if (a === '--sin-esperados') o.esperados = null;
+    else if (a === '--con-coincidencias') o.showOk = true;
     else o.files.push(a);
   }
   if (o.files.length !== 2) { console.error('Uso: node cli/compare.js A.pdf B.pdf [--out carpeta]'); process.exit(2); }
@@ -150,6 +151,8 @@ async function run(o) {
   for (const p of charts(A)) if (!pc.has(p.proc)) only.push({ what: 'Carta', proc: p.proc, side: 'A', page: p.num });
   for (const p of cB) if (!pcA.has(p.proc)) only.push({ what: 'Carta', proc: p.proc, side: 'B', page: p.num });
   res.unpaired = only;
+  // hojas con el sello SUSPENDIDA: no se comparan, solo se listan
+  res.suspended = [['A', A], ['B', B]].flatMap(([side, D]) => D.data.pages.filter(p => p.kind === 'suspended').map(p => ({ side, page: p.num, proc: p.proc || '', file: path.basename(p.file || D.file) })));
 
   fs.rmSync(tmp, { recursive: true, force: true });
   return res;
@@ -162,11 +165,12 @@ if (require.main === module) {
   run(o).then(res => {
     fs.mkdirSync(o.out, { recursive: true });
     fs.writeFileSync(path.join(o.out, 'resultado.json'), JSON.stringify(res, (k, v) => (k === 'overlay' || k === 'img' ? undefined : v), 1));
-    fs.writeFileSync(path.join(o.out, 'reporte.html'), require('./report.js').html(res));
+    fs.writeFileSync(path.join(o.out, 'reporte.html'), require('./report.js').html(res, { showOk: o.showOk }));
     for (const s of res.sections) {
       const c = counts(s.findings);
       console.log(`${s.mode.padEnd(4)} ${String(c.DIFERENCIA).padStart(3)} dif ${String(c['NO ENCONTRADO']).padStart(3)} n/e ${String(c.REVISAR).padStart(3)} rev ${String(c.ESPERADO).padStart(3)} esp ${String(c.OK).padStart(3)} ok  ${s.title}`);
     }
+    for (const u of res.suspended) console.log(`suspendida (no se compara): ${u.side} ${u.file} pág. ${u.page}${u.proc ? ' · ' + u.proc : ''}`);
     for (const u of res.unpaired) console.log(`sin pareja: ${u.what} ${u.proc} (solo en ${u.side}${u.page ? ' pág. ' + u.page : ''})`);
     console.log('Reporte: ' + path.join(o.out, 'reporte.html'));
   }).catch(e => { console.error(e); process.exit(1); });
