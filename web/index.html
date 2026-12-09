@@ -2848,36 +2848,86 @@ $('dlPdf').addEventListener('click', async () => {
 });
 async function buildPdf() {
   const { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4' });
-  const PW = 210, M = 14, BLUE = [45, 108, 174], INK = [17, 25, 34];
+  const M = 14, BLUE = [45, 108, 174], INK = [17, 25, 34];
+  // medidas de la hoja actual: las comparaciones con tablas van en hojas apaisadas, el resto en vertical
+  const pw = (d = doc) => d.internal.pageSize.getWidth(), ph = (d = doc) => d.internal.pageSize.getHeight();
+  const maxW = () => pw() - 2 * M, BOTTOM = () => ph() - M;
+  const newPage = land => doc.addPage('a4', land ? 'landscape' : 'portrait');
   const all = counts(S.results.flatMap(r => r.findings)), includeOk = $('optOk').checked;
-  const table = (fs, y0, d = doc) => d.autoTable({ startY: y0, margin: { left: M, right: M }, head: [['N°', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Decisión']],
+  // tabla de hallazgos; en hoja apaisada la columna Observación toma el ancho que sobra
+  const table = (fs, y0, d = doc) => {
+    const land = pw(d) > ph(d);
+    return d.autoTable({ startY: y0, margin: { left: M, right: M }, head: [['N°', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Decisión']],
       body: fs.map(f => [f.n, pdfSafe(f.ref), pdfSafe(f.field), pdfSafe(f.expected), pdfSafe(f.found), ST[f.status], pdfSafe(f.note || ''), '']),
       styles: { fontSize: 7.4, cellPadding: 1.3, overflow: 'linebreak', valign: 'top' }, headStyles: { fillColor: BLUE, fontSize: 7.6 },
-      columnStyles: { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 3: { cellWidth: 24, font: 'courier' }, 4: { cellWidth: 26, font: 'courier' }, 5: { cellWidth: 17, fontStyle: 'bold' }, 6: { cellWidth: 44 }, 7: { cellWidth: 15 } },
-      didParseCell: d => { if (d.section === 'body' && d.column.index === 5) { const k = Object.keys(ST).find(k => ST[k] === d.cell.raw); d.cell.styles.textColor = { DIFERENCIA: [192, 23, 90], 'NO ENCONTRADO': [194, 65, 12], REVISAR: [140, 108, 0], ESPERADO: [47, 93, 154], OK: [95, 111, 124] }[k]; } } });
-  // Imágenes apiladas (carta y/o tablas), todas al mismo ancho, ajustadas a la altura disponible
-  const LH = 4.6, GAP = 3, maxW = PW - 2 * M, BOTTOM = 297 - M;
-  // prio: la primera imagen es la carta y las demás son tablas; las tablas van al ancho completo
-  // (hasta el 62 % de la altura disponible) y la carta se acomoda en lo que queda.
-  const fit = (items, maxH, prio) => {
-    const ars = items.map(it => it.c ? it.c.height / it.c.width : 0), fixed = items.reduce((a, it) => a + (it.label ? LH : 0), 0) + (items.length - 1) * GAP, sum = ars.reduce((a, b) => a + b, 0);
-    let ws;
-    if (prio && items.length > 1 && ars[0]) {
-      const sumT = sum - ars[0], wt = sumT ? Math.min(maxW, 0.62 * (maxH - fixed) / sumT) : maxW;
-      ws = [Math.max(20, Math.min(maxW, (maxH - fixed - wt * sumT) / ars[0]))].concat(ars.slice(1).map(() => wt));
-    } else { const w = Math.max(20, Math.min(maxW, sum ? (maxH - fixed) / sum : maxW)); ws = items.map(() => w); }
-    return { ws, ars, H: fixed + ws.reduce((a, w, i) => a + w * ars[i], 0) };
+      columnStyles: land
+        ? { 0: { cellWidth: 9, halign: 'right' }, 1: { cellWidth: 36 }, 2: { cellWidth: 30 }, 3: { cellWidth: 40, font: 'courier' }, 4: { cellWidth: 40, font: 'courier' }, 5: { cellWidth: 20, fontStyle: 'bold' }, 6: { cellWidth: 'auto' }, 7: { cellWidth: 20 } }
+        : { 0: { cellWidth: 8, halign: 'right' }, 1: { cellWidth: 26 }, 2: { cellWidth: 22 }, 3: { cellWidth: 24, font: 'courier' }, 4: { cellWidth: 26, font: 'courier' }, 5: { cellWidth: 17, fontStyle: 'bold' }, 6: { cellWidth: 44 }, 7: { cellWidth: 15 } },
+      didParseCell: c => { if (c.section === 'body' && c.column.index === 5) { const k = Object.keys(ST).find(k => ST[k] === c.cell.raw); c.cell.styles.textColor = { DIFERENCIA: [192, 23, 90], 'NO ENCONTRADO': [194, 65, 12], REVISAR: [140, 108, 0], ESPERADO: [47, 93, 154], OK: [95, 111, 124] }[k]; } } });
   };
-  const stack = (items, y, maxH, prio) => {
-    const { ws, ars } = fit(items, maxH, prio);
+  // alto que ocupará la tabla de hallazgos si entra en una sola hoja de la orientación actual (Infinity si no entra)
+  const tableH = fs => { const pr = new jsPDF({ unit: 'mm', format: 'a4', orientation: pw() > ph() ? 'landscape' : 'portrait' }); table(fs, M, pr); return pr.getNumberOfPages() === 1 ? pr.lastAutoTable.finalY - M : Infinity; };
+  const LH = 4.6, GAP = 3;
+  const label = (t, x, y) => { doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...INK); doc.text(pdfSafe(t), x, y + 3.2); doc.setFont('helvetica', 'normal'); };
+  // Imágenes una debajo de la otra (carta vertical), todas al mismo ancho y ajustadas a la altura disponible
+  const fit = (items, maxH) => {
+    const ars = items.map(it => it.c ? it.c.height / it.c.width : 0), fixed = items.reduce((a, it) => a + (it.label ? LH : 0), 0) + (items.length - 1) * GAP, sum = ars.reduce((a, b) => a + b, 0);
+    const w = Math.max(20, Math.min(maxW(), sum ? (maxH - fixed) / sum : maxW()));
+    return { w, ars, H: fixed + w * sum };
+  };
+  const stack = (items, y, maxH) => {
+    const { w, ars } = fit(items, maxH), x = M + (maxW() - w) / 2;
     items.forEach((it, i) => {
-      const w = ws[i], x = M + (maxW - w) / 2;
-      if (it.label) { doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...INK); doc.text(pdfSafe(it.label), x, y + 3.2); doc.setFont('helvetica', 'normal'); y += LH; }
+      if (it.label) { label(it.label, x, y); y += LH; }
       if (it.c) { doc.addImage(it.c.toDataURL('image/jpeg', 0.88), 'JPEG', x, y, w, w * ars[i]); y += w * ars[i]; }
       y += GAP;
     });
     return y - GAP;
   };
+  // Imágenes lado a lado (hoja apaisada), todas a la misma altura: las filas de las dos tablas quedan enfrentadas
+  const sideH = (items, maxH) => {
+    const ars = items.map(it => it.c ? it.c.height / it.c.width : 0), ok = ars.filter(a => a);
+    if (!ok.length) return { h: 0, ars, ws: items.map(() => (maxW() - GAP * (items.length - 1)) / items.length) };
+    const avail = maxW() - GAP * (items.length - 1), mean = ok.reduce((a, b) => a + b, 0) / ok.length;
+    const inv = ars.map(a => 1 / (a || mean)), h = Math.min(maxH - LH, avail / inv.reduce((a, b) => a + b, 0));
+    return { h, ars, ws: inv.map(v => h * v) };
+  };
+  // Si la altura común deja alguna imagen con menos del 35 % del ancho (p. ej. una hoja de tabla de una sola fila),
+  // cada imagen se ajusta a su propia columna, alineadas arriba.
+  const sideLayout = (items, maxH) => {
+    const L = sideH(items, maxH), avail = maxW() - GAP * (items.length - 1), MIN = 0.35;
+    if (items.length < 2 || L.ws.every(w => w >= avail * MIN)) return { ws: L.ws, hs: L.ws.map(() => L.h), cols: L.ws };
+    const sh = L.ws.map(w => Math.max(MIN, w / avail)), t = sh.reduce((a, b) => a + b, 0), cols = sh.map(v => avail * v / t);
+    const ws = cols.map((c, i) => L.ars[i] ? Math.min(c, (maxH - LH) / L.ars[i]) : c);
+    return { ws, hs: ws.map((w, i) => L.ars[i] ? w * L.ars[i] : maxH - LH), cols };
+  };
+  const sideHeight = (items, maxH) => Math.max(...sideLayout(items, maxH).hs);
+  const side = (items, y, maxH) => {
+    const { ws, hs, cols } = sideLayout(items, maxH), tot = cols.reduce((a, b) => a + b, 0) + GAP * (items.length - 1);
+    let x = M + (maxW() - tot) / 2;
+    items.forEach((it, i) => {
+      if (it.label) { doc.setFontSize(8.5); label(doc.splitTextToSize(pdfSafe(it.label), cols[i])[0], x, y); }
+      if (it.c) doc.addImage(it.c.toDataURL('image/jpeg', 0.88), 'JPEG', x, y + LH, ws[i], hs[i]);
+      else { doc.setDrawColor(190); doc.setLineDashPattern([1.5, 1.5], 0); doc.rect(x, y + LH, ws[i], hs[i]); doc.setLineDashPattern([], 0); }
+      x += cols[i] + GAP;
+    });
+    return y + LH + Math.max(...hs);
+  };
+  const caption = (lines, y) => { doc.setFontSize(8); doc.setTextColor(90); doc.text(lines, M, y + 2); doc.setTextColor(...INK); };
+  const capOf = txt => { doc.setFontSize(8); const l = doc.splitTextToSize(pdfSafe(txt), maxW()); return { l, h: l.length * 3.4 + 4 }; };
+  const none = y => { doc.setFontSize(10); doc.setTextColor(90); doc.text(includeOk ? 'Sin hallazgos.' : 'Sin hallazgos para listar (las coincidencias están ocultas; se incluyen con la opción "Incluir los ítems que coinciden").', M, y + 2); doc.setTextColor(...INK); return y + 8; };
+  const findingsBelow = (fs, y, title) => {
+    if (!fs.length) return none(y + 4);
+    // la tabla de hallazgos: debajo de las imágenes si entra en la hoja; si no, en la hoja siguiente (misma orientación)
+    const tH = tableH(fs) + (title ? 8 : 0);
+    if (BOTTOM() - y - 4 < tH) { newPage(pw() > ph()); y = M + 2; } else y += 4;
+    if (title) { doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...INK); doc.text(pdfSafe(title), M, y + 3); doc.setFont('helvetica', 'normal'); y += 8; }
+    table(fs, y); return doc.lastAutoTable.finalY + 6;
+  };
+  const head = (txt, col, y) => { doc.setFillColor(...col); doc.rect(M, y - 4, maxW(), 1.6, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...col); doc.text(pdfSafe(txt), M, y + 3); doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); return y + 8; };
+
+  /* ---- portada (vertical) ---- */
+  const PW = pw();
   const modeName = MODES.find(m => m[0] === S.mode)[1], typeName = TYPES.find(t => t[0] === S.type)[1];
   doc.setFillColor(...BLUE); doc.rect(0, 0, PW, 34, 'F');
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(19); doc.text('Registro de diferencias', M, 15);
@@ -2902,31 +2952,28 @@ async function buildPdf() {
   doc.setFontSize(8.5); doc.setTextColor(90);
   doc.text(doc.splitTextToSize('Herramienta de apoyo. "Coincide" significa que el valor leído en el PDF es igual al de referencia; no reemplaza la verificación del revisor. Los ítems "Revisar" requieren control visual (simbología, rótulos no vinculables, tramos CF, umbrales). La columna "Decisión" es para completar a mano.', PW - 2 * M), M, y);
   doc.setTextColor(...INK);
+
+  const GCOL = { dif: [192, 23, 90], rev: [140, 108, 0] };
   for (const r of S.results) {
-    doc.addPage(); y = M + 2;
+    const land = !!r.tabs; // tabla vs tabla y carta vs tabla: hoja apaisada
+    newPage(land); y = M + 2;
     doc.setFillColor(...BLUE); doc.rect(M, y - 4, 3, 9, 'F');
     doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(pdfSafe(r.title), M + 6, y + 2.5); y += 10;
     doc.setFont('helvetica', 'normal');
+    const listed = r.findings.filter(f => includeOk || f.status !== 'OK');
     if (r.tabs && !r.img) {
-      // tabla vs tabla: en cada hoja, la tabla A arriba y la B abajo, con un círculo numerado en cada celda distinta
+      // tabla vs tabla (apaisada): tabla A a la izquierda y tabla B a la derecha, a la misma altura, con un círculo en cada celda distinta
       const groups = await tableShots(r, r.findings.filter(f => MARKED.includes(f.status)));
-      const cap = 'Arriba la tabla A y debajo la tabla B (recortadas al área de la tabla). Cada círculo encierra la celda del hallazgo con el mismo número de la columna N°; magenta = diferencia, naranja = no encontrado, ocre = para revisar.';
       const placed = new Set(r.findings.filter(f => f.cells && f.cells.length).map(f => f.n));
       const unpl = r.findings.filter(f => MARKED.includes(f.status) && !placed.has(f.n)).map(f => f.n);
-      const capTxt = cap + (unpl.length ? ` Sin celda en la tabla (márgenes, encabezados): N° ${unpl.join(', ')}.` : '');
-      doc.setFontSize(8); const capLines = doc.splitTextToSize(pdfSafe(capTxt), maxW), capH = capLines.length * 3.4 + 4;
-      if (!groups.length) { doc.setFontSize(10); doc.setTextColor(90); doc.text('Ninguna celda de las tablas tiene diferencias.', M, y + 2); doc.setTextColor(...INK); y += 8; }
+      const cap = capOf('A la izquierda la tabla A y a la derecha la tabla B, recortadas al área de la tabla y a la misma altura. Cada círculo encierra la celda del hallazgo con el mismo número de la columna N°; magenta = diferencia, naranja = no encontrado, ocre = para revisar.' + (unpl.length ? ` Sin celda en la tabla (márgenes, encabezados): N° ${unpl.join(', ')}.` : ''));
+      if (!groups.length) { doc.setFontSize(10); doc.setTextColor(90); doc.text('Ninguna celda de las tablas tiene diferencias.', M, y + 2); doc.setTextColor(...INK); y += 6; }
       for (let gi = 0; gi < groups.length; gi++) {
-        if (gi > 0) { doc.addPage(); y = M + 2; }
-        y = stack(groups[gi], y, BOTTOM - y - capH - 2) + 3;
-        doc.setFontSize(8); doc.setTextColor(90); doc.text(capLines, M, y + 2); doc.setTextColor(...INK);
+        if (gi > 0) { newPage(true); y = M + 2; }
+        y = side(groups[gi], y, BOTTOM() - y - cap.h - 2) + 3;
+        caption(cap.l, y); y += cap.h - 2;
       }
-      // la tabla de hallazgos de siempre: debajo de las tablas si entra en la hoja; si no, en hoja aparte
-      const probe = new jsPDF({ unit: 'mm', format: 'a4' }); table(r.findings.filter(f => includeOk || f.status !== 'OK'), M, probe);
-      const tabH = probe.getNumberOfPages() === 1 ? probe.lastAutoTable.finalY - M : Infinity;
-      if (groups.length) { if (BOTTOM - (y + capH + 2) - 8 >= tabH + 10) y += capH + 2; else { doc.addPage(); y = M + 2; } }
-      doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.text(pdfSafe(`Hallazgos: ${r.findings.filter(f => includeOk || f.status !== 'OK').length}`), M, y + 3); doc.setFont('helvetica', 'normal');
-      table(r.findings.filter(f => includeOk || f.status !== 'OK'), y + 8);
+      y = findingsBelow(listed, y, `Hallazgos: ${listed.length}`);
       continue;
     }
     if (r.img) {
@@ -2935,60 +2982,52 @@ async function buildPdf() {
       const base = { data: pl.c.getContext('2d').getImageData(0, 0, pl.c.width, pl.c.height).data, w: pl.c.width, h: pl.c.height };
       const vis = r.vis ? { pixels: r.vis.canvas.getContext('2d').getImageData(0, 0, r.vis.canvas.width, r.vis.canvas.height).data, w: r.vis.canvas.width, h: r.vis.canvas.height } : null;
       const LAY = E.statusLayers(base, vis, sc, r.findings);
-      const GCOL = { dif: [192, 23, 90], rev: [140, 108, 0] };
       for (let li = 0; li < LAY.length; li++) {
         const L = LAY[li], gfs = r.findings.filter(f => (L.key === 'dif' ? ['DIFERENCIA', 'NO ENCONTRADO'] : ['REVISAR']).includes(f.status));
-        if (li > 0) { doc.addPage(); y = M + 2; }
-        doc.setFillColor(...GCOL[L.key]); doc.rect(M, y - 4, PW - 2 * M, 1.6, 'F');
-        doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...GCOL[L.key]); doc.text(pdfSafe(`${L.label}: ${L.n}`), M, y + 3);
-        doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); y += 8;
+        if (li > 0) { newPage(land); y = M + 2; }
+        y = head(`${L.label}: ${L.n}`, GCOL[L.key], y);
         if (!L.n) { doc.setFontSize(10); doc.setTextColor(90); doc.text(L.key === 'dif' ? 'Sin diferencias en esta carta.' : 'Nada para revisar en esta carta.', M, y + 2); doc.setTextColor(...INK); y += 8; continue; }
         const b0 = document.createElement('canvas'); b0.width = L.w; b0.height = L.h; b0.getContext('2d').putImageData(new ImageData(L.pixels, L.w, L.h), 0, 0);
         const chartC = sub => { const c = document.createElement('canvas'); c.width = L.w; c.height = L.h; drawMarkers(c.getContext('2d'), b0, sc, sub, null); return c; };
         const unpl = r.tabs ? L.unplaced.filter(n => !gfs.some(f => f.n === n && f.cells && f.cells.length)) : L.unplaced;
-        const cap = (r.vis ? 'Fondo: carta A atenuada. En cada zona marcada, la superposición real: magenta = solo en A, azul = solo en B, verde = relleno o color distinto.' : `Archivo ${imgLabel(r)}.`) + ' Los números corresponden a la columna N° de la tabla.' + (r.tabs ? ' Debajo de la carta, la tabla de codificación con un círculo en la celda de cada hallazgo.' : '') + (unpl.length ? ` Sin ubicación en la carta${r.tabs ? ' ni en la tabla' : ''} (márgenes y resúmenes): N° ${unpl.join(', ')}.` : '');
-        doc.setFontSize(8); const capLines = doc.splitTextToSize(pdfSafe(cap), PW - 2 * M), capH = capLines.length * 3.4 + 6;
-        // ¿entra la tabla debajo de la imagen? Se mide dibujándola en un PDF de prueba.
-        const probe = new jsPDF({ unit: 'mm', format: 'a4' }); table(gfs, M, probe);
-        const tabH = probe.getNumberOfPages() === 1 ? probe.lastAutoTable.finalY - M : Infinity;
-        // carta vs tabla: la carta y, debajo, la hoja de la tabla con las celdas marcadas, en la misma hoja del PDF
-        const shots = r.tabs ? (await tableShots(r, gfs))[0] : [];
-        if (shots.length > 1) {
-          // varias hojas de tabla con marcas: una hoja del PDF por cada una, con la carta mostrando solo los hallazgos de esa hoja
-          for (let si = 0; si < shots.length; si++) {
-            const sh = shots[si], sub = gfs.filter(f => (f.cells || []).some(cl => cl.page === sh.num) || (si === 0 && !(f.cells || []).length));
-            if (si > 0) {
-              doc.addPage(); y = M + 2;
-              doc.setFillColor(...GCOL[L.key]); doc.rect(M, y - 4, PW - 2 * M, 1.6, 'F');
-              doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...GCOL[L.key]); doc.text(pdfSafe(`${L.label} (cont.)`), M, y + 3);
-              doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); y += 8;
-            }
-            y = stack([{ c: chartC(sub), label: `Carta · ${imgLabel(r)} · hallazgos de esta hoja de la tabla` }, sh], y, BOTTOM - y - capH - 4, true) + 3;
-            doc.setFontSize(8); doc.setTextColor(90); doc.text(capLines, M, y + 2); doc.setTextColor(...INK);
+        const cap = capOf((r.vis ? 'Fondo: carta A atenuada. En cada zona marcada, la superposición real: magenta = solo en A, azul = solo en B, verde = relleno o color distinto.' : `Archivo ${imgLabel(r)}.`) + ' Los números corresponden a la columna N° de la tabla.' + (r.tabs ? ' A la derecha de la carta, la tabla de codificación con un círculo en la celda de cada hallazgo.' : '') + (unpl.length ? ` Sin ubicación en la carta${r.tabs ? ' ni en la tabla' : ''} (márgenes y resúmenes): N° ${unpl.join(', ')}.` : ''));
+        if (r.tabs) {
+          // carta vs tabla (apaisada): la carta a la izquierda y la hoja de la tabla a la derecha, a la misma altura.
+          // Si hay marcas en varias hojas de la tabla, una hoja del PDF por cada una, con la carta mostrando solo los hallazgos de esa hoja.
+          const shots = (await tableShots(r, gfs))[0];
+          const chunks = shots.length ? shots : [null];
+          for (let si = 0; si < chunks.length; si++) {
+            const sh = chunks[si], sub = !sh || chunks.length === 1 ? gfs : gfs.filter(f => (f.cells || []).some(cl => cl.page === sh.num) || (si === 0 && !(f.cells || []).length));
+            if (si > 0) { newPage(true); y = head(`${L.label} (cont.)`, GCOL[L.key], M + 2); }
+            const items = [{ c: chartC(sub), label: `Carta · ${imgLabel(r)}${chunks.length > 1 ? ` · hallazgos de la hoja ${sh ? sh.num : ''} de la tabla` : ''}` }].concat(sh ? [sh] : []);
+            // con una sola hoja de tabla, la tabla de hallazgos va debajo si entra (las imágenes pueden achicarse hasta el 70 %)
+            const full = BOTTOM() - y - cap.h - 2, last = si === chunks.length - 1;
+            const tH = last ? tableH(gfs) : Infinity, room = full - tH - 8, natH = sideHeight(items, full) + LH;
+            y = side(items, y, last && chunks.length === 1 && room >= natH * 0.7 ? Math.min(full, room) : full) + 3;
+            caption(cap.l, y); y += cap.h - 2;
           }
-          doc.addPage(); table(gfs, M);
-        } else {
-          const items = [{ c: chartC(gfs), label: r.tabs ? 'Carta · ' + imgLabel(r) : null }].concat(shots);
-          const maxFull = r.tabs ? BOTTOM - y - capH - 4 : 236 - y, nat = fit(items, maxFull, true).H;
-          const room = BOTTOM - y - capH - tabH - 10, below = room >= nat * 0.7; // 10 mm de holgura: la medición de prueba no es exacta al milímetro; las imágenes pueden achicarse hasta el 70 % para dejar lugar
-          y = stack(items, y, below ? Math.min(room, maxFull) : maxFull, true) + 3; doc.setTextColor(90);
-          doc.text(capLines, M, y + 2);
-          doc.setTextColor(...INK);
-          // tabla del mismo grupo: debajo de la imagen si entra; si no, en la página siguiente
-          if (below) table(gfs, y + capH - 3); else { doc.addPage(); table(gfs, M); }
+          y = findingsBelow(gfs, y);
+          continue;
         }
+        // carta sola (vertical): imagen y, debajo, su tabla si entra; si no, en la hoja siguiente
+        const items = [{ c: chartC(gfs), label: null }];
+        const maxFull = 236 - y, nat = fit(items, maxFull).H, tH = tableH(gfs);
+        const room = BOTTOM() - y - cap.h - tH - 10, below = room >= nat * 0.7; // 10 mm de holgura: la medición de prueba no es exacta al milímetro
+        y = stack(items, y, below ? Math.min(room, maxFull) : maxFull) + 3;
+        caption(cap.l, y);
+        if (below) table(gfs, y + cap.h - 1); else { newPage(false); table(gfs, M); }
         y = doc.lastAutoTable.finalY + 6;
       }
     }
-    if (!r.img) table(r.findings.filter(f => includeOk || f.status !== 'OK'), y);
+    if (!r.img) { if (listed.length) table(listed, y); else none(y); }
     else {
       // después de las dos parejas imagen + tabla: esperados (y coincidentes, si se piden)
       const rest = r.findings.filter(f => !['DIFERENCIA', 'NO ENCONTRADO', 'REVISAR'].includes(f.status) && (includeOk || f.status !== 'OK'));
-      if (rest.length) { doc.addPage(); y = M + 2; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(47, 93, 154); doc.text(pdfSafe(`${includeOk ? 'Esperados y coincidentes' : 'Cambios esperados'}: ${rest.length}`), M, y + 3); doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); table(rest, y + 8); }
+      if (rest.length) { newPage(land); y = M + 2; doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(47, 93, 154); doc.text(pdfSafe(`${includeOk ? 'Esperados y coincidentes' : 'Cambios esperados'}: ${rest.length}`), M, y + 3); doc.setFont('helvetica', 'normal'); doc.setTextColor(...INK); table(rest, y + 8); }
     }
   }
   const n = doc.getNumberOfPages();
-  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(120); doc.text(pdfSafe(`Registro de diferencias · ${stamp()}`), M, 290); doc.text(`${i} / ${n}`, PW - M, 290, { align: 'right' }); }
+  for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5); doc.setTextColor(120); doc.text(pdfSafe(`Registro de diferencias · ${stamp()}`), M, ph() - 7); doc.text(`${i} / ${n}`, pw() - M, ph() - 7, { align: 'right' }); }
   return doc.output('blob');
 }
 

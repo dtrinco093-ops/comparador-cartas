@@ -94,8 +94,10 @@ En las dos imágenes el fondo es la carta A atenuada. En cada zona marcada apare
 
 Al leer una tabla de codificación se guarda la caja de cada celda, el área de la tabla y dónde está escrito cada campo del margen (fecha de diseño, edición, fecha de vigencia, página AIP). Con eso, el PDF y la vista en pantalla muestran la tabla real con un **círculo numerado** en la celda de cada hallazgo. El número es el de la columna N°.
 
-- **Tabla vs tabla**: en la misma hoja, la tabla A arriba y la tabla B abajo, recortadas al área de la tabla. La misma celda queda marcada en las dos. Si la tabla ocupa varias hojas, se emparejan por orden (hoja 1 de A con hoja 1 de B) y solo salen las hojas que tienen marcas. Los textos del margen con diferencias se agregan como franjas aparte, separadas por una línea punteada. Después va la tabla de hallazgos: en la misma hoja si entra y, si no, en la siguiente.
-- **Carta vs tabla**: la carta con sus marcas y, debajo, la hoja de la tabla con las celdas marcadas, en la misma hoja del PDF. La tabla tiene prioridad de ancho (hasta el 62 % de la altura) y la carta usa el resto. Si hay marcas en varias hojas de la tabla, sale una hoja del PDF por cada una, con la carta mostrando solo los hallazgos de esa hoja.
+Las hojas con tablas van **apaisadas** (A4 horizontal); la portada y las comparaciones de cartas siguen en vertical.
+
+- **Tabla vs tabla**: en la misma hoja, la tabla A a la izquierda y la tabla B a la derecha, a la misma altura y recortadas al área de la tabla. La misma celda queda marcada en las dos. Si la tabla ocupa varias hojas, se emparejan por orden (hoja 1 de A con hoja 1 de B) y solo salen las hojas que tienen marcas. Los textos del margen con diferencias se agregan como franjas aparte, separadas por una línea punteada. Después va la tabla de hallazgos: en la misma hoja si entra y, si no, en la siguiente.
+- **Carta vs tabla**: la carta a la izquierda y la hoja de la tabla a la derecha, en la misma hoja del PDF. Si la altura común deja una de las dos con menos del 35 % del ancho (por ejemplo, una hoja de tabla de una sola fila), cada una se ajusta a su propia columna. Si hay marcas en varias hojas de la tabla, sale una hoja del PDF por cada una, con la carta mostrando solo los hallazgos de esa hoja.
 - También se marcan las celdas de los hallazgos de consistencia (por ejemplo, las dos coordenadas iguales de un tramo de longitud cero).
 
 Los hallazgos sin celda (por ejemplo, un fijo que aparece en la carta y no en la tabla) se listan debajo de la imagen.
