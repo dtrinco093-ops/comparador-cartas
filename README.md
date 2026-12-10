@@ -104,7 +104,9 @@ Los hallazgos sin celda (por ejemplo, un fijo que aparece en la carta y no en la
 
 ## Checklist de revisión cartográfica (SID, STAR, IAC)
 
-Al comparar **Reporte vs carta** de una SID, STAR o IAC, debajo de los resultados aparece la checklist de revisión (LRC) completada a partir de la comparación:
+Al comparar **Reporte vs carta** de una SID, STAR o IAC, la checklist de revisión (LRC) se completa sola con la plantilla del **procedimiento elegido** arriba (STAR = plantilla B, IAC = C, SID = D). Se descarga en Word con el botón «Descargar checklist … (Word)», al lado de «Descargar reporte PDF», y debajo de los resultados queda el panel para revisarla y modificarla antes de bajarla. Si el código del archivo de la carta (B20, C00, D20…) o el reporte son de otro procedimiento que el elegido, el panel lo avisa.
+
+
 
 - Cada hallazgo va al ítem que le corresponde. El ítem se reconoce por su texto ("Elevación del AD.", "HLDG", "Cursos y distancias"…), así que no depende de la numeración del reporte, que cambia entre ILS, VOR y RNP. Los textos del reporte (texto de la STAR/SID, notas, frustrada) se ubican por el número de sección, que es el que figura en la columna "Reporte" de la plantilla.
 - **N** cuando el ítem tiene una diferencia o algo no encontrado. En Observaciones va el N° del hallazgo (el mismo del registro de diferencias en PDF), lo que dice el reporte y lo que dice la carta o la tabla. En "Ítems no satisfactorios" se agrega la acción correctiva.

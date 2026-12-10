@@ -120,6 +120,20 @@ const shots = process.argv[2];
       const marks = await p.$$eval('#chk .chkRow', rs => rs.map(r => r.className.replace('chkRow ', '')));
       console.log('checklist:', marks.join(' '));
       if (!marks.includes('stN') || !marks.includes('stS')) throw new Error('la checklist tendría que tener ítems N (diferencias) y S');
+      // la checklist se completa sola y se baja en Word desde la barra del resultado, con lo que el revisor cambió
+      if (await p.isHidden('#dlChk')) throw new Error('falta el botón «Descargar checklist» junto al reporte');
+      const row = p.locator('#chk .chkRow.st0').first();
+      await row.locator('[data-st=NA]').click();
+      await row.locator('textarea').fill('Observación del revisor de prueba');
+      {
+        const d = p.waitForEvent('download', { timeout: 60000 }); await p.click('#dlChk');
+        const f = await d, n = f.suggestedFilename();
+        console.log('checklist (barra):', n);
+        if (n !== 'sadf-carta_LRC_Draft_A_Cartografía.docx') throw new Error('nombre de checklist inesperado: ' + n);
+        const JSZip = require('jszip'), z = await JSZip.loadAsync(require('fs').readFileSync(await f.path()));
+        if (!(await z.file('word/document.xml').async('string')).includes('Observación del revisor de prueba')) throw new Error('el Word no tomó lo que cambió el revisor');
+      }
+      if (process.env.PAGE && process.env.PAGE !== 'index.html' && await p.$('#chkOpt [data-chktpl]')) throw new Error('con las plantillas incluidas no tiene que pedir cargarlas');
       for (const id of ['#chkWord', '#chkPdfB']) {
         const d = p.waitForEvent('download', { timeout: 60000 }); await p.click(id);
         const f = await d, n = f.suggestedFilename();

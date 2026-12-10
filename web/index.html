@@ -117,6 +117,7 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 .chkFs{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;align-items:center}.chkFs button{font:600 12px "IBM Plex Mono",monospace;border:1.5px solid var(--c);color:var(--c);background:transparent;border-radius:999px;padding:3px 9px;cursor:pointer}
 .chkOk{font-size:12px;color:var(--mute)}
 .chkRow textarea{font:13px/1.35 "IBM Plex Sans",sans-serif;width:100%;min-height:58px;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);resize:vertical}
+.chkWarn{margin:6px 0 0;padding:8px 10px;border-left:4px solid #c62828;background:color-mix(in srgb,#c62828 8%,transparent);font-size:14px}
 .chkTpls span{font-weight:600}.chkTpls span.on{color:#2e7d4f}
 @media(max-width:760px){.chkRow{grid-template-columns:30px minmax(0,1fr)}.chkRow .chkSt{grid-column:2}.chkRow .chkTxt,.chkRow textarea{grid-column:1/-1}}
 .view{position:sticky;top:12px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}
@@ -184,9 +185,11 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <label><input type="checkbox" id="optOk"> Incluir los ítems que coinciden en el reporte (registro completo)</label>
               <label>Revisor <input type="text" id="who" placeholder="Nombre para el reporte" autocomplete="name"></label>
             </div>
+            <div id="chkOpt">
             <h3 style="font-size:17px;margin:18px 0 4px">Plantillas de checklist (Word)</h3>
             <p class="hint" style="margin-top:0">Para «Reporte vs carta» de SID, STAR e IAC la página completa la checklist de revisión cartográfica. Cargá el Word genérico de cada una (se reconoce por el título); queda guardado en este navegador. <span id="chkTpls" class="chkTpls"></span></p>
             <div class="acts"><label class="btn" style="display:inline-flex;align-items:center">Cargar plantilla (.docx)<input type="file" accept=".docx" data-chktpl hidden></label></div>
+            </div>
             <h3 style="font-size:17px;margin:18px 0 4px">Cambios esperados</h3>
             <p class="hint" style="margin-top:0">Cambios por reglas de diseño nuevas (p.ej. leyenda bilingüe). Lo que coincide pasa a «Esperado» y no cuenta como diferencia. Solo se aplican a cartas, nunca a datos de tablas. Las que marcás acá quedan en este navegador: exportalas para sumarlas a <code>config/esperados.json</code> del repositorio.</p>
             <div class="rules" id="rules"></div>
@@ -213,6 +216,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       <h2 id="resTitle">Resultado</h2>
       <div class="acts">
         <button class="btn pri" id="dlPdf">Descargar reporte PDF</button>
+        <button class="btn pri" id="dlChk" hidden>Descargar checklist (Word)</button>
         <button class="btn" id="dlCsv">Descargar registro CSV</button>
         <button class="btn" id="cpy">Copiar registro</button>
       </div>
@@ -3061,6 +3065,17 @@ const pdfSafe = s => String(s ?? '').replace(/→/g, '>').replace(/[−‐‑]/g
    En la versión interna (eana.html) vienen incluidas. Se completa una copia; la plantilla no se modifica. */
 const CHK_EMBED = {}; /*@@CHK_EMBED@@*/
 const CHK_KIND = { sid: 'SID', star: 'STAR', iac: 'IAC' };
+// letra del código de la carta / checklist: B = STAR, C = IAC, D = SID
+const CHK_LETTER = { B: 'star', C: 'iac', D: 'sid' };
+// si el código del archivo o el reporte dicen otro procedimiento que el elegido, se avisa (la plantilla es la del elegido)
+function chkMismatch(src) {
+  const code = (chkBase(src.chartFile).match(/^([A-Z])\d{1,3}(?=[_\s-]|$)/) || [])[1], byCode = code && CHK_LETTER[code];
+  const pb = (src.R && (src.R.procBase || src.R.proc)) || '', byRep = /^SID\b/i.test(pb) ? 'sid' : /^STAR\b/i.test(pb) ? 'star' : pb ? 'iac' : null;
+  const out = [];
+  if (byCode && byCode !== S.type) out.push(`el código ${esc(chkBase(src.chartFile).slice(0, 3))} del archivo de la carta es de ${CHK_KIND[byCode]}`);
+  if (byRep && byRep !== S.type) out.push(`el reporte es de ${CHK_KIND[byRep]} (${esc(pb)})`);
+  return out;
+}
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', W14_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
 const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const chkStore = {
@@ -3268,6 +3283,7 @@ async function chkPdf(r) {
 const CHK_ST = [['S', 'S'], ['N', 'N'], ['NA', 'N/A']];
 async function renderChk() {
   const box = $('chk'), r = S.results[S.cur];
+  $('dlChk').hidden = true;
   if (!r || r.mode !== 'rc' || !CHK_KIND[S.type]) { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
   const kind = CHK_KIND[S.type];
@@ -3280,7 +3296,9 @@ async function renderChk() {
   if (S.results[S.cur] !== r) return;
   if (M.kind && M.kind !== kind) { box.innerHTML = `<p class="hint">La plantilla guardada para ${kind} es de ${esc(M.kind)}. Cargá la correcta desde «Opciones y tolerancias».</p>`; return; }
   const nN = M.items.filter(m => m.st === 'N').length, nS = M.items.filter(m => m.st === 'S').length, nP = M.items.length - nN - nS - M.items.filter(m => m.st === 'NA').length;
-  box.innerHTML = `<div class="chkHead"><h3>Checklist de revisión cartográfica (${kind})</h3><p class="hint">${nN} no satisfactorios · ${nS} satisfactorios · <b>${nP} para completar a ojo</b>. Lo marcado salió de la comparación; podés cambiar cualquier marca u observación antes de descargar.</p></div>
+  const mis = chkMismatch(M.src);
+  $('dlChk').hidden = false; $('dlChk').textContent = `Descargar checklist ${kind} (Word)`;
+  box.innerHTML = `<div class="chkHead"><h3>Checklist de revisión cartográfica (${kind})</h3><p class="hint">Se completó sola con la comparación: ${nN} no satisfactorios · ${nS} satisfactorios · <b>${nP} para completar a ojo</b>. Revisala y cambiá lo que corresponda (marcas y observaciones): el Word sale con tus cambios.</p>${mis.length ? `<p class="chkWarn">Elegiste ${kind}, pero ${mis.join(' y ')}. La checklist usa la plantilla ${kind}: si el procedimiento es otro, elegilo arriba y volvé a comparar.</p>` : ''}</div>
   <div class="chkMeta"><label>Draft <input id="chkDraft" value="${esc(M.draft)}" maxlength="3" size="3"></label><label>Cartógrafo <input id="chkCart" value="${esc(M.cart)}" placeholder="Nombre"></label><label class="grow">Nombre del archivo <input id="chkName" value="${esc(M.name)}"></label>
   <div class="acts"><button type="button" class="btn pri" id="chkWord">Checklist Word</button><button type="button" class="btn" id="chkPdfB">Checklist PDF</button></div></div>
   <div class="chkList">${M.items.map((m, i) => { const nth = M.items.slice(0, i + 1).filter(x => x.num === m.num).length; return `<div class="chkRow st${m.st || '0'}" data-i="${i}"><div class="chkN">${esc(m.num)}${nth > 1 ? `<small>${nth}°</small>` : ''}</div>
@@ -3305,6 +3323,16 @@ function renderChkTpl() {
   const el = $('chkTpls'); if (!el) return;
   el.innerHTML = Object.entries(CHK_KIND).map(([k, l]) => { const t = chkStore.get(k); return `<span class="${t ? 'on' : ''}">${l}: ${t ? esc(t.name) : 'falta'}</span>`; }).join(' · ');
 }
+$('dlChk').addEventListener('click', async () => {
+  const r = S.results[S.cur], b = $('dlChk'), lab = b.textContent;
+  if (!r || r.mode !== 'rc') return;
+  b.disabled = true; b.textContent = 'Generando…';
+  try { const M = await chkModel(r); if (!M) throw new Error('falta la plantilla'); await saveFile(`${M.name}.docx`, await chkDocx(r)); }
+  catch (err) { console.error(err); toast('No se pudo generar la checklist: ' + (err.message || err)); }
+  b.disabled = false; b.textContent = lab;
+});
+// con las plantillas incluidas en la página no hay nada que cargar a mano
+if (Object.keys(CHK_KIND).every(k => CHK_EMBED[k])) $('chkOpt').innerHTML = '<h3 style="font-size:17px;margin:18px 0 4px">Checklist de revisión cartográfica</h3><p class="hint" style="margin-top:0">Plantillas incluidas: STAR (B), IAC (C) y SID (D). Al comparar «Reporte vs carta» se completa sola la del procedimiento elegido y se descarga en Word junto con el reporte.</p>';
 $('chk').addEventListener('click', async e => {
   const r = S.results[S.cur], M = r && r.chk; if (!M) return;
   const sb = e.target.closest('[data-st]');
