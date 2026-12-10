@@ -110,7 +110,7 @@ const shots = process.argv[2];
     console.log('PDF reporte vs carta:', (await dl2).suggestedFilename());
     // Checklist de revisión (STAR): sin plantilla pide cargarla; con plantilla se completa y se descarga en Word y PDF
     await p.waitForSelector('#chk:not([hidden])', { timeout: 30000 });
-    const tpl = path.join(root, 'web', 'assets', 'checklists', 'star.docx');
+    const tpl = path.join(root, 'plantillas', 'BXX_LRC_Draft_X_Cartografia.docx');
     if (!(await p.$('#chk .chkRow'))) {
       if (!(await p.textContent('#chk')).includes('Falta la plantilla')) throw new Error('sin plantilla, el panel de checklist tiene que pedirla');
       if (require('fs').existsSync(tpl)) await p.setInputFiles('#chk [data-chktpl]', tpl);
@@ -133,7 +133,7 @@ const shots = process.argv[2];
         const JSZip = require('jszip'), z = await JSZip.loadAsync(require('fs').readFileSync(await f.path()));
         if (!(await z.file('word/document.xml').async('string')).includes('Observación del revisor de prueba')) throw new Error('el Word no tomó lo que cambió el revisor');
       }
-      if (process.env.PAGE && process.env.PAGE !== 'index.html' && await p.$('#chkOpt [data-chktpl]')) throw new Error('con las plantillas incluidas no tiene que pedir cargarlas');
+      if (await p.$('#chkOpt [data-chktpl]')) throw new Error('con las plantillas incluidas no tiene que pedir cargarlas');
       for (const id of ['#chkWord', '#chkPdfB']) {
         const d = p.waitForEvent('download', { timeout: 60000 }); await p.click(id);
         const f = await d, n = f.suggestedFilename();
@@ -145,7 +145,7 @@ const shots = process.argv[2];
           if (!x.includes('☒') || !x.includes('SADF') || !x.includes('Nuevo draft')) throw new Error('el Word de la checklist no quedó completado');
         }
       }
-    } else console.log('(sin plantilla STAR en web/assets/checklists: se prueba solo el aviso)');
+    } else console.log('(sin plantilla STAR en plantillas/: se prueba solo el aviso)');
   } else console.log('(sin muestras SADF: se salta reporte vs carta)');
   console.log('errores de consola:', errs.length ? errs : 'ninguno');
   await b.close();

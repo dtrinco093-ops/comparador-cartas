@@ -15,8 +15,17 @@ const rules = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'e
 const ra = html.indexOf('/*@@RULES_START@@*/'), rb = html.indexOf('/*@@RULES_END@@*/');
 if (ra < 0 || rb < 0) throw new Error('Faltan los marcadores de reglas en web/index.html');
 html = html.slice(0, ra) + '/*@@RULES_START@@*/\nconst RULES_BASE = ' + JSON.stringify(rules, null, 1) + ';\n' + html.slice(rb);
+// plantillas de checklist (Word) tal cual: plantillas/BXX… = STAR, CXX… = IAC, DXX… = SID
+const PL = { star: 'B', iac: 'C', sid: 'D' }, plDir = path.join(__dirname, '..', 'plantillas'), tpls = {};
+for (const [k, L] of Object.entries(PL)) {
+  const f = fs.existsSync(plDir) && fs.readdirSync(plDir).find(n => n.startsWith(L + 'XX_') && n.endsWith('.docx'));
+  if (f) tpls[k] = fs.readFileSync(path.join(plDir, f)).toString('base64');
+}
+const CHK_RE = /const CHK_EMBED = [^;]*; \/\*@@CHK_EMBED@@\*\//;
+if (!CHK_RE.test(html)) throw new Error('Falta el marcador CHK_EMBED en web/index.html');
+html = html.replace(CHK_RE, () => `const CHK_EMBED = ${JSON.stringify(tpls)}; /*@@CHK_EMBED@@*/`);
 fs.writeFileSync(p, html);
-console.log('web/index.html actualizado con src/engine.js');
+console.log('web/index.html actualizado con src/engine.js · checklists: ' + (Object.keys(tpls).join(', ') || 'ninguna'));
 
 /* Variante con la línea visual de EANA (uso interno, no se versiona ni se publica como artefacto).
    El logo NO viene en el repositorio: copiá el archivo oficial a web/assets/logo-eana.svg (o .png)
@@ -34,17 +43,6 @@ eana = eana.replace(/<link href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"/, 
 eana = swap(eana, '<title>Comparador de cartas AIP</title>', '<title>Comparador de cartas AIP · EANA</title>');
 eana = swap(eana, '</style>', tema + '\n</style>');
 eana = swap(eana, '<header class="band top">', `<div class="inst"><div class="wrap">${logo}<div class="area">Información aeronáutica<small>Herramienta interna de control · no aprueba datos</small></div></div></div>\n<header class="band top">`);
-// plantillas de checklist (Word) de uso interno: web/assets/checklists/{sid,star,iac}.docx
-const chkDir = path.join(web, 'assets', 'checklists'), tpls = {};
-for (const k of ['sid', 'star', 'iac']) { const f = path.join(chkDir, k + '.docx'); if (fs.existsSync(f)) tpls[k] = fs.readFileSync(f).toString('base64'); }
-eana = swap(eana, 'const CHK_EMBED = {}; /*@@CHK_EMBED@@*/', `const CHK_EMBED = ${JSON.stringify(tpls)}; /*@@CHK_EMBED@@*/`);
+// las plantillas de checklist ya vienen en html (index.html)
 fs.writeFileSync(path.join(web, 'eana.html'), eana);
 console.log('web/eana.html generado' + (logoFile ? ' con ' + path.basename(logoFile) : ' (sin logo: falta web/assets/logo-eana.svg)') + ' · checklists: ' + (Object.keys(tpls).join(', ') || 'ninguna'));
-
-/* Variante para publicar en el link del artefacto: la página pública (sin logo ni línea visual de EANA) con las
-   plantillas de checklist embebidas tal cual (el logo de EANA va solo dentro de esos Word, que están autorizados).
-   No se versiona: el repositorio es público y las plantillas son de uso interno. */
-if (Object.keys(tpls).length) {
-  fs.writeFileSync(path.join(web, 'publish.html'), swap(html, 'const CHK_EMBED = {}; /*@@CHK_EMBED@@*/', `const CHK_EMBED = ${JSON.stringify(tpls)}; /*@@CHK_EMBED@@*/`));
-  console.log('web/publish.html generado (página pública + checklists: ' + Object.keys(tpls).join(', ') + ')');
-}

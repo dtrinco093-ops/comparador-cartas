@@ -116,12 +116,7 @@ Al comparar **Reporte vs carta** de una SID, STAR o IAC, la checklist de revisi�
 - Se descarga en **Word** (la plantilla original completada: casillas de Word marcadas, encabezado, cuadro de aprobación con fecha, draft y estado) y en **PDF** (el mismo contenido, con el logo y el pie de la plantilla).
 - Nombre del archivo: `<código de la carta>_LRC_Draft_<letra>_Cartografía`, con el código tomado del nombre del PDF de la carta (`B20_DF05__2600_CARTA_v10_PA.pdf` → `B20_LRC_Draft_A_Cartografía.docx`). La letra del draft y el nombre se pueden cambiar.
 
-Las plantillas **no están en el repositorio** (tienen logos institucionales y el repositorio es público). Se copian a `web/assets/checklists/sid.docx`, `star.docx` e `iac.docx` y `npm run build` genera:
-
-- `web/eana.html`: versión interna con la línea visual de EANA y las plantillas incluidas.
-- `web/publish.html`: la página pública **sin logo ni marca en la página**, con las plantillas incluidas tal cual (el logo de EANA queda solo dentro de los Word de la checklist). Es la que se publica en el link del artefacto. No se versiona.
-
-`web/index.html` (la del repositorio y GitHub Pages) no trae plantillas: se cargan una vez desde "Opciones y tolerancias" (o desde el aviso del panel) y quedan guardadas en ese navegador.
+Las plantillas están en `plantillas/`, tal cual se recibieron: `BXX_…docx` (STAR), `CXX_…docx` (IAC) y `DXX_…docx` (SID). `npm run build` las incluye en `web/index.html` (y en `eana.html`), así que la página pública, GitHub Pages y el link del artefacto las traen sin cargar nada. La página no muestra ningún logo: el de EANA, el de la Secretaría de Transporte y el de IDS están solo dentro de los Word de la checklist. Para cambiar una plantilla se reemplaza el archivo en `plantillas/` (con la misma letra inicial) y se vuelve a correr el build.
 
 El PDF de la checklist es una reproducción de la plantilla (tabla, logo y pie), no una conversión de Word: el documento "tal cual" es el Word.
 
@@ -290,7 +285,7 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 src/engine.js         motor (navegador y Node)
 web/index.html        página publicable (motor copiado entre marcadores)
 web/tema-eana.css     estilos de la variante EANA (genera web/eana.html, no versionado)
-web/publish.html      página pública + plantillas de checklist (generada, no versionada)
+plantillas/           plantillas Word de la checklist (B = STAR, C = IAC, D = SID)
 cli/compare.js        comparación A vs B por línea de comandos
 cli/report.js         reporte HTML
 test/                 regresión, inyección de errores y prueba web
