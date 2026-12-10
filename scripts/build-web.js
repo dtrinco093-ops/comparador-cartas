@@ -25,7 +25,7 @@ const web = path.join(__dirname, '..', 'web');
 const tema = fs.readFileSync(path.join(web, 'tema-eana.css'), 'utf8');
 const logoFile = ['logo-eana.svg', 'logo-eana.png'].map(f => path.join(web, 'assets', f)).find(f => fs.existsSync(f));
 const logo = logoFile
-  ? `<img src="data:${logoFile.endsWith('.svg') ? 'image/svg+xml' : 'image/png'};base64,${fs.readFileSync(logoFile).toString('base64')}" alt="EANA · Navegación Aérea Argentina">`
+  ? `<img src="data:${logoFile.endsWith('.svg') ? 'image/svg+xml' : 'image/png'};base64,${fs.readFileSync(logoFile).toString('base64')}"${logoFile.endsWith('.png') ? ' class="raster"' : ''} alt="EANA · Navegación Aérea Argentina">`
   : '<span class="pill">Logo pendiente: web/assets/logo-eana.svg</span>';
 const FONTS = 'https://fonts.googleapis.com/css2?family=Encode+Sans:wght@500;600;700&family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap';
 const swap = (h, a, b) => { if (!h.includes(a)) throw new Error('build eana: no encuentro ' + a.slice(0, 40)); return h.replace(a, b); };
