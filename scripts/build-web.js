@@ -40,3 +40,11 @@ for (const k of ['sid', 'star', 'iac']) { const f = path.join(chkDir, k + '.docx
 eana = swap(eana, 'const CHK_EMBED = {}; /*@@CHK_EMBED@@*/', `const CHK_EMBED = ${JSON.stringify(tpls)}; /*@@CHK_EMBED@@*/`);
 fs.writeFileSync(path.join(web, 'eana.html'), eana);
 console.log('web/eana.html generado' + (logoFile ? ' con ' + path.basename(logoFile) : ' (sin logo: falta web/assets/logo-eana.svg)') + ' · checklists: ' + (Object.keys(tpls).join(', ') || 'ninguna'));
+
+/* Variante para publicar en el link del artefacto: la página pública (sin logo ni línea visual de EANA) con las
+   plantillas de checklist embebidas tal cual (el logo de EANA va solo dentro de esos Word, que están autorizados).
+   No se versiona: el repositorio es público y las plantillas son de uso interno. */
+if (Object.keys(tpls).length) {
+  fs.writeFileSync(path.join(web, 'publish.html'), swap(html, 'const CHK_EMBED = {}; /*@@CHK_EMBED@@*/', `const CHK_EMBED = ${JSON.stringify(tpls)}; /*@@CHK_EMBED@@*/`));
+  console.log('web/publish.html generado (página pública + checklists: ' + Object.keys(tpls).join(', ') + ')');
+}

@@ -108,13 +108,20 @@ Al comparar **Reporte vs carta** de una SID, STAR o IAC, debajo de los resultado
 
 - Cada hallazgo va al ítem que le corresponde. El ítem se reconoce por su texto ("Elevación del AD.", "HLDG", "Cursos y distancias"…), así que no depende de la numeración del reporte, que cambia entre ILS, VOR y RNP. Los textos del reporte (texto de la STAR/SID, notas, frustrada) se ubican por el número de sección, que es el que figura en la columna "Reporte" de la plantilla.
 - **N** cuando el ítem tiene una diferencia o algo no encontrado. En Observaciones va el N° del hallazgo (el mismo del registro de diferencias en PDF), lo que dice el reporte y lo que dice la carta o la tabla. En "Ítems no satisfactorios" se agrega la acción correctiva.
-- **S** solo en los ítems que la herramienta controla completos (identificación OACI, elevación del AD, frecuencias, ubicación y valor de cotas, escala) y cuando todo coincide.
+- **S** solo en los ítems que la herramienta controla completos (identificación OACI, elevación del AD, frecuencias, ubicación y valor de cotas, escala, unidades de medida) y cuando todo coincide.
 - Los demás quedan **sin marca** para el control a ojo. Si hubo controles automáticos sin diferencias, la observación lo dice ("Sin diferencias en 27 controles automáticos; el resto del ítem se controla a ojo").
 - En pantalla se puede cambiar cualquier marca u observación antes de descargar. Tocar un N° lleva al hallazgo en la lista y en la carta.
 - Se descarga en **Word** (la plantilla original completada: casillas de Word marcadas, encabezado, cuadro de aprobación con fecha, draft y estado) y en **PDF** (el mismo contenido, con el logo y el pie de la plantilla).
 - Nombre del archivo: `<código de la carta>_LRC_Draft_<letra>_Cartografía`, con el código tomado del nombre del PDF de la carta (`B20_DF05__2600_CARTA_v10_PA.pdf` → `B20_LRC_Draft_A_Cartografía.docx`). La letra del draft y el nombre se pueden cambiar.
 
-Las plantillas **no están en el repositorio** (tienen logos institucionales). En la página pública se cargan una vez desde "Opciones y tolerancias" (o desde el aviso del panel) y quedan guardadas en ese navegador. En la versión interna se incluyen copiando los Word a `web/assets/checklists/sid.docx`, `star.docx` e `iac.docx` y corriendo `npm run build`.
+Las plantillas **no están en el repositorio** (tienen logos institucionales y el repositorio es público). Se copian a `web/assets/checklists/sid.docx`, `star.docx` e `iac.docx` y `npm run build` genera:
+
+- `web/eana.html`: versión interna con la línea visual de EANA y las plantillas incluidas.
+- `web/publish.html`: la página pública **sin logo ni marca en la página**, con las plantillas incluidas tal cual (el logo de EANA queda solo dentro de los Word de la checklist). Es la que se publica en el link del artefacto. No se versiona.
+
+`web/index.html` (la del repositorio y GitHub Pages) no trae plantillas: se cargan una vez desde "Opciones y tolerancias" (o desde el aviso del panel) y quedan guardadas en ese navegador.
+
+El PDF de la checklist es una reproducción de la plantilla (tabla, logo y pie), no una conversión de Word: el documento "tal cual" es el Word.
 
 ## Reporte de diseño vs carta
 
@@ -132,9 +139,27 @@ Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte
 | Controlling Obstacles (altitud mínima) | **Altitud del tramo** | Para cada tramo, la mayor "Minimum Altitude" de sus obstáculos. Los tramos salen de "Controlling Obstacles (Cont.)" (p.ej. `LANDA - TF #2 (LANDA - DF423)`). Si la cantidad de filas coincide con la de tramos se asignan en orden; si no, por cercanía respetando el orden. En los tramos HM se controla contra la MHA de la espera |
 | Remarks (Highest Point, cambios, fecha de diseño) | Cota máxima, margen | Igual |
 | Textos (STAR/SID text, notas, frustrada) | Notas de la carta y página de texto | Se cubre el texto sin espacios ni signos con los textos de la carta: no importa dónde corta la línea. Una diferencia se muestra palabra por palabra (p.ej. «CURSE» en vez de «COURSE») |
+| Segments (IAC: curso magnético y distancia de cada tramo) | Rótulos sobre el tramo | Igual: curso al grado, distancia a 0,1 NM |
+| Coordenadas de los fijos + DEC MAG (SID/STAR, sin tabla de tramos) | Rótulos sobre el tramo | Distancia geodésica (WGS-84) a 0,1 NM ± 0,1; curso magnético ± 2º (la declinación real en cada fijo no es la redondeada de la carta). Un curso a más de 5º es Diferencia |
+| Variation | Flecha del norte magnético | Valor del rótulo inclinado («10ºW»); la orientación se mira a ojo |
+| — | Nota de unidades | «ALT, ELEV & HGT: FT», «DIST: NM», «BRG: MAG» |
+| — (IAC) | Círculo de 10 NM | Rótulo «10 NM» + ARP o identificación de la radioayuda |
 | (tabla cargada con la carta) | Tabla de codificación | Coordenadas de cada fijo contra el reporte |
 
-**Georreferencia.** Para ubicar cotas y tramos se usa la grilla rotulada de la carta (meridianos y paralelos); los fijos del reporte confirman el ajuste. Si no hay grilla, se ajusta con los rótulos de los fijos descartando los recuadros "fuera de escala". Con la grilla también se controla la **escala gráfica**.
+**Georreferencia.** Para ubicar cotas y tramos se usa la grilla rotulada de la carta (meridianos y paralelos, con grados y minutos en el mismo texto o en textos separados: «58º» «30'» o «34º» sobre «20'»); los fijos del reporte confirman el ajuste, y eso mismo es el control del ítem **Grilla LAT/LONG**. Si no hay grilla, se ajusta con los rótulos de los fijos descartando los recuadros "fuera de escala". Con la grilla también se controla la **escala gráfica**.
+
+Otros criterios, ajustados con las cartas BE13 (SABE) reales:
+
+- Una coordenada impresa es del rótulo más cercano: la de la radioayuda («AE 109.5») no se atribuye al FAP del perfil que está al lado.
+- Una radioayuda rotulada con su frecuencia en el mismo texto («AE 109.5») cuenta como rótulo del fijo.
+- Un párrafo del reporte sigue en el renglón siguiente si el anterior termina en coma o en un conector («…virar a la izquierda hasta» / «BE815 alcanzando…»). Si una frase se repite en el párrafo, cada aparición se busca por separado.
+- Las indicaciones para el cartógrafo («En planta», «En perfil») no son texto de la carta.
+- Si la carta remite a otra página («Ver página siguiente») y esa página no se cargó, los párrafos que faltan salen en un único Revisar.
+- La altitud debajo del nombre de un fijo (NEBOX / FL200) no se toma como altitud del tramo.
+- Una cota cercana con un valor muy distinto (803' junto a la posición de 278') es otra cota: sale Revisar, no Diferencia. Si la cota cercana es de otro obstáculo del reporte, se ignora.
+- En las SID no se controla la altitud máxima por tramo (los obstáculos de salida no dan una altitud a publicar en el tramo).
+
+Resultado con las BE13 (SID D20, STAR B20, IAC ILS Z RWY 13 CAT II C00): ninguna diferencia. Quedan para revisar a ojo el bloque de comunicaciones (imagen en el reporte), las cotas 715' (SID), 278' (IAC), 171' y 172' (STAR), que no están en la carta, y el procedimiento de falla de comunicaciones de la STAR, que va en la página siguiente.
 
 Resultado con el ejemplo SADF (STAR RNP RWY 05, reporte + carta + página de texto + tabla): 99 coincidencias y estos hallazgos, todos verificados a mano:
 
@@ -252,7 +277,8 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 - La simbología de puntos significativos tiene los límites detallados arriba (TACAN, VORTAC y COP fuera del catálogo; plantillas sin muestra real en Revisar).
 - La superposición gráfica corrige desplazamientos, pero no cambios de escala ni rotaciones.
 - En el SUP los textos verticales del margen se extraen sin espacios ("DISEÑOEANA-NAVEGACIÓN…"). Se comparan sin espacios, así que no da falsas diferencias, pero se muestran así.
-- Reporte de diseño: probado con un solo ejemplo (STAR SADF). El parser del reporte de aproximación (ILS, VOR, RNP) y de SID está armado con las guías, sin un PDF real: puede necesitar ajustes. Los mínimos, la DA/DH, el perfil y la pendiente de ascenso todavía no se comparan.
+- Reporte de diseño: probado con la STAR SADF y las BE13 de SABE (SID, STAR, ILS Z CAT II). VOR y RNP de aproximación siguen sin un ejemplo real. Los mínimos, la DA/DH, el perfil y la pendiente de ascenso todavía no se comparan.
+- No se controla la orientación de la pista ni el dibujo del círculo de 10 NM y de la flecha DEC MAG (solo sus rótulos): son dibujo vectorial.
 - Si el bloque de comunicaciones del reporte es una imagen, no se compara (no hay OCR).
 - La capa de color no detecta cambios de tono menores a 8/255 ni rasgos de menos de ~12 píxeles por celda de 20×20 a la escala de comparación (1000 px de ancho).
 
@@ -262,6 +288,7 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 src/engine.js         motor (navegador y Node)
 web/index.html        página publicable (motor copiado entre marcadores)
 web/tema-eana.css     estilos de la variante EANA (genera web/eana.html, no versionado)
+web/publish.html      página pública + plantillas de checklist (generada, no versionada)
 cli/compare.js        comparación A vs B por línea de comandos
 cli/report.js         reporte HTML
 test/                 regresión, inyección de errores y prueba web

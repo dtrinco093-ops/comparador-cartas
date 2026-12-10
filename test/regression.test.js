@@ -497,3 +497,72 @@ test('checklist: cada hallazgo va a su ítem (por contenido o por número de sec
   assert.deepStrictEqual(C.loose.map(x => x.field), ['Fecha de diseño'], 'lo que no tiene ítem queda aparte');
   assert.strictEqual(C.items.find(i => i.num === '4').acts.length, 1);
 });
+
+/* ---------- BE13 (SABE): SID, STAR e IAC reales, sin errores conocidos ---------- */
+const BE13 = ['sid', 'star', 'iac'].flatMap(t => [S(`be13-${t}-reporte.pdf`), S(`be13-${t}-carta.pdf`)]);
+const haveBe13 = BE13.every(f => fs.existsSync(f));
+const be13 = {};
+const getBe13 = async t => be13[t] || (be13[t] = await (async () => {
+  const [rep, carta] = await Promise.all([S(`be13-${t}-reporte.pdf`), S(`be13-${t}-carta.pdf`)].map(readPdf));
+  return { R: [...rep.reports.values()][0], pg: carta.pages.find(p => p.kind === 'chart') };
+})());
+const bad = fs_ => fs_.filter(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO').map(f => `${f.ref} | ${f.field} | ${f.expected} → ${f.found}`);
+
+test('BE13: las tres cartas coinciden con su reporte (sin falsos positivos)', { skip: !haveBe13 }, async () => {
+  for (const t of ['sid', 'star', 'iac']) {
+    const { R, pg } = await getBe13(t);
+    const f = E.compareReportChart(R, { pages: [pg], tables: [] });
+    assert.deepStrictEqual(bad(f), [], t);
+    const has = (ref, field) => f.some(x => x.status === 'OK' && (ref instanceof RegExp ? ref.test(x.ref) : x.ref === ref) && x.field === field);
+    assert.ok(has('Grilla', 'Grilla LAT/LONG'), t + ': grilla');
+    assert.ok(has('DEC MAG', 'Flecha NM (DEC MAG)'), t + ': DEC MAG');
+    assert.ok(has('Unidades', 'Unidades de medida'), t + ': unidades');
+    assert.ok(f.filter(x => /^Tramo /.test(x.ref) && x.status === 'OK').length >= 8, t + ': cursos y distancias');
+  }
+});
+
+test('BE13: párrafo de la frustrada en dos renglones y con frase repetida', { skip: !haveBe13 }, async () => {
+  const { R, pg } = await getBe13('iac');
+  const t = R.texts.find(x => /^15\./.test(x.section) && /^Aproximaci/.test(x.text));
+  assert.match(t.text, /BE815 alcanzando MNM 4000 ft.*instrucciones del ATC\.$/);
+  const f = E.compareReportChart(R, { pages: [pg], tables: [] }).find(x => x.expected === t.text);
+  assert.strictEqual(f.status, 'OK');
+});
+
+test('BE13: coordenada de la radioayuda junto al FAP del perfil no se atribuye al FAP', { skip: !haveBe13 }, async () => {
+  const { R, pg } = await getBe13('iac');
+  const f = E.compareReportChart(R, { pages: [pg], tables: [] });
+  assert.ok(!f.some(x => x.ref === 'PAKEG' && x.field === 'Coordenadas en la carta'));
+  assert.strictEqual(f.find(x => x.ref === 'AE' && x.field === 'Coordenadas en la carta').status, 'OK');
+  assert.strictEqual(E.georef(pg, R.fixes).src, 'grilla', 'grilla con grados y minutos en textos separados («58º» «30\'»)');
+});
+
+test('BE13: STAR con procedimiento de falla de comunicaciones en la página siguiente', { skip: !haveBe13 }, async () => {
+  const { R, pg } = await getBe13('star');
+  const f = E.compareReportChart(R, { pages: [pg], tables: [] });
+  const other = f.filter(x => x.field === 'Texto en otra página');
+  assert.strictEqual(other.length, 1);
+  assert.strictEqual(other[0].status, 'REVISAR');
+  assert.ok(!R.texts.some(x => /^En planta$/i.test(x.text)), 'las indicaciones «En planta» no son texto de la carta');
+  assert.ok(!f.some(x => /^Tramo /.test(x.ref) && x.field === 'Altitud máxima del tramo'), 'FL200/FL140 bajo el fijo no son altitudes de tramo');
+});
+
+test('BE13: detecta errores sembrados en cursos, distancias, DEC MAG y unidades', { skip: !haveBe13 }, async () => {
+  const { R, pg: base } = await getBe13('star');
+  const cases = [
+    ['BE409', '5.2', '5.8', 'Tramo BE409→BE410|Distancia del tramo'],
+    ['BE409', '297º', '279º', 'Tramo BE409→BE410|Curso magnético del tramo'],
+    [null, '10ºW', '12ºW', 'DEC MAG|Flecha NM (DEC MAG)'],
+    [null, 'BRG:MAG.', 'BRG: TRUE.', 'Unidades|Unidades de medida']
+  ];
+  for (const [nearId, from, to, key] of cases) {
+    const pg = clone(base);
+    setRun(pg, from, to, nearId);
+    const f = E.compareReportChart(R, { pages: [pg], tables: [] }).filter(x => `${x.ref}|${x.field}` === key);
+    assert.ok(f.length && f.every(x => x.status === 'DIFERENCIA'), `${from} → ${to} no se detectó (${key}): ${JSON.stringify(f.map(x => x.status))}`);
+  }
+  const { R: Ri, pg: pi } = await getBe13('iac');
+  const pg = clone(pi); setRun(pg, '134º', '144º', 'LOLOD');
+  const g = E.compareReportChart(Ri, { pages: [pg], tables: [] }).filter(x => /^Tramo (BE401→LOLOD|LOLOD→PAKEG)$/.test(x.ref) && x.field === 'Curso magnético del tramo');
+  assert.ok(g.some(x => x.status === 'DIFERENCIA'), 'curso publicado (28. Segments) cambiado en la carta IAC');
+});
