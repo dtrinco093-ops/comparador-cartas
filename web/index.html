@@ -102,6 +102,23 @@ td.v{font-family:"IBM Plex Mono",monospace;font-size:13px;overflow-wrap:anywhere
 td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;white-space:nowrap}
 .tag{display:inline-flex;gap:6px;align-items:center;font-size:13px;font-weight:600;white-space:nowrap}
 .note{display:block;color:var(--mute);font-size:13px;margin-top:2px}
+.chk{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px 14px 4px}
+.chkHead h3{font-size:19px}.chkHead .hint{margin:6px 0 10px}
+.chkMeta{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.chkMeta label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mute)}.chkMeta .grow{flex:1 1 260px}
+.chkMeta input{font:15px "IBM Plex Mono",monospace;padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+.chkMeta .acts{display:flex;gap:8px;flex-wrap:wrap}
+.chkRow{display:grid;grid-template-columns:34px auto minmax(0,1.3fr) minmax(0,1fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start;border-left:4px solid transparent;padding-left:8px}
+.chkRow.stN{border-left-color:var(--diff)}.chkRow.stS{border-left-color:#2e7d4f}.chkRow.stNA{border-left-color:var(--ok)}
+.chkN{font:600 15px "IBM Plex Mono",monospace;padding-top:6px}.chkN small{display:block;font-size:11px;color:var(--mute)}
+.chkSt{display:flex;gap:4px}.chkSt button{font:600 13px "IBM Plex Sans",sans-serif;min-width:40px;min-height:36px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:4px;cursor:pointer}
+.chkSt button[aria-pressed=true][data-st=S]{background:#2e7d4f;border-color:#2e7d4f;color:#fff}.chkSt button[aria-pressed=true][data-st=N]{background:var(--diff);border-color:var(--diff);color:var(--bg)}.chkSt button[aria-pressed=true][data-st=NA]{background:var(--ok);border-color:var(--ok);color:var(--bg)}
+.chkTxt{font-size:14px;line-height:1.4}.chkMan{font-size:12px;color:var(--mute);margin-top:4px;font-style:italic}
+.chkFs{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;align-items:center}.chkFs button{font:600 12px "IBM Plex Mono",monospace;border:1.5px solid var(--c);color:var(--c);background:transparent;border-radius:999px;padding:3px 9px;cursor:pointer}
+.chkOk{font-size:12px;color:var(--mute)}
+.chkRow textarea{font:13px/1.35 "IBM Plex Sans",sans-serif;width:100%;min-height:58px;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);resize:vertical}
+.chkTpls span{font-weight:600}.chkTpls span.on{color:#2e7d4f}
+@media(max-width:760px){.chkRow{grid-template-columns:30px minmax(0,1fr)}.chkRow .chkSt{grid-column:2}.chkRow .chkTxt,.chkRow textarea{grid-column:1/-1}}
 .view{position:sticky;top:12px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}
 .view .cv{position:relative;width:100%;overflow:hidden;border-radius:3px;background:#fff}
 .view canvas{display:block;width:100%;height:auto}
@@ -167,6 +184,9 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <label><input type="checkbox" id="optOk"> Incluir los ítems que coinciden en el reporte (registro completo)</label>
               <label>Revisor <input type="text" id="who" placeholder="Nombre para el reporte" autocomplete="name"></label>
             </div>
+            <h3 style="font-size:17px;margin:18px 0 4px">Plantillas de checklist (Word)</h3>
+            <p class="hint" style="margin-top:0">Para «Reporte vs carta» de SID, STAR e IAC la página completa la checklist de revisión cartográfica. Cargá el Word genérico de cada una (se reconoce por el título); queda guardado en este navegador. <span id="chkTpls" class="chkTpls"></span></p>
+            <div class="acts"><label class="btn" style="display:inline-flex;align-items:center">Cargar plantilla (.docx)<input type="file" accept=".docx" data-chktpl hidden></label></div>
             <h3 style="font-size:17px;margin:18px 0 4px">Cambios esperados</h3>
             <p class="hint" style="margin-top:0">Cambios por reglas de diseño nuevas (p.ej. leyenda bilingüe). Lo que coincide pasa a «Esperado» y no cuenta como diferencia. Solo se aplican a cartas, nunca a datos de tablas. Las que marcás acá quedan en este navegador: exportalas para sumarlas a <code>config/esperados.json</code> del repositorio.</p>
             <div class="rules" id="rules"></div>
@@ -203,6 +223,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       <div class="list" id="list"></div>
       <div class="view" id="view"></div>
     </div>
+    <div class="chk" id="chk" hidden></div>
   </div>
 </section>
 
@@ -224,6 +245,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 /*@@ENGINE_START@@*/
 /* Motor de comparación de cartas y tablas de codificación (AIP Argentina).
@@ -2295,7 +2317,77 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   }
 
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { compareReportChart, compareReportTable, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+
+  /* ---------- Checklist de revisión cartográfica (LRC) ----------
+     La plantilla de la checklist (Word) la lee la página; acá se decide, para cada ítem, qué hallazgos de
+     "Reporte vs carta" le corresponden y cómo queda marcado. Ítem de la plantilla: { num, text, rep } con
+     text = "Ítem a verificar" y rep = columna "Reporte" (números de sección del reporte de diseño). */
+  // ubicación por el contenido del ítem (no depende de la numeración del reporte, que cambia entre ILS, VOR y RNP)
+  const CHK_RE = {
+    procId: /Identificaci[oó]n del procedimiento/i, adName: /Nombre del AD/i, icao: /Identificaci[oó]n OACI/i, adElev: /Elevaci[oó]n del AD/i,
+    comm: /FREQ/, rdhta: /Altitud de transici[oó]n/i, variation: /Declinaci[oó]n magn[eé]tica/i, fixes: /Nombre de los fijos/i,
+    thr: /Pista principal/i, msa: /MSA:\s*Radioayuda|Sector m[ií]nimo de altitud/i, obst: /Elevaciones y ubicaciones/i,
+    holding: /HLDG/, remarks: /m[aá]s elevad/i, legs: /Cursos y distancias/i, scale: /^\s*Escala\.?\s*$/im, grid: /Grilla/i,
+    notes: /Notas del Aer[oó]dromo|Texto descripci[oó]n/i, missed: /aproximaci[oó]n frustrada/i
+  };
+  // ítems que la herramienta controla completos: si todo coincide se marcan S; el resto queda para completar a ojo
+  const CHK_FULL = [CHK_RE.icao, CHK_RE.adElev, CHK_RE.obst, CHK_RE.scale, CHK_RE.comm];
+  // de qué parte del reporte (o de la carta) sale cada hallazgo
+  function chkSource(f) {
+    const r = String(f.ref || ''), d = String(f.field || '');
+    const m = r.match(/^(\d{1,2})[a-z]?\.\s/);
+    if (m) return { num: +m[1], keys: /Missed|frustrada/i.test(r) ? ['missed'] : ['notes'] };
+    if (/^(Carta del procedimiento|Procedimiento|Designadores)$/.test(d)) return { keys: ['procId'] };
+    if (d === 'Nombre del AD') return { keys: ['adName'] };
+    if (d === 'Indicador OACI') return { keys: ['icao'] };
+    if (d === 'AD ELEV') return { keys: ['adElev'] };
+    if (d === 'THR ELEV') return { keys: ['thr'] };
+    if (d === 'Altitud de transición') return { keys: ['rdhta', 'variation'] };
+    if (/^Variación magnética/.test(d)) return { keys: ['variation'] };
+    if (r === 'Comunicaciones') return { keys: ['comm'] };
+    if (r === 'MSA') return { keys: ['msa'] };
+    if (/^Espera\b/.test(r)) return { keys: ['holding'] };
+    if (d === 'Cota en la carta') return { keys: ['obst'] };
+    if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
+    if (/^(Fijo en la carta|Altitud mínima del fijo|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
+    if (/^Tramos?\b/.test(r)) return { keys: ['legs'] };
+    if (r === 'Escala') return { keys: ['scale'] };
+    if (r === 'Georreferencia') return { keys: ['grid'] };
+    return null;
+  }
+  const CHK_SECNUM = { procId: 'procId', adName: 'adName', icao: 'icao', adElev: 'adElev', comm: 'comm', rdhta: 'rdhta', variation: 'variation', fixes: 'fixes', thr: 'thr', msa: 'msa', obst: 'obst', holding: 'holding', remarks: 'remarks' };
+  const BAD = s => s === 'DIFERENCIA' || s === 'NO ENCONTRADO';
+  function checklistFill(items, findings, R) {
+    const nums = it => (String(it.rep || '').match(/\d{1,2}/g) || []).map(Number);
+    const byRe = re => items.findIndex(it => re.test(it.text));
+    const byNum = n => (n == null || isNaN(n) ? -1 : items.findIndex(it => nums(it).includes(n)));
+    const secNum = k => { const s = R && CHK_SECNUM[k] && R.sections.find(x => SEC[CHK_SECNUM[k]].test(x.title)); return s ? parseInt(s.num, 10) : null; };
+    const where = f => {
+      const src = chkSource(f); if (!src) return -1;
+      if (src.num != null) { const i = byNum(src.num); if (i >= 0) return i; }
+      for (const k of src.keys) { let i = byRe(CHK_RE[k]); if (i < 0) i = byNum(secNum(k)); if (i >= 0) return i; }
+      return -1;
+    };
+    const cut = (v, n = 70) => { const t = String(v == null ? '—' : v).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+    const out = items.map(it => ({ ...it, fs: [], st: '', obs: [], acts: [] })), loose = [];
+    for (const f of findings) { const i = where(f); (i >= 0 ? out[i].fs : loose).push(f); }
+    for (const it of out) {
+      const bad = it.fs.filter(f => BAD(f.status)), rev = it.fs.filter(f => f.status === 'REVISAR'), ok = it.fs.filter(f => f.status === 'OK' || f.status === 'ESPERADO');
+      const full = CHK_FULL.some(re => re.test(it.text));
+      it.st = bad.length ? 'N' : !rev.length && ok.length && full ? 'S' : '';
+      for (const f of bad) {
+        const fd = cut(f.found), where = f.kind === 'Reporte vs tabla' ? 'tabla' : 'carta';
+        it.obs.push(`N° ${f.n} · ${cut(f.ref, 40)} · ${f.field}: reporte «${cut(f.expected)}», ${where} ${/«/.test(fd) ? fd : '«' + fd + '»'}`);
+        it.acts.push(`${f.status === 'NO ENCONTRADO' ? 'Agregar' : 'Corregir'} ${cut(f.ref, 40)} (${f.field}) según el reporte: ${cut(f.expected, 90)} [N° ${f.n}]`);
+      }
+      if (rev.length) it.obs.push(`Revisar a ojo: N° ${rev.map(f => f.n).join(', ')}`);
+      if (ok.length) it.obs.push(`Sin diferencias en ${ok.length} ${ok.length === 1 ? 'control automático' : 'controles automáticos'}${full ? '' : '; el resto del ítem se controla a ojo'}`);
+      it.auto = it.fs.length > 0;
+    }
+    return { items: out, loose };
+  }
+
+  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -2743,7 +2835,7 @@ function renderResults() {
   $('resTitle').textContent = nBad ? `${nBad} ${nBad === 1 ? 'hallazgo' : 'hallazgos'} para corregir o justificar` : (all.REVISAR ? `Sin diferencias; ${all.REVISAR} ${all.REVISAR === 1 ? 'ítem' : 'ítems'} para revisar a ojo` : 'Todo coincide');
   $('sum').innerHTML = Object.keys(all).map(k => `<button type="button" data-s="${k}" aria-pressed="${S.filt[k]}" class="${stCls(k)}"><div class="n">${all[k]}</div><div class="k"><span class="dot"></span>${ST[k]}</div></button>`).join('');
   $('tabs').innerHTML = R.map((r, i) => { const c = counts(r.findings), n = c.DIFERENCIA + c['NO ENCONTRADO']; return `<button type="button" data-i="${i}" aria-pressed="${i === S.cur}">${esc(r.title.split(' — ')[0])}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
-  renderList(); renderView();
+  renderList(); renderView(); renderChk();
 }
 function renderList() {
   const r = S.results[S.cur]; if (!r) return;
@@ -2859,6 +2951,278 @@ const suspTxt = () => suspended().map(({ side, p }) => `${side}${S.docs[side].pd
 $('cpy').addEventListener('click', async () => { const t = [['Par', 'N', 'Ítem', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observación', 'Página']].concat(rowsFlat($('optOk').checked)).map(r => r.join('\t')).join('\n'); try { await navigator.clipboard.writeText(t); toast('Registro copiado (pegalo en Excel)'); } catch { toast('El navegador no permitió copiar.'); } });
 
 const pdfSafe = s => String(s ?? '').replace(/→/g, '>').replace(/[−‐‑]/g, '-').replace(/[^\x00-\xFF—–‘’“”•…]/g, '');
+/* ---- checklist de revisión cartográfica (LRC) ----
+   La plantilla (Word) no viene en la página pública: el usuario la carga una vez y queda guardada en su navegador.
+   En la versión interna (eana.html) vienen incluidas. Se completa una copia; la plantilla no se modifica. */
+const CHK_EMBED = {}; /*@@CHK_EMBED@@*/
+const CHK_KIND = { sid: 'SID', star: 'STAR', iac: 'IAC' };
+const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main', W14_NS = 'http://schemas.microsoft.com/office/word/2010/wordml';
+const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const chkStore = {
+  get(type) { if (CHK_EMBED[type]) return { b64: CHK_EMBED[type], name: 'incluida' }; try { const v = localStorage.getItem('cmp.chk.' + type); return v ? JSON.parse(v) : null; } catch { return chkStore.mem[type] || null; } },
+  set(type, v) { chkStore.mem[type] = v; try { localStorage.setItem('cmp.chk.' + type, JSON.stringify(v)); } catch { /* sin almacenamiento: queda en memoria hasta cerrar la página */ } },
+  mem: {}
+};
+const b64ToBytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
+const bytesToB64 = u => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+// helpers de XML de Word
+const wEls = (n, tag, ns = W_NS) => [...n.getElementsByTagNameNS(ns, tag)];
+const wUp = (e, tag) => { for (let p = e.parentNode; p && p.nodeType === 1; p = p.parentNode) if (p.localName === tag && p.namespaceURI === W_NS) return p; return null; };
+const wRows = tbl => wEls(tbl, 'tr').filter(tr => wUp(tr, 'tbl') === tbl);
+const wCells = tr => wEls(tr, 'tc').filter(tc => wUp(tc, 'tr') === tr);
+const wPText = p => wEls(p, 't').map(t => t.textContent).join('');
+const wText = e => wEls(e, 'p').map(wPText).join('\n');
+const wTopTables = doc => wEls(doc, 'tbl').filter(t => !wUp(t, 'tbl'));
+const wSpan = tc => { const g = wEls(tc, 'gridSpan')[0]; return g ? +g.getAttributeNS(W_NS, 'val') || 1 : 1; };
+
+async function chkOpen(b64) {
+  const zip = await JSZip.loadAsync(b64ToBytes(b64));
+  const xml = await zip.file('word/document.xml').async('string');
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('el Word de la plantilla no se pudo leer');
+  const tables = wTopTables(doc), find = re => tables.find(t => { const r0 = wRows(t)[0]; return r0 && re.test(wText(r0)); }); // por la primera fila: otras tablas citan estos títulos en su texto
+  const title = find(/LISTA DE REVISI[OÓ]N/i), itemsT = find(/[IÍ]tem a verificar/i);
+  if (!title || !itemsT) throw new Error('no es una checklist de revisión cartográfica (falta «Lista de revisión» o «Ítem a verificar»)');
+  const kind = ((wText(title).match(/\((SID|STAR|IAC)\)/i) || [])[1] || '').toUpperCase();
+  const rows = wRows(itemsT), head = wCells(rows[0]).map(c => wText(c).trim());
+  const col = re => head.findIndex(h => re.test(h));
+  const ix = { num: 0, S: col(/^S$/), N: col(/^(N|U)$/), NA: col(/^N\/A$/), txt: col(/verificar/i), rep: col(/^Reporte$/i), obs: col(/^Observaciones$/i) };
+  const items = rows.slice(1).map(tr => { const c = wCells(tr); return { tr, cells: c, num: wText(c[ix.num]).trim(), text: wText(c[ix.txt]).trim(), rep: wText(c[ix.rep]).trim() }; }).filter(it => it.num || it.text);
+  return { zip, doc, tables, find, title, kind, ix, items };
+}
+
+// marca un casillero: control de contenido de Word (dentro de la celda o envolviéndola) o, si la celda no tiene, una X
+function chkBox(tc, on) {
+  let cb = wEls(tc, 'checkbox', W14_NS)[0];
+  if (!cb && tc.parentNode && tc.parentNode.localName === 'sdtContent') cb = wEls(tc.parentNode.parentNode, 'checkbox', W14_NS)[0];
+  if (cb) {
+    const ck = wEls(cb, 'checked', W14_NS)[0]; if (ck) ck.setAttributeNS(W14_NS, 'w14:val', on ? '1' : '0');
+    const sdt = cb.parentNode.parentNode, t = wEls(sdt, 't')[0]; if (t) t.textContent = on ? '☒' : '☐';
+  } else if (on) chkCellText(tc, ['X'], { center: true });
+}
+// reemplaza el texto de una celda conservando el formato del primer párrafo y del primer texto
+function chkCellText(tc, lines, o = {}) {
+  const d = tc.ownerDocument, ps = wEls(tc, 'p').filter(p => wUp(p, 'tc') === tc);
+  const pPr = ps[0] && wEls(ps[0], 'pPr')[0], r0 = wEls(tc, 'r').find(r => wEls(r, 't').length), rPr = r0 && wEls(r0, 'rPr')[0];
+  ps.forEach(p => p.parentNode.removeChild(p));
+  for (const line of lines.length ? lines : ['']) {
+    const p = d.createElementNS(W_NS, 'w:p'); if (pPr) p.appendChild(pPr.cloneNode(true));
+    const r = d.createElementNS(W_NS, 'w:r'), rp = rPr ? rPr.cloneNode(true) : d.createElementNS(W_NS, 'w:rPr');
+    if (o.sz) { wEls(rp, 'sz').concat(wEls(rp, 'szCs')).forEach(e => rp.removeChild(e)); for (const k of ['w:sz', 'w:szCs']) { const z = d.createElementNS(W_NS, k); z.setAttributeNS(W_NS, 'w:val', String(o.sz)); rp.appendChild(z); } }
+    if (o.color) { wEls(rp, 'color').forEach(e => rp.removeChild(e)); const c = d.createElementNS(W_NS, 'w:color'); c.setAttributeNS(W_NS, 'w:val', o.color); rp.appendChild(c); }
+    r.appendChild(rp);
+    const t = d.createElementNS(W_NS, 'w:t'); t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); t.textContent = line; r.appendChild(t);
+    p.appendChild(r); tc.appendChild(p);
+  }
+}
+// "Etiqueta: valor" dentro de un párrafo: conserva la etiqueta y su formato, reemplaza el valor
+function chkParaValue(p, value) {
+  const runs = wEls(p, 'r').filter(r => wEls(r, 't').length); if (!runs.length) return;
+  const full = runs.map(r => wEls(r, 't').map(t => t.textContent).join('')).join(''), k = full.indexOf(':'); if (k < 0) return;
+  const d = p.ownerDocument, mk = (src, txt) => { const r = src.cloneNode(true); wEls(r, 't').forEach((t, i) => { if (i) t.parentNode.removeChild(t); else { t.textContent = txt; t.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve'); } }); return r; };
+  const lab = mk(runs[0], full.slice(0, k + 1)), val = mk(runs[runs.length - 1], ' ' + value);
+  [...p.childNodes].filter(n => n.localName === 'r' || n.localName === 'proofErr').forEach(n => p.removeChild(n));
+  p.appendChild(lab); p.appendChild(val);
+}
+
+// datos de la checklist de un resultado "Reporte vs carta"
+function chkSrc(r) {
+  const R = S.docs[r.left.side].data.reports.get(r.left.key), pg = getPage(r.img.side, r.img.num);
+  const chartFile = (pg && pg.fname) || (S.docs[r.img.side] && S.docs[r.img.side].names[0]) || 'carta.pdf';
+  const repPg = S.docs[r.left.side].data.pages[(R.pages[0] || 1) - 1];
+  return { R, chartFile, repFile: (repPg && repPg.fname) || (S.docs[r.left.side] && S.docs[r.left.side].names[0]) || '' };
+}
+const chkBase = f => String(f || '').replace(/\.pdf$/i, '');
+// nombre del archivo como el de la plantilla: <código de la carta>_LRC_Draft_<letra>_Cartografía (código = B20, C05, D12…)
+const chkFileName = (chartFile, draft) => { const b = chkBase(chartFile), m = b.match(/^([A-Z]\d{1,3})(?=[_\s-]|$)/); return `${m ? m[1] : b}_LRC_Draft_${(draft || 'A').trim() || 'A'}_Cartografía`.replace(/[\\/:*?"<>|]+/g, '-'); };
+
+async function chkModel(r) {
+  if (r.chk) return r.chk;
+  const tpl = chkStore.get(S.type); if (!tpl) return null;
+  const T = await chkOpen(tpl.b64), src = chkSrc(r);
+  const C = E.checklistFill(T.items.map(({ num, text, rep }) => ({ num, text, rep })), r.findings, src.R);
+  let cart = ''; try { cart = localStorage.getItem('cmp.cart') || ''; } catch { /* sin almacenamiento */ }
+  r.chk = { kind: T.kind, draft: 'A', cart, name: chkFileName(src.chartFile, 'A'), nameEdited: false, src, loose: C.loose,
+    items: C.items.map(it => ({ num: it.num, text: it.text, rep: it.rep, st: it.st, auto: it.st, obs: it.obs.join('\n'), acts: it.acts, fs: it.fs })) };
+  return r.chk;
+}
+
+// completa la plantilla con el estado actual (lo automático más lo que el revisor cambió en pantalla)
+async function chkFill(r) {
+  const M = r.chk, T = await chkOpen(chkStore.get(S.type).b64), d = new Date(), p2 = n => String(n).padStart(2, '0');
+  const today = `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`, who = $('who').value.trim(), R = M.src.R;
+  // encabezado: el valor va en la celda de abajo de cada rótulo, en la misma columna de la grilla
+  const rows = wRows(T.title), pos = tr => { let x = 0; return wCells(tr).map(c => { const o = { c, x }; x += wSpan(c); return o; }); };
+  const put = (re, val) => { for (let i = 0; i + 1 < rows.length; i++) { const hit = pos(rows[i]).find(o => re.test(wText(o.c).trim())); if (hit) { const v = pos(rows[i + 1]).find(o => o.x === hit.x); if (v) chkCellText(v.c, [val || '']); return; } } };
+  put(/^Identificaci[oó]n OACI/i, R.icao); put(/^Nombre del aer[oó]dromo/i, R.adName); put(/^Identificaci[oó]n del IFP/i, R.proc || R.procBase);
+  put(/^Cart[oó]grafo/i, M.cart); put(/^Revisor/i, who); put(/^Nombre del archivo PDF/i, chkBase(M.src.chartFile)); put(/^Versi[oó]n/i, 'Draft ' + M.draft);
+  // ítems
+  M.items.forEach((m, i) => {
+    const it = T.items[i]; if (!it) return;
+    for (const k of ['S', 'N', 'NA']) if (T.ix[k] >= 0) chkBox(it.cells[T.ix[k]], m.st === k);
+    if (T.ix.obs >= 0) chkCellText(it.cells[T.ix.obs], m.obs ? m.obs.split('\n') : [''], { sz: 14, color: m.st === 'N' ? 'B4003C' : null });
+  });
+  // ítems no satisfactorios: una fila por ítem marcado N (se agregan filas si faltan)
+  const nsT = T.find(/[IÍ]tems No Satisfactorios/i), bad = M.items.filter(m => m.st === 'N');
+  if (nsT) {
+    const rs = wRows(nsT), h = rs.findIndex(tr => /[IÍ]tem\s*#/i.test(wText(tr)));
+    const dup = new Set(M.items.map(m => m.num).filter((n, i, a) => a.indexOf(n) !== i));
+    bad.forEach((m, k) => {
+      let tr = rs[h + 1 + k];
+      if (!tr) { const last = rs[rs.length - 1]; tr = last.cloneNode(true); last.parentNode.insertBefore(tr, last.nextSibling); rs.push(tr); }
+      // la plantilla IAC repite números (10, 11, 12): la segunda aparición se marca "(2°)"
+      const c = wCells(tr), nth = M.items.slice(0, M.items.indexOf(m) + 1).filter(x => x.num === m.num).length;
+      chkCellText(c[0], [dup.has(m.num) && nth > 1 ? `${m.num} (${nth}°)` : m.num]);
+      chkCellText(c[1], m.acts.length ? m.acts : [m.obs.split('\n')[0] || 'Ver observaciones del ítem'], { sz: 16 });
+    });
+  }
+  // otras consideraciones
+  const oT = T.find(/Otras consideraciones/i);
+  if (oT) {
+    const tc = wCells(wRows(oT)[1] || wRows(oT)[0]).pop(), d0 = tc.ownerDocument, keep = wEls(tc, 'p').find(p => wPText(p).trim());
+    const lines = [`Checklist completada automáticamente por el comparador de cartas el ${today}: reporte «${M.src.repFile}» contra carta «${M.src.chartFile}».`,
+      `Los N° de las observaciones son los del registro de diferencias (PDF) de la misma comparación.`,
+      `Marcados automáticamente: S ${M.items.filter(m => m.auto === 'S').length}, N ${M.items.filter(m => m.auto === 'N').length}. Los ítems sin marca se controlan a ojo.`];
+    const lb = M.loose.filter(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO');
+    if (lb.length) lines.push('Diferencias sin ítem en la checklist: ' + lb.map(f => `N° ${f.n} ${f.ref} (${f.field})`).join('; ') + '.');
+    const pPr = keep && wEls(keep, 'pPr')[0];
+    for (const line of lines) {
+      const p = d0.createElementNS(W_NS, 'w:p'); if (pPr) p.appendChild(pPr.cloneNode(true));
+      const r0 = d0.createElementNS(W_NS, 'w:r'), rp = d0.createElementNS(W_NS, 'w:rPr'), sz = d0.createElementNS(W_NS, 'w:sz'), t = d0.createElementNS(W_NS, 'w:t');
+      sz.setAttributeNS(W_NS, 'w:val', '16'); rp.appendChild(sz); r0.appendChild(rp); t.textContent = line; r0.appendChild(t); p.appendChild(r0); tc.appendChild(p);
+    }
+  }
+  // cuadro de aprobación
+  for (const p of wEls(T.doc, 'p')) {
+    const t = wPText(p).trim();
+    if (/^DRAFT\s*:/i.test(t)) chkParaValue(p, M.draft);
+    else if (/^Fecha de revisi[oó]n\s*:/i.test(t)) chkParaValue(p, today);
+    else if (/^Archivo PDF\s*:/i.test(t)) chkParaValue(p, chkBase(M.src.chartFile));
+    else if (/^Estado\s*:/i.test(t)) chkParaValue(p, bad.length ? 'Nuevo draft' : ''); // sin N lo decide el revisor
+    else if (/^Revisor\s*:/i.test(t) && wUp(p, 'tbl') && !/Identificaci/.test(wText(wUp(p, 'tbl')))) chkParaValue(p, who);
+  }
+  T.zip.file('word/document.xml', new XMLSerializer().serializeToString(T.doc));
+  return T;
+}
+async function chkDocx(r) {
+  const T = await chkFill(r);
+  return T.zip.generateAsync({ type: 'blob', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+}
+
+// PDF con el mismo contenido que el Word: cada tabla de la plantilla con sus anchos, combinaciones y sombreados
+async function chkPdf(r) {
+  const T = await chkFill(r), { jsPDF } = window.jspdf, doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const PW = 210, PH = 297, M = 15, TOP = 30, BOT = 22, INK = [17, 25, 34];
+  // logo y pie de la plantilla (encabezado y pie "default" de la sección)
+  const rels = await T.zip.file('word/_rels/document.xml.rels').async('string'), relOf = (x, id) => (x.match(new RegExp(`Id="${id}"[^>]*Target="([^"]+)"`)) || x.match(new RegExp(`Target="([^"]+)"[^>]*Id="${id}"`)) || [])[1];
+  const sp = wEls(T.doc, 'sectPr').pop(), ref = tag => { const e = sp && wEls(sp, tag).find(x => x.getAttributeNS(W_NS, 'type') === 'default'); return e && e.getAttributeNS(R_NS, 'id'); };
+  let logo = null, foot = [];
+  const hName = ref('headerReference') && relOf(rels, ref('headerReference'));
+  if (hName) {
+    const hr = T.zip.file(`word/_rels/${hName}.rels`), hx = await T.zip.file('word/' + hName).async('string');
+    const emb = (hx.match(/r:embed="([^"]+)"/) || [])[1], img = emb && hr && relOf(await hr.async('string'), emb);
+    if (img) { const f = T.zip.file('word/' + img.replace(/^\.\//, '')); if (f) { const b = await f.async('base64'), el = new Image(); el.src = 'data:image/png;base64,' + b; await el.decode().catch(() => {}); if (el.naturalWidth) { const cv = document.createElement('canvas'); cv.width = el.naturalWidth; cv.height = el.naturalHeight; const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(el, 0, 0); logo = { src: cv.toDataURL('image/jpeg', 0.92), ar: el.naturalHeight / el.naturalWidth }; } } }
+  }
+  const fName = ref('footerReference') && relOf(rels, ref('footerReference'));
+  if (fName) { const fx = new DOMParser().parseFromString(await T.zip.file('word/' + fName).async('string'), 'application/xml'); foot = wEls(fx, 'p').map(wPText).map(s => s.trim()).filter(s => s && !/^\d+\s*\/\s*\d+$/.test(s)); }
+  const cellOf = tc => {
+    const txt = wText(tc).replace(/\n{3,}/g, '\n\n').trim(), shd = wEls(tc, 'shd')[0], fill = shd && shd.getAttributeNS(W_NS, 'fill');
+    const runs = wEls(tc, 'r').filter(x => wEls(x, 't').some(t => t.textContent.trim())), bold = runs.length && runs.every(x => wEls(x, 'b').some(b => b.getAttributeNS(W_NS, 'val') !== '0'));
+    const st = {}; if (fill && /^[0-9A-F]{6}$/i.test(fill) && fill.toUpperCase() !== 'FFFFFF') st.fillColor = [0, 2, 4].map(i => parseInt(fill.slice(i, i + 2), 16));
+    if (bold) st.fontStyle = 'bold'; if (wEls(tc, 'color').some(c => c.getAttributeNS(W_NS, 'val') === 'B4003C')) st.textColor = [180, 0, 60];
+    const box = /^[☐☒]$/.test(txt) ? txt : null;
+    return { content: box ? '' : pdfSafe(txt.replace(/☐/g, '[ ] ').replace(/☒/g, '[X] ')), colSpan: wSpan(tc), styles: st, box };
+  };
+  let y = TOP;
+  for (const t of T.tables) {
+    const grid = wEls(t, 'gridCol').filter(g => wUp(g, 'tbl') === t).map(g => (+g.getAttributeNS(W_NS, 'w') || 500) / 56.7);
+    const sc = Math.min(1, (PW - 2 * M) / grid.reduce((a, b) => a + b, 0)), cols = {}; grid.forEach((w, i) => { cols[i] = { cellWidth: w * sc }; });
+    let body = wRows(t).map(tr => wCells(tr).map(cellOf)).filter(row => row.length), head;
+    if (body.length > 1 && /verificar/i.test(body[0].map(c => c.content).join(' '))) { head = [body[0].map(c => ({ ...c, styles: { ...c.styles, fontStyle: 'bold' } }))]; body = body.slice(1); }
+    if (y > PH - BOT - 20) { doc.addPage(); y = TOP; }
+    doc.autoTable({ startY: y, margin: { left: M, right: M, top: TOP, bottom: BOT }, head, body, theme: 'grid', showHead: 'everyPage', headStyles: { fillColor: [219, 229, 241], textColor: INK, lineColor: [60, 60, 60], lineWidth: 0.15 }, columnStyles: cols, tableWidth: grid.reduce((a, b) => a + b, 0) * sc,
+      styles: { fontSize: 7.6, cellPadding: 1.2, textColor: INK, lineColor: [60, 60, 60], lineWidth: 0.15, valign: 'middle', overflow: 'linebreak' },
+      rowPageBreak: 'avoid',
+      didDrawCell: c => { const b = c.cell.raw && c.cell.raw.box; if (!b) return; const s = 3, x = c.cell.x + (c.cell.width - s) / 2, yy = c.cell.y + (c.cell.height - s) / 2; doc.setDrawColor(40); doc.setLineWidth(0.25); doc.rect(x, yy, s, s); if (b === '☒') { doc.line(x + 0.6, yy + 0.6, x + s - 0.6, yy + s - 0.6); doc.line(x + s - 0.6, yy + 0.6, x + 0.6, yy + s - 0.6); } } });
+    y = doc.lastAutoTable.finalY + 5;
+  }
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) {
+    doc.setPage(i);
+    if (logo) { const w = 70; doc.addImage(logo.src, 'JPEG', M, 8, w, w * logo.ar); doc.setDrawColor(170); doc.setLineWidth(0.2); doc.line(M, 10 + w * logo.ar + 3, PW - M, 10 + w * logo.ar + 3); }
+    doc.setFont('helvetica', 'italic'); doc.setFontSize(6.8); doc.setTextColor(70);
+    const leg = foot.filter(s => s.length > 30), code = foot.filter(s => s.length <= 30);
+    if (leg.length) doc.text(doc.splitTextToSize(pdfSafe(leg.join(' ')), PW - 2 * M - 20), M, PH - 15);
+    doc.setFont('helvetica', 'bold'); doc.text(`${i}/${n}`, PW - M, PH - 15, { align: 'right' });
+    doc.setFont('helvetica', 'normal'); if (code.length) doc.text(pdfSafe(code.join(' ')), PW - M, PH - 11, { align: 'right' });
+  }
+  return doc.output('blob');
+}
+
+// panel en pantalla: la checklist completada, editable antes de descargar
+const CHK_ST = [['S', 'S'], ['N', 'N'], ['NA', 'N/A']];
+async function renderChk() {
+  const box = $('chk'), r = S.results[S.cur];
+  if (!r || r.mode !== 'rc' || !CHK_KIND[S.type]) { box.hidden = true; box.innerHTML = ''; return; }
+  box.hidden = false;
+  const kind = CHK_KIND[S.type];
+  if (!chkStore.get(S.type)) {
+    box.innerHTML = `<div class="chkHead"><h3>Checklist de revisión cartográfica (${kind})</h3></div><p class="hint">Falta la plantilla de la checklist ${kind}. Cargá el Word genérico (.docx) una sola vez: queda guardado en este navegador.</p><label class="btn" style="display:inline-flex;align-items:center">Cargar plantilla ${kind} (.docx)<input type="file" accept=".docx" data-chktpl hidden></label>`;
+    return;
+  }
+  let M;
+  try { M = await chkModel(r); } catch (err) { box.innerHTML = `<p class="hint">No se pudo leer la plantilla ${kind}: ${esc(err.message || err)}. Cargala de nuevo desde «Opciones y tolerancias».</p>`; return; }
+  if (S.results[S.cur] !== r) return;
+  if (M.kind && M.kind !== kind) { box.innerHTML = `<p class="hint">La plantilla guardada para ${kind} es de ${esc(M.kind)}. Cargá la correcta desde «Opciones y tolerancias».</p>`; return; }
+  const nN = M.items.filter(m => m.st === 'N').length, nS = M.items.filter(m => m.st === 'S').length, nP = M.items.length - nN - nS - M.items.filter(m => m.st === 'NA').length;
+  box.innerHTML = `<div class="chkHead"><h3>Checklist de revisión cartográfica (${kind})</h3><p class="hint">${nN} no satisfactorios · ${nS} satisfactorios · <b>${nP} para completar a ojo</b>. Lo marcado salió de la comparación; podés cambiar cualquier marca u observación antes de descargar.</p></div>
+  <div class="chkMeta"><label>Draft <input id="chkDraft" value="${esc(M.draft)}" maxlength="3" size="3"></label><label>Cartógrafo <input id="chkCart" value="${esc(M.cart)}" placeholder="Nombre"></label><label class="grow">Nombre del archivo <input id="chkName" value="${esc(M.name)}"></label>
+  <div class="acts"><button type="button" class="btn pri" id="chkWord">Checklist Word</button><button type="button" class="btn" id="chkPdfB">Checklist PDF</button></div></div>
+  <div class="chkList">${M.items.map((m, i) => { const nth = M.items.slice(0, i + 1).filter(x => x.num === m.num).length; return `<div class="chkRow st${m.st || '0'}" data-i="${i}"><div class="chkN">${esc(m.num)}${nth > 1 ? `<small>${nth}°</small>` : ''}</div>
+    <div class="chkSt" role="radiogroup" aria-label="Ítem ${esc(m.num)}">${CHK_ST.map(([k, l]) => `<button type="button" data-st="${k}" aria-pressed="${m.st === k}">${l}</button>`).join('')}</div>
+    <div class="chkTxt">${esc(m.text).replace(/\n/g, '<br>')}${m.fs.length ? `<div class="chkFs">${m.fs.filter(f => f.status !== 'OK' && f.status !== 'ESPERADO').map(f => `<button type="button" class="${stCls(f.status)}" data-n="${f.n}" title="${esc(f.ref + ' · ' + f.field)}">N° ${f.n}</button>`).join('')}${m.fs.some(f => f.status === 'OK' || f.status === 'ESPERADO') ? `<span class="chkOk">${m.fs.filter(f => f.status === 'OK' || f.status === 'ESPERADO').length} OK</span>` : ''}</div>` : '<div class="chkMan">Control a ojo: la herramienta no lo verifica</div>'}</div>
+    <textarea aria-label="Observaciones del ítem ${esc(m.num)}" rows="${Math.min(9, Math.max(2, m.obs.split('\n').reduce((a, l) => a + Math.ceil((l.length + 1) / 58), 0)))}">${esc(m.obs)}</textarea></div>`; }).join('')}</div>`;
+}
+document.addEventListener('change', async e => {
+  if (!e.target.matches('[data-chktpl]')) return;
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const b64 = bytesToB64(new Uint8Array(await f.arrayBuffer())), T = await chkOpen(b64);
+    const type = Object.keys(CHK_KIND).find(k => CHK_KIND[k] === T.kind);
+    if (!type) throw new Error('no dice SID, STAR ni IAC en el título');
+    chkStore.set(type, { b64, name: f.name });
+    for (const r of S.results) if (r.chk && S.type === type) delete r.chk;
+    toast(`Plantilla ${T.kind} guardada: ${f.name}`); renderChkTpl(); if (S.results.length) renderChk();
+  } catch (err) { toast('No se pudo usar ' + f.name + ': ' + (err.message || err)); }
+  e.target.value = '';
+});
+function renderChkTpl() {
+  const el = $('chkTpls'); if (!el) return;
+  el.innerHTML = Object.entries(CHK_KIND).map(([k, l]) => { const t = chkStore.get(k); return `<span class="${t ? 'on' : ''}">${l}: ${t ? esc(t.name) : 'falta'}</span>`; }).join(' · ');
+}
+$('chk').addEventListener('click', async e => {
+  const r = S.results[S.cur], M = r && r.chk; if (!M) return;
+  const sb = e.target.closest('[data-st]');
+  if (sb) { const row = sb.closest('.chkRow'), m = M.items[+row.dataset.i]; m.st = m.st === sb.dataset.st ? '' : sb.dataset.st; row.className = `chkRow st${m.st || '0'}`; row.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', b.dataset.st === m.st)); return; }
+  const fb = e.target.closest('.chkFs [data-n]');
+  if (fb) { S.sel = +fb.dataset.n; const f = r.findings.find(x => x.n === S.sel); if (f) S.filt[f.status] = true; renderResults(); const row = document.querySelector(`tr[data-n="${S.sel}"]`); (row || $('view')).scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+  const dl = e.target.closest('#chkWord, #chkPdfB');
+  if (dl) {
+    const pdf = dl.id === 'chkPdfB', lab = dl.textContent; dl.disabled = true; dl.textContent = 'Generando…';
+    try { const blob = pdf ? await chkPdf(r) : await chkDocx(r); await saveFile(`${M.name}.${pdf ? 'pdf' : 'docx'}`, blob); }
+    catch (err) { console.error(err); toast('No se pudo generar la checklist: ' + (err.message || err)); }
+    dl.disabled = false; dl.textContent = lab;
+  }
+});
+$('chk').addEventListener('input', e => {
+  const r = S.results[S.cur], M = r && r.chk; if (!M) return;
+  const ta = e.target.closest('.chkRow textarea'); if (ta) { M.items[+ta.closest('.chkRow').dataset.i].obs = ta.value; return; }
+  if (e.target.id === 'chkDraft') { M.draft = e.target.value.trim() || 'A'; if (!M.nameEdited) { M.name = chkFileName(M.src.chartFile, M.draft); $('chkName').value = M.name; } }
+  if (e.target.id === 'chkCart') { M.cart = e.target.value; try { localStorage.setItem('cmp.cart', M.cart); } catch { /* sin almacenamiento */ } }
+  if (e.target.id === 'chkName') { M.name = e.target.value.trim() || chkFileName(M.src.chartFile, M.draft); M.nameEdited = true; }
+});
+renderChkTpl();
+
 $('dlPdf').addEventListener('click', async () => {
   if (!window.jspdf) { toast('No se pudo cargar el generador de PDF.'); return; }
   const btn = $('dlPdf'); btn.disabled = true; btn.textContent = 'Generando…';

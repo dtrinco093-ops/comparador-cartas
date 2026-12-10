@@ -8,7 +8,8 @@ const root = path.join(__dirname, '..');
 const shots = process.argv[2];
 
 (async () => {
-  const b = await chromium.launch();
+  // UTF-8: sin esto Chromium descarta los nombres de archivo con acentos (Cartografía) en contenedores con locale C
+  const b = await chromium.launch({ env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } });
   const p = await b.newPage({ viewport: { width: 1300, height: 1000 } });
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
@@ -20,6 +21,7 @@ const shots = process.argv[2];
     'pdf.js/3.11.174/pdf.worker.min.js': 'pdfjs-dist/build/pdf.worker.min.js',
     'jspdf/2.5.1/jspdf.umd.min.js': 'jspdf/dist/jspdf.umd.min.js',
     'jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js': 'jspdf-autotable/dist/jspdf.plugin.autotable.min.js',
+    'jszip/3.10.1/jszip.min.js': 'jszip/dist/jszip.min.js',
   };
   await p.route('https://cdnjs.cloudflare.com/**', route => {
     const k = Object.keys(LOCAL).find(x => route.request().url().endsWith(x));
@@ -106,6 +108,30 @@ const shots = process.argv[2];
     const dl2 = p.waitForEvent('download', { timeout: 60000 });
     await p.click('#dlPdf');
     console.log('PDF reporte vs carta:', (await dl2).suggestedFilename());
+    // Checklist de revisión (STAR): sin plantilla pide cargarla; con plantilla se completa y se descarga en Word y PDF
+    await p.waitForSelector('#chk:not([hidden])', { timeout: 30000 });
+    const tpl = path.join(root, 'web', 'assets', 'checklists', 'star.docx');
+    if (!(await p.$('#chk .chkRow'))) {
+      if (!(await p.textContent('#chk')).includes('Falta la plantilla')) throw new Error('sin plantilla, el panel de checklist tiene que pedirla');
+      if (require('fs').existsSync(tpl)) await p.setInputFiles('#chk [data-chktpl]', tpl);
+    }
+    if (require('fs').existsSync(tpl)) {
+      await p.waitForSelector('#chk .chkRow', { timeout: 30000 });
+      const marks = await p.$$eval('#chk .chkRow', rs => rs.map(r => r.className.replace('chkRow ', '')));
+      console.log('checklist:', marks.join(' '));
+      if (!marks.includes('stN') || !marks.includes('stS')) throw new Error('la checklist tendría que tener ítems N (diferencias) y S');
+      for (const id of ['#chkWord', '#chkPdfB']) {
+        const d = p.waitForEvent('download', { timeout: 60000 }); await p.click(id);
+        const f = await d, n = f.suggestedFilename();
+        console.log('checklist:', n);
+        if (!/^sadf-carta_LRC_Draft_A_Cartografía\.(docx|pdf)$/.test(n)) throw new Error('nombre de checklist inesperado: ' + n);
+        if (n.endsWith('.docx')) {
+          const JSZip = require('jszip'), z = await JSZip.loadAsync(require('fs').readFileSync(await f.path()));
+          const x = await z.file('word/document.xml').async('string');
+          if (!x.includes('☒') || !x.includes('SADF') || !x.includes('Nuevo draft')) throw new Error('el Word de la checklist no quedó completado');
+        }
+      }
+    } else console.log('(sin plantilla STAR en web/assets/checklists: se prueba solo el aviso)');
   } else console.log('(sin muestras SADF: se salta reporte vs carta)');
   console.log('errores de consola:', errs.length ? errs : 'ninguno');
   await b.close();

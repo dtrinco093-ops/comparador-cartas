@@ -102,6 +102,20 @@ Las hojas con tablas van **apaisadas** (A4 horizontal); la portada y las compara
 
 Los hallazgos sin celda (por ejemplo, un fijo que aparece en la carta y no en la tabla) se listan debajo de la imagen.
 
+## Checklist de revisión cartográfica (SID, STAR, IAC)
+
+Al comparar **Reporte vs carta** de una SID, STAR o IAC, debajo de los resultados aparece la checklist de revisión (LRC) completada a partir de la comparación:
+
+- Cada hallazgo va al ítem que le corresponde. El ítem se reconoce por su texto ("Elevación del AD.", "HLDG", "Cursos y distancias"…), así que no depende de la numeración del reporte, que cambia entre ILS, VOR y RNP. Los textos del reporte (texto de la STAR/SID, notas, frustrada) se ubican por el número de sección, que es el que figura en la columna "Reporte" de la plantilla.
+- **N** cuando el ítem tiene una diferencia o algo no encontrado. En Observaciones va el N° del hallazgo (el mismo del registro de diferencias en PDF), lo que dice el reporte y lo que dice la carta o la tabla. En "Ítems no satisfactorios" se agrega la acción correctiva.
+- **S** solo en los ítems que la herramienta controla completos (identificación OACI, elevación del AD, frecuencias, ubicación y valor de cotas, escala) y cuando todo coincide.
+- Los demás quedan **sin marca** para el control a ojo. Si hubo controles automáticos sin diferencias, la observación lo dice ("Sin diferencias en 27 controles automáticos; el resto del ítem se controla a ojo").
+- En pantalla se puede cambiar cualquier marca u observación antes de descargar. Tocar un N° lleva al hallazgo en la lista y en la carta.
+- Se descarga en **Word** (la plantilla original completada: casillas de Word marcadas, encabezado, cuadro de aprobación con fecha, draft y estado) y en **PDF** (el mismo contenido, con el logo y el pie de la plantilla).
+- Nombre del archivo: `<código de la carta>_LRC_Draft_<letra>_Cartografía`, con el código tomado del nombre del PDF de la carta (`B20_DF05__2600_CARTA_v10_PA.pdf` → `B20_LRC_Draft_A_Cartografía.docx`). La letra del draft y el nombre se pueden cambiar.
+
+Las plantillas **no están en el repositorio** (tienen logos institucionales). En la página pública se cargan una vez desde "Opciones y tolerancias" (o desde el aviso del panel) y quedan guardadas en ese navegador. En la versión interna se incluyen copiando los Word a `web/assets/checklists/sid.docx`, `star.docx` e `iac.docx` y corriendo `npm run build`.
+
 ## Reporte de diseño vs carta
 
 Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte tiene más datos que la carta; lo que va a la carta está en **azul o celeste**. El color se lee del PDF (el operador de relleno de cada texto), no de una imagen, así que es exacto. Las secciones se reconocen por el **título**, no por el número, porque la numeración cambia entre el reporte de SID, STAR y aproximación.

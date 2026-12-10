@@ -463,3 +463,37 @@ test('SANC: sin falsos avisos de márgenes; las hojas con sello SUSPENDIDA del A
   // SID del SUP: sin tramos inventados entre transiciones
   for (const k of ['SID RNP RWY 02', 'SID RNP RWY 20']) assert.deepStrictEqual(E.checkTable(sup.tables.get(k), { ...E.DEFAULTS, side: 'A' }).filter(f => f.status !== 'OK').map(f => f.ref), []);
 });
+
+test('checklist: cada hallazgo va a su ítem (por contenido o por número de sección) y solo se marca S lo que se controla completo', () => {
+  // ítems como los de la plantilla STAR (texto del ítem y columna "Reporte")
+  const items = [
+    { num: '1', text: 'ENCABEZADO:\n-Identificación del procedimiento', rep: '5' },
+    { num: '3', text: 'ENCABEZADO:\nIdentificación OACI.', rep: '7' },
+    { num: '4', text: 'ENCABEZADO:\nElevación del AD.', rep: '9' },
+    { num: '6', text: 'ENCABEZADO:\n-Notas del Aeródromo.', rep: '11' },
+    { num: '8', text: 'PLANTA:\n-Simbología y Nombre de los fijos o WPT.', rep: '-13\n-Aerochart' },
+    { num: '12', text: 'PLANTA:\nHLDG: simbología wpt', rep: '19' },
+    { num: '17', text: 'PLANTA:\nEscala.', rep: 'Draft' },
+    { num: '19', text: 'PLANTA:\nValor de la curva de nivel.', rep: 'BASE' }
+  ];
+  const R = { sections: [{ num: '7', title: 'ICAO Identifier' }, { num: '13', title: 'NAVAID, Fix and Waypoint Information' }] };
+  let n = 0; const f = o => ({ n: ++n, status: 'OK', kind: 'Reporte vs carta', expected: 'x', found: 'x', ...o });
+  const fs_ = [
+    f({ ref: 'Título', field: 'Indicador OACI' }),
+    f({ ref: 'Encabezado', field: 'AD ELEV', status: 'DIFERENCIA', expected: "10'", found: "12'" }),
+    f({ ref: '11. STAR text (If Required)', field: 'Texto' }),
+    f({ ref: 'LANDA', field: 'Coordenadas (tabla)', kind: 'Reporte vs tabla', status: 'DIFERENCIA' }),
+    f({ ref: 'SNT', field: 'Fijo en la carta' }),
+    f({ ref: 'Espera SNT', field: 'Rumbo magnético' }),
+    f({ ref: 'Escala', field: 'Escala gráfica vs grilla', status: 'REVISAR' }),
+    f({ ref: 'Margen', field: 'Fecha de diseño', status: 'DIFERENCIA' })
+  ];
+  const C = E.checklistFill(items, fs_, R), st = Object.fromEntries(C.items.map(i => [i.num, i.st]));
+  assert.deepStrictEqual(st, { 1: '', 3: 'S', 4: 'N', 6: '', 8: 'N', 12: '', 17: '', 19: '' });
+  assert.strictEqual(C.items.find(i => i.num === '6').fs.length, 1, 'el texto de la sección 11 va al ítem con "Reporte 11"');
+  assert.match(C.items.find(i => i.num === '8').obs[0], /tabla «/, 'la diferencia de coordenadas se atribuye a la tabla');
+  assert.match(C.items.find(i => i.num === '17').obs.join(' '), /Revisar a ojo: N° 7/);
+  assert.strictEqual(C.items.find(i => i.num === '19').fs.length, 0, 'lo que la herramienta no ve queda sin hallazgos');
+  assert.deepStrictEqual(C.loose.map(x => x.field), ['Fecha de diseño'], 'lo que no tiene ítem queda aparte');
+  assert.strictEqual(C.items.find(i => i.num === '4').acts.length, 1);
+});

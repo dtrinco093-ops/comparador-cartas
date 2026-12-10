@@ -2067,7 +2067,77 @@
   }
 
   const DEFAULTS = { tolDist: 0.06, tolCourse: 0.2, corridor: 30, holdRadius: 80, altRadius: 26, chartPosTol: 0.012 };
-  const API = { compareReportChart, compareReportTable, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+
+  /* ---------- Checklist de revisión cartográfica (LRC) ----------
+     La plantilla de la checklist (Word) la lee la página; acá se decide, para cada ítem, qué hallazgos de
+     "Reporte vs carta" le corresponden y cómo queda marcado. Ítem de la plantilla: { num, text, rep } con
+     text = "Ítem a verificar" y rep = columna "Reporte" (números de sección del reporte de diseño). */
+  // ubicación por el contenido del ítem (no depende de la numeración del reporte, que cambia entre ILS, VOR y RNP)
+  const CHK_RE = {
+    procId: /Identificaci[oó]n del procedimiento/i, adName: /Nombre del AD/i, icao: /Identificaci[oó]n OACI/i, adElev: /Elevaci[oó]n del AD/i,
+    comm: /FREQ/, rdhta: /Altitud de transici[oó]n/i, variation: /Declinaci[oó]n magn[eé]tica/i, fixes: /Nombre de los fijos/i,
+    thr: /Pista principal/i, msa: /MSA:\s*Radioayuda|Sector m[ií]nimo de altitud/i, obst: /Elevaciones y ubicaciones/i,
+    holding: /HLDG/, remarks: /m[aá]s elevad/i, legs: /Cursos y distancias/i, scale: /^\s*Escala\.?\s*$/im, grid: /Grilla/i,
+    notes: /Notas del Aer[oó]dromo|Texto descripci[oó]n/i, missed: /aproximaci[oó]n frustrada/i
+  };
+  // ítems que la herramienta controla completos: si todo coincide se marcan S; el resto queda para completar a ojo
+  const CHK_FULL = [CHK_RE.icao, CHK_RE.adElev, CHK_RE.obst, CHK_RE.scale, CHK_RE.comm];
+  // de qué parte del reporte (o de la carta) sale cada hallazgo
+  function chkSource(f) {
+    const r = String(f.ref || ''), d = String(f.field || '');
+    const m = r.match(/^(\d{1,2})[a-z]?\.\s/);
+    if (m) return { num: +m[1], keys: /Missed|frustrada/i.test(r) ? ['missed'] : ['notes'] };
+    if (/^(Carta del procedimiento|Procedimiento|Designadores)$/.test(d)) return { keys: ['procId'] };
+    if (d === 'Nombre del AD') return { keys: ['adName'] };
+    if (d === 'Indicador OACI') return { keys: ['icao'] };
+    if (d === 'AD ELEV') return { keys: ['adElev'] };
+    if (d === 'THR ELEV') return { keys: ['thr'] };
+    if (d === 'Altitud de transición') return { keys: ['rdhta', 'variation'] };
+    if (/^Variación magnética/.test(d)) return { keys: ['variation'] };
+    if (r === 'Comunicaciones') return { keys: ['comm'] };
+    if (r === 'MSA') return { keys: ['msa'] };
+    if (/^Espera\b/.test(r)) return { keys: ['holding'] };
+    if (d === 'Cota en la carta') return { keys: ['obst'] };
+    if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
+    if (/^(Fijo en la carta|Altitud mínima del fijo|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
+    if (/^Tramos?\b/.test(r)) return { keys: ['legs'] };
+    if (r === 'Escala') return { keys: ['scale'] };
+    if (r === 'Georreferencia') return { keys: ['grid'] };
+    return null;
+  }
+  const CHK_SECNUM = { procId: 'procId', adName: 'adName', icao: 'icao', adElev: 'adElev', comm: 'comm', rdhta: 'rdhta', variation: 'variation', fixes: 'fixes', thr: 'thr', msa: 'msa', obst: 'obst', holding: 'holding', remarks: 'remarks' };
+  const BAD = s => s === 'DIFERENCIA' || s === 'NO ENCONTRADO';
+  function checklistFill(items, findings, R) {
+    const nums = it => (String(it.rep || '').match(/\d{1,2}/g) || []).map(Number);
+    const byRe = re => items.findIndex(it => re.test(it.text));
+    const byNum = n => (n == null || isNaN(n) ? -1 : items.findIndex(it => nums(it).includes(n)));
+    const secNum = k => { const s = R && CHK_SECNUM[k] && R.sections.find(x => SEC[CHK_SECNUM[k]].test(x.title)); return s ? parseInt(s.num, 10) : null; };
+    const where = f => {
+      const src = chkSource(f); if (!src) return -1;
+      if (src.num != null) { const i = byNum(src.num); if (i >= 0) return i; }
+      for (const k of src.keys) { let i = byRe(CHK_RE[k]); if (i < 0) i = byNum(secNum(k)); if (i >= 0) return i; }
+      return -1;
+    };
+    const cut = (v, n = 70) => { const t = String(v == null ? '—' : v).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+    const out = items.map(it => ({ ...it, fs: [], st: '', obs: [], acts: [] })), loose = [];
+    for (const f of findings) { const i = where(f); (i >= 0 ? out[i].fs : loose).push(f); }
+    for (const it of out) {
+      const bad = it.fs.filter(f => BAD(f.status)), rev = it.fs.filter(f => f.status === 'REVISAR'), ok = it.fs.filter(f => f.status === 'OK' || f.status === 'ESPERADO');
+      const full = CHK_FULL.some(re => re.test(it.text));
+      it.st = bad.length ? 'N' : !rev.length && ok.length && full ? 'S' : '';
+      for (const f of bad) {
+        const fd = cut(f.found), where = f.kind === 'Reporte vs tabla' ? 'tabla' : 'carta';
+        it.obs.push(`N° ${f.n} · ${cut(f.ref, 40)} · ${f.field}: reporte «${cut(f.expected)}», ${where} ${/«/.test(fd) ? fd : '«' + fd + '»'}`);
+        it.acts.push(`${f.status === 'NO ENCONTRADO' ? 'Agregar' : 'Corregir'} ${cut(f.ref, 40)} (${f.field}) según el reporte: ${cut(f.expected, 90)} [N° ${f.n}]`);
+      }
+      if (rev.length) it.obs.push(`Revisar a ojo: N° ${rev.map(f => f.n).join(', ')}`);
+      if (ok.length) it.obs.push(`Sin diferencias en ${ok.length} ${ok.length === 1 ? 'control automático' : 'controles automáticos'}${full ? '' : '; el resto del ítem se controla a ojo'}`);
+      it.auto = it.fs.length > 0;
+    }
+    return { items: out, loose };
+  }
+
+  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

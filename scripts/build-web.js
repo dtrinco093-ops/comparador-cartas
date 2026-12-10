@@ -34,5 +34,9 @@ eana = eana.replace(/<link href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"/, 
 eana = swap(eana, '<title>Comparador de cartas AIP</title>', '<title>Comparador de cartas AIP · EANA</title>');
 eana = swap(eana, '</style>', tema + '\n</style>');
 eana = swap(eana, '<header class="band top">', `<div class="inst"><div class="wrap">${logo}<div class="area">Información aeronáutica<small>Herramienta interna de control · no aprueba datos</small></div></div></div>\n<header class="band top">`);
+// plantillas de checklist (Word) de uso interno: web/assets/checklists/{sid,star,iac}.docx
+const chkDir = path.join(web, 'assets', 'checklists'), tpls = {};
+for (const k of ['sid', 'star', 'iac']) { const f = path.join(chkDir, k + '.docx'); if (fs.existsSync(f)) tpls[k] = fs.readFileSync(f).toString('base64'); }
+eana = swap(eana, 'const CHK_EMBED = {}; /*@@CHK_EMBED@@*/', `const CHK_EMBED = ${JSON.stringify(tpls)}; /*@@CHK_EMBED@@*/`);
 fs.writeFileSync(path.join(web, 'eana.html'), eana);
-console.log('web/eana.html generado' + (logoFile ? ' con ' + path.basename(logoFile) : ' (sin logo: falta web/assets/logo-eana.svg)'));
+console.log('web/eana.html generado' + (logoFile ? ' con ' + path.basename(logoFile) : ' (sin logo: falta web/assets/logo-eana.svg)') + ' · checklists: ' + (Object.keys(tpls).join(', ') || 'ninguna'));
