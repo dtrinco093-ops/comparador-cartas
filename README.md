@@ -60,7 +60,7 @@ npm run test:web
 
 - `npm test`: regresión. Fija cómo se clasifica cada página, cuántas filas tiene cada tabla y qué hallazgos reales tienen que aparecer.
 - `npm run test:mutation`: **inyección de errores**. Altera un dato por vez (fijo, distancia, curso, coordenada, altitud, FL, velocidad, path terminator o frecuencia), vuelve a correr la comparación y mide qué porcentaje detecta. Falla si la detección total baja del 95 %.
-- `npm run test:web`: abre la página en Chromium, carga los dos PDF, corre el modo "Todo" y verifica que no haya errores. Si están las muestras SADF (`sadf-reporte.pdf`, `sadf-carta.pdf`, `sadf-texto.pdf`, `sadf-tabla.pdf`), también corre "Reporte vs carta" con tres PDF en el casillero B.
+- `npm run test:web`: abre la página en Chromium, carga los dos PDF, corre el modo "Todo" y verifica que no haya errores. Si están las muestras SADF (`sadf-reporte.pdf`, `sadf-carta.pdf`, `sadf-texto.pdf`, `sadf-tabla.pdf`), también corre "Reporte vs carta" con la carta en B, la hoja de texto en su casillero y la ARINC 424 en C, y verifica que ninguno pise la carta.
 
 ### Detección medida (AIP AMDT 1/2027 + SUP A107/2025, SASA; 1409 errores inyectados)
 
@@ -143,7 +143,7 @@ Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte
 | — (IAC) | Círculo de 10 NM | Rótulo «10 NM» + ARP o identificación de la radioayuda |
 | (tabla cargada con la carta) | Tabla de codificación | Coordenadas de cada fijo contra el reporte |
 
-**ARINC 424 cargada junto con la carta.** Los reportes no traen la codificación ("See Report ARINC 424"), y es la codificación la que define qué fijos llevan altitud o velocidad en la carta. En «Reporte vs carta» hay un tercer casillero, **C · ARINC 424 (opcional)**: la tabla se carga ahí, aparte, sin pisar la carta (el casillero B sigue aceptando carta + página de texto juntas). Si se carga la ARINC 424 del procedimiento:
+**ARINC 424 cargada junto con la carta.** Los reportes no traen la codificación ("See Report ARINC 424"), y es la codificación la que define qué fijos llevan altitud o velocidad en la carta. En «Reporte vs carta» hay dos casilleros más: **B · Hoja de texto (opcional)**, para la segunda hoja de la carta cuando viene en otro PDF, y **C · ARINC 424 (opcional)**, para la tabla. Cada uno se carga aparte y no pisa la carta. El casillero B sigue aceptando carta + hoja de texto juntas si vienen en un solo PDF o se eligen a la vez. En los otros modos esos dos casilleros no aparecen. Si se carga la ARINC 424 del procedimiento:
 
 - Fijo con restricción en la ARINC (`+4000`, `FL200`…): tiene que estar junto al fijo con ese valor (OK, Diferencia o No encontrado). La simbología "a / a o por encima / a o por debajo" se mira a ojo.
 - Fijo con `N/A`: no se controla altitud. Si la carta muestra una igual, sale Revisar ("la ARINC no restringe este fijo"); también si el reporte la marca en azul y la ARINC no la codifica.

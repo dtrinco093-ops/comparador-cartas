@@ -174,6 +174,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <button type="button" class="del" id="delA"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
             <div class="slot"><label class="drop" id="dropB"><strong id="labB">Archivo B</strong><span id="nameB">Arrastrá o elegí uno o varios PDF</span><input type="file" accept="application/pdf,.pdf" id="fileB" multiple></label>
               <button type="button" class="del" id="delB"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
+            <div class="slot" id="slotT" hidden><label class="drop" id="dropT"><strong id="labT">B · Hoja de texto (opcional)</strong><span id="nameT">Segunda hoja de la carta (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileT" multiple></label>
+              <button type="button" class="del" id="delT"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
             <div class="slot" id="slotC" hidden><label class="drop" id="dropC"><strong id="labC">C · ARINC 424 (opcional)</strong><span id="nameC">Tabla de codificación (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileC" multiple></label>
               <button type="button" class="del" id="delC"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
           </div>
@@ -2601,13 +2603,14 @@ function renderSeg() {
   $('modes').innerHTML = MODES.map(([k, l]) => `<button type="button" data-m="${k}" aria-pressed="${S.mode === k}" ${S.type === 'wac' && k !== 'cc' && k !== 'all' ? 'disabled' : ''}>${l}</button>`).join('');
   const th = { iac: 'Cartas de aproximación con su tabla de codificación (ARINC).', sid: 'SID con su tabla de codificación. Probado con las SID de SASA (AIP AMDT 1/2027 y SUP A107/2025).', star: 'STAR con su tabla de codificación. Probado con la STAR RNP RWY 02 de SASA (SUP A107/2025).', wac: 'Las WAC no tienen tabla de codificación: solo se comparan dos versiones de la carta (texto y gráfico).' };
   $('typeHint').textContent = th[S.type]; $('typeHint').className = 'hint';
-  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'El reporte de diseño (Instrument Procedure Report) contra la carta: título, AD ELEV, TA, variación, MSA, fijos y altitudes marcadas en azul, esperas, altitud máxima de cada tramo, cotas de obstáculos, textos y notas. Si cargás la página de texto junto con la carta y la ARINC 424 en su casillero, se controlan contra el reporte; la ARINC decide qué fijos llevan altitud y velocidad.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
+  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'El reporte de diseño (Instrument Procedure Report) contra la carta: título, AD ELEV, TA, variación, MSA, fijos y altitudes marcadas en azul, esperas, altitud máxima de cada tramo, cotas de obstáculos, textos y notas. Si la carta tiene una segunda hoja de texto, cargala en su casillero; la ARINC 424 va en el suyo. Las dos se controlan contra el reporte, y la ARINC decide qué fijos llevan altitud y velocidad.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
   $('modeHint').textContent = mh[S.mode];
   const LA = { all: 'Archivo A · referencia (cartas, tablas o reportes)', ct: 'Archivo A · carta (y tabla)', tt: 'Archivo A · tabla de referencia', cc: 'Archivo A · carta de referencia', rc: 'A · Reporte de diseño', rr: 'Archivo A · reporte de referencia' };
-  const LB = { all: 'Archivo B · a controlar (cartas, tablas o reportes)', ct: 'Archivo B · tabla (opcional)', tt: 'Archivo B · tabla a controlar', cc: 'Archivo B · carta a controlar', rc: 'B · Carta (+ texto)', rr: 'Archivo B · reporte a controlar' };
+  const LB = { all: 'Archivo B · a controlar (cartas, tablas o reportes)', ct: 'Archivo B · tabla (opcional)', tt: 'Archivo B · tabla a controlar', cc: 'Archivo B · carta a controlar', rc: 'B · Carta', rr: 'Archivo B · reporte a controlar' };
   $('labA').textContent = LA[S.mode]; $('labB').textContent = LB[S.mode];
   // casillero de la ARINC 424: solo en «Reporte vs carta»
-  $('slotC').hidden = S.mode !== 'rc'; $('slotC').parentElement.classList.toggle('three', S.mode === 'rc');
+  // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte vs carta» (quedan 2 × 2)
+  $('slotT').hidden = $('slotC').hidden = S.mode !== 'rc';
   drawProf();
 }
 $('types').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.type = b.dataset.t; if (S.type === 'wac') S.mode = 'cc'; reread(); });
@@ -2658,15 +2661,16 @@ async function loadFile(side, files) {
     $('name' + side).textContent = `${S.docs[side].name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart').length} cartas · ${D.tables.size} tablas${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}${nS ? ` · ${nS} ${nS === 1 ? 'hoja SUSPENDIDA' : 'hojas SUSPENDIDAS'} (no se ${nS === 1 ? 'compara' : 'comparan'})` : ''}`;
     $('drop' + side).classList.add('has');
     $('del' + side).classList.add('on'); $('del' + side).querySelector('span').textContent = docs.length > 1 ? `Eliminar los ${docs.length} archivos` : 'Eliminar archivo';
+    if (side === 'T') $('nameT').textContent = `${S.docs.T.name} · ${D.pages.length} ${D.pages.length === 1 ? 'hoja' : 'hojas'} de texto`;
     if (side === 'C' && !D.tables.size) $('nameC').textContent += ' · no se encontró una tabla de codificación en este PDF';
-    if (side !== 'C' && nR && S.mode !== 'rc' && S.mode !== 'rr' && S.mode !== 'all') { S.mode = side === 'B' && S.docs.A && S.docs.A.data.reports.size ? 'rr' : 'rc'; renderSeg(); }
+    if (side !== 'C' && side !== 'T' && nR && S.mode !== 'rc' && S.mode !== 'rr' && S.mode !== 'all') { S.mode = side === 'B' && S.docs.A && S.docs.A.data.reports.size ? 'rr' : 'rc'; renderSeg(); }
   }
   $('busy').classList.remove('on');
   buildPairs(); drawProf();
 }
 async function reread() {
   renderSeg();
-  for (const side of ['A', 'B', 'C']) {
+  for (const side of ['A', 'B', 'C', 'T']) {
     const d = S.docs[side]; if (!d) continue;
     const docs = []; for (let i = 0; i < d.pdfs.length; i++) docs.push({ pdf: d.pdfs[i], name: d.names[i], data: await E.readDocument(d.pdfs[i], S.type) });
     d.data = mergeDocs(docs);
@@ -2679,14 +2683,14 @@ function clearFile(side) {
   delete S.docs[side];
   for (const k of [...S.cache.keys()]) if (k.startsWith(side + ':')) S.cache.delete(k);
   $('file' + side).value = '';
-  $('name' + side).textContent = side === 'C' ? 'Tabla de codificación (PDF)' : 'Arrastrá o elegí uno o varios PDF';
+  $('name' + side).textContent = side === 'C' ? 'Tabla de codificación (PDF)' : side === 'T' ? 'Segunda hoja de la carta (PDF)' : 'Arrastrá o elegí uno o varios PDF';
   $('drop' + side).classList.remove('has'); $('del' + side).classList.remove('on');
   if (S.results.length) { S.results = []; S.sel = null; $('res').classList.remove('show'); }
   buildPairs(); drawProf();
   toast(`${had.pdfs.length > 1 ? 'Archivos eliminados' : 'Archivo eliminado'} del casillero ${side}: ${had.name}. Podés cargar otro.`);
   $('file' + side).focus();
 }
-for (const side of ['A', 'B', 'C']) {
+for (const side of ['A', 'B', 'C', 'T']) {
   const inp = $('file' + side), drop = $('drop' + side);
   $('del' + side).addEventListener('click', () => clearFile(side));
   inp.addEventListener('change', () => loadFile(side, inp.files));
@@ -2850,7 +2854,9 @@ $('go').addEventListener('click', async () => {
       if (mode === 'rc') {
         const R = S.docs[p.left.side].data.reports.get(p.left.key), sd = p.right.side, D = S.docs[sd].data, chart = getPage(sd, p.right.num);
         // la carta elegida + páginas de texto del mismo procedimiento + tablas del procedimiento, del mismo casillero
-        const pages = [chart].concat(D.pages.filter(x => x !== chart && (x.kind === 'other' || (x.kind === 'chart' && (!x.proc || same(baseProc(x.proc), R.procBase))))));
+        // hoja de texto en su propio PDF: se suma como página de texto (nunca como la carta a comparar)
+        const tx = S.docs.T ? S.docs.T.data.pages.filter(x => !['report', 'table', 'suspended'].includes(x.kind)).map(x => ({ ...x, kind: 'other' })) : [];
+        const pages = [chart].concat(D.pages.filter(x => x !== chart && (x.kind === 'other' || (x.kind === 'chart' && (!x.proc || same(baseProc(x.proc), R.procBase))))), tx);
         const ofProc = t => same(t.proc, R.proc) || same(baseProc(t.proc), R.procBase);
         // tablas del casillero de la carta y del casillero ARINC 424 (si la ARINC no nombra igual el procedimiento, se usa igual: se cargó para esto)
         const tc = S.docs.C ? [...S.docs.C.data.tables.values()] : [];
@@ -3524,7 +3530,7 @@ async function buildPdf() {
   doc.setTextColor(...INK);
   let y = 44;
   doc.setFontSize(9.5);
-  const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name], ['C (ARINC 424)', S.results.some(r => r.mode === 'rc') && S.docs.C && S.docs.C.name]].filter(f => f[1]);
+  const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name], ['B (hoja de texto)', S.results.some(r => r.mode === 'rc') && S.docs.T && S.docs.T.name], ['C (ARINC 424)', S.results.some(r => r.mode === 'rc') && S.docs.C && S.docs.C.name]].filter(f => f[1]);
   files.forEach(([k, n]) => { doc.text(pdfSafe(`Archivo ${k}: ${n}`), M, y); y += 5; });
   doc.text(pdfSafe(`Tolerancias: distancia ${opts().tolDist} NM · curso verdadero ${opts().tolCourse}°`), M, y); y += 5;
   if (suspended().length) { const l = doc.splitTextToSize(pdfSafe(`Hojas con sello SUSPENDIDA, no comparadas: ${suspTxt()}.`), PW - 2 * M); doc.text(l, M, y); y += l.length * 4.2; }
