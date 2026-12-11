@@ -106,6 +106,12 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 .note{display:block;color:var(--mute);font-size:13px;margin-top:2px}
 .chk{margin-top:18px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:14px 14px 4px}
 .chkHead h3{font-size:19px}.chkHead .hint{margin:6px 0 10px}
+.parked{margin:10px 0 0;padding:8px 10px;border-left:3px solid var(--line);font-size:13px}.lnk{font:inherit;color:inherit;text-decoration:underline;background:none;border:0;padding:0;cursor:pointer}
+.chkEnd{margin-top:18px;padding-top:6px;border-top:2px solid var(--ink)}.chkEnd h4{font:600 12px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;margin:14px 0 4px}
+.chkEnd textarea{font:13px/1.35 "IBM Plex Sans",sans-serif;width:100%;padding:6px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);resize:vertical}
+.chkNs{display:grid;grid-template-columns:34px minmax(0,1fr);gap:10px;padding:8px 0 10px 8px;border-bottom:1px solid var(--line);border-left:4px solid var(--diff)}.chkNsT{font-size:13px;color:var(--mute);margin-bottom:5px}
+.chkSug{display:flex;flex-direction:column;gap:4px;margin:4px 0 6px}.chkSug button{font:12.5px/1.35 "IBM Plex Sans",sans-serif;text-align:left;border:1px dashed var(--line);background:transparent;color:var(--ink);border-radius:4px;padding:4px 8px 4px 26px;cursor:pointer;position:relative}
+.chkSug button::before{content:"+";position:absolute;left:9px;top:3px;font-weight:700;color:var(--mute)}.chkSug button[aria-pressed=true]{border-style:solid;border-color:var(--ink);background:color-mix(in srgb,var(--ink) 7%,transparent)}.chkSug button[aria-pressed=true]::before{content:"✓";color:var(--ink);left:8px}
 .chkMeta{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;padding-bottom:12px;border-bottom:1px solid var(--line)}
 .chkMeta label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mute)}.chkMeta .grow{flex:1 1 260px}
 .chkMeta input{font:15px "IBM Plex Mono",monospace;padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
@@ -183,6 +189,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
             <div class="slot" id="slotC" hidden><label class="drop" id="dropC"><strong id="labC">C · ARINC 424 (opcional)</strong><span id="nameC">Tabla de codificación (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileC" multiple></label>
               <button type="button" class="del" id="delC"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
           </div>
+          <p class="hint parked" id="parked" hidden></p>
           <div class="busy" id="busy"><div class="spin"></div><span id="busyTxt">Leyendo PDF…</span></div>
         </div>
         <div class="step">
@@ -2716,7 +2723,7 @@ function renderSeg() {
   drawProf();
 }
 $('types').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.type = b.dataset.t; if (S.type === 'wac') S.mode = 'cc'; reread(); });
-$('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.mode = b.dataset.m; renderSeg(); buildPairs(); });
+$('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.mode = b.dataset.m; renderSeg(); distribute(); buildPairs(); drawProf(); });
 
 /* ---- carga de archivos ---- */
 /* Un casillero puede tener varios PDF (p.ej. carta + página de texto + tabla): se juntan sus páginas.
@@ -2740,12 +2747,69 @@ function mergeDocs(list) {
   });
   return { pages, tables, reports };
 }
+/* Los PDF cargados forman un solo conjunto (S.files). Cada uno se clasifica por lo que tiene adentro (reporte, carta,
+   carta con tabla, tabla ARINC, hoja de texto) y los casilleros se arman según el modo:
+   - «Reporte vs carta»: A = reporte, B = carta, B · hoja de texto, C = ARINC 424.
+   - «Carta vs tabla»: A = carta (y su hoja de texto), B = tabla. El reporte queda guardado sin usar.
+   - Modos de dos versiones (Todo, Tabla vs tabla, Carta vs carta, Reporte vs reporte): cada PDF va al casillero donde se soltó (A = referencia, B = a controlar).
+   Así, al pasar de un modo a otro, cada archivo va solo a su casillero y no hay que volver a cargarlo. */
+const ROLE_NAME = { report: 'reporte', chart: 'carta', mixed: 'carta con tabla', table: 'tabla ARINC 424', text: 'hoja de texto', other: 'PDF' };
+const ROLE_SLOTS = { rc: { report: 'A', chart: 'B', mixed: 'B', text: 'T', table: 'C' }, ct: { chart: 'A', mixed: 'A', text: 'A', table: 'B' } };
+const SLOT_NAME = { A: 'A', B: 'B', T: 'B · hoja de texto', C: 'C · ARINC 424' };
+S.files = [];
+function fileRole(d) {
+  if (d.reports.size) return 'report';
+  const real = d.pages.some(p => p.kind === 'chart' && !p.textSheet), tx = d.pages.some(p => p.kind === 'chart' && p.textSheet);
+  if (real) return d.tables.size ? 'mixed' : 'chart';
+  if (d.tables.size) return 'table';
+  return tx ? 'text' : 'other';
+}
+// casillero de un archivo en un modo (null: no se usa en ese modo)
+function slotOf(f, mode = S.mode) {
+  const m = ROLE_SLOTS[mode];
+  if (!m) return f.ver;
+  if (m[f.role]) return m[f.role];
+  if (f.role === 'other') return mode === 'rc' ? f.drop : ({ T: 'A', C: 'B' }[f.drop] || f.drop);
+  return null;
+}
+function slotText(side) {
+  const d = S.docs[side];
+  if (!d) return side === 'C' ? 'Tabla de codificación (PDF)' : side === 'T' ? 'Segunda hoja de la carta (PDF)' : 'Arrastrá o elegí uno o varios PDF';
+  const D = d.data, nR = D.reports.size, nS = D.pages.filter(p => p.kind === 'suspended').length;
+  if (side === 'T') return `${d.name} · ${D.pages.length} ${D.pages.length === 1 ? 'hoja' : 'hojas'} de texto`;
+  const nTx = D.pages.filter(p => p.kind === 'chart' && p.textSheet).length, nH = D.pages.filter(p => p.kind === 'chart' && !p.textSheet && p.orient === 'horizontal').length, nG = D.pages.filter(p => p.turn).length;
+  return `${d.name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart' && !p.textSheet).length} cartas${nTx ? ` · ${nTx} ${nTx === 1 ? 'hoja' : 'hojas'} de texto` : ''}${nH ? ` · ${nH} horizontal${nH === 1 ? '' : 'es'}` : ''}${nG ? ` · ${nG} ${nG === 1 ? 'girada' : 'giradas'} para leer` : ''} · ${D.tables.size} tablas${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}${nS ? ` · ${nS} ${nS === 1 ? 'hoja SUSPENDIDA' : 'hojas SUSPENDIDAS'} (no se ${nS === 1 ? 'compara' : 'comparan'})` : ''}${side === 'C' && !D.tables.size ? ' · no se encontró una tabla de codificación en este PDF' : ''}`;
+}
+// arma los casilleros con los archivos que corresponden al modo actual; devuelve true si cambió alguno
+function distribute() {
+  let changed = false;
+  for (const side of ['A', 'B', 'C', 'T']) {
+    const fs = S.files.filter(f => slotOf(f) === side), prev = S.docs[side];
+    const same = prev && prev.files && prev.files.length === fs.length && prev.files.every((f, i) => f === fs[i]);
+    if (!same) {
+      changed = changed || !!prev || fs.length > 0;
+      for (const k of [...S.cache.keys()]) if (k.startsWith(side + ':')) S.cache.delete(k);
+      if (fs.length) S.docs[side] = { files: fs, pdfs: fs.map(f => f.pdf), names: fs.map(f => f.name), data: mergeDocs(fs), name: fs.map(f => f.name).join(' + ') };
+      else delete S.docs[side];
+    }
+    $('name' + side).textContent = slotText(side);
+    $('drop' + side).classList.toggle('has', !!S.docs[side]); $('del' + side).classList.toggle('on', !!S.docs[side]);
+    if (S.docs[side]) $('del' + side).querySelector('span').textContent = S.docs[side].files.length > 1 ? `Eliminar los ${S.docs[side].files.length} archivos` : 'Eliminar archivo';
+    $('file' + side).value = '';
+  }
+  const idle = S.files.filter(f => !slotOf(f)), el = $('parked');
+  el.hidden = !idle.length;
+  el.innerHTML = idle.length ? `Cargado y sin usar en este modo: ${idle.map(f => `<b>${esc(f.name)}</b> (${ROLE_NAME[f.role]})`).join(', ')}. Vuelve solo a su casillero al cambiar de modo. <button type="button" class="lnk" id="parkedDel">Quitar</button>` : '';
+  // los resultados apuntan a casilleros y páginas: si cambió lo cargado, dejan de valer
+  if (changed && S.results.length) { S.results = []; S.sel = null; $('res').classList.remove('show'); }
+  return changed;
+}
 async function loadFile(side, files) {
   files = [...(files || [])].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
   if (!files.length) return;
   if (!window.pdfjsLib) { toast('No se pudo cargar el lector de PDF (pdf.js).'); return; }
   $('busy').classList.add('on');
-  const docs = [];
+  const add = [];
   for (const file of files) {
     $('busyTxt').textContent = 'Leyendo ' + file.name + '…';
     try {
@@ -2753,46 +2817,42 @@ async function loadFile(side, files) {
       const pdf = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
       const data = await E.readDocument(pdf, S.type);
       if (!data.pages.some(p => p.items.length > 20)) toast(file.name + ': el PDF no tiene texto legible (¿escaneado?). No se puede comparar automáticamente.');
-      docs.push({ pdf, data, name: file.name });
+      add.push({ pdf, data, name: file.name, role: fileRole(data), drop: side, ver: side === 'B' ? 'B' : 'A' });
     } catch (err) { toast('No se pudo leer ' + file.name + ': ' + (err && err.message || err)); }
   }
-  if (docs.length) {
-    S.docs[side] = { pdfs: docs.map(d => d.pdf), names: docs.map(d => d.name), data: mergeDocs(docs), name: docs.map(d => d.name).join(' + ') };
-    for (const k of [...S.cache.keys()]) if (k.startsWith(side + ':')) S.cache.delete(k);
-    const D = S.docs[side].data, nR = D.reports.size, nS = D.pages.filter(p => p.kind === 'suspended').length;
-    const nTx = D.pages.filter(p => p.kind === 'chart' && p.textSheet).length, nH = D.pages.filter(p => p.kind === 'chart' && !p.textSheet && p.orient === 'horizontal').length, nG = D.pages.filter(p => p.turn).length;
-    $('name' + side).textContent = `${S.docs[side].name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart' && !p.textSheet).length} cartas${nTx ? ` · ${nTx} ${nTx === 1 ? 'hoja' : 'hojas'} de texto` : ''}${nH ? ` · ${nH} horizontal${nH === 1 ? '' : 'es'}` : ''}${nG ? ` · ${nG} ${nG === 1 ? 'girada' : 'giradas'} para leer` : ''} · ${D.tables.size} tablas${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}${nS ? ` · ${nS} ${nS === 1 ? 'hoja SUSPENDIDA' : 'hojas SUSPENDIDAS'} (no se ${nS === 1 ? 'compara' : 'comparan'})` : ''}`;
-    $('drop' + side).classList.add('has');
-    $('del' + side).classList.add('on'); $('del' + side).querySelector('span').textContent = docs.length > 1 ? `Eliminar los ${docs.length} archivos` : 'Eliminar archivo';
-    if (side === 'T') $('nameT').textContent = `${S.docs.T.name} · ${D.pages.length} ${D.pages.length === 1 ? 'hoja' : 'hojas'} de texto`;
-    if (side === 'C' && !D.tables.size) $('nameC').textContent += ' · no se encontró una tabla de codificación en este PDF';
-    if (side !== 'C' && side !== 'T' && nR && S.mode !== 'rc' && S.mode !== 'rr' && S.mode !== 'all') { S.mode = side === 'B' && S.docs.A && S.docs.A.data.reports.size ? 'rr' : 'rc'; renderSeg(); }
+  if (add.length) {
+    // un reporte cambia el modo si el actual no usa reportes; dos reportes (A y B) son «Reporte vs reporte»
+    const rep = add.some(f => f.role === 'report'), repA = S.files.some(f => f.role === 'report' && f.ver === 'A');
+    if (rep && side === 'B' && repA && S.mode !== 'rr' && S.mode !== 'all') S.mode = 'rr';
+    else if (rep && !['rc', 'rr', 'all'].includes(S.mode)) S.mode = 'rc';
+    // en los modos de un solo procedimiento (reporte, carta, tabla) todo es la misma versión
+    if (ROLE_SLOTS[S.mode]) for (const f of add) f.ver = 'A';
+    // lo nuevo reemplaza a lo que estaba en el mismo casillero (o, si no se usa en este modo, al archivo del mismo tipo)
+    const key = f => slotOf(f) || 'sin:' + f.role, keys = new Set(add.map(key));
+    S.files = S.files.filter(f => !keys.has(key(f))).concat(add);
+    renderSeg(); distribute();
+    const moved = add.filter(f => slotOf(f) && slotOf(f) !== side);
+    if (moved.length) toast(moved.map(f => `${f.name} (${ROLE_NAME[f.role]}) → casillero ${SLOT_NAME[slotOf(f)]}`).join(' · '));
   }
   $('busy').classList.remove('on');
   buildPairs(); drawProf();
 }
 async function reread() {
   renderSeg();
-  for (const side of ['A', 'B', 'C', 'T']) {
-    const d = S.docs[side]; if (!d) continue;
-    const docs = []; for (let i = 0; i < d.pdfs.length; i++) docs.push({ pdf: d.pdfs[i], name: d.names[i], data: await E.readDocument(d.pdfs[i], S.type) });
-    d.data = mergeDocs(docs);
-  }
-  buildPairs();
+  for (const f of S.files) { f.data = await E.readDocument(f.pdf, S.type); f.role = fileRole(f.data); }
+  for (const side of ['A', 'B', 'C', 'T']) delete S.docs[side];
+  distribute(); buildPairs();
 }
 // Quita lo cargado en un casillero para poder cargar otro. Los resultados se borran porque dependen de ese archivo.
 function clearFile(side) {
   const had = S.docs[side]; if (!had) return;
-  delete S.docs[side];
-  for (const k of [...S.cache.keys()]) if (k.startsWith(side + ':')) S.cache.delete(k);
-  $('file' + side).value = '';
-  $('name' + side).textContent = side === 'C' ? 'Tabla de codificación (PDF)' : side === 'T' ? 'Segunda hoja de la carta (PDF)' : 'Arrastrá o elegí uno o varios PDF';
-  $('drop' + side).classList.remove('has'); $('del' + side).classList.remove('on');
-  if (S.results.length) { S.results = []; S.sel = null; $('res').classList.remove('show'); }
+  S.files = S.files.filter(f => !had.files.includes(f));
+  distribute();
   buildPairs(); drawProf();
   toast(`${had.pdfs.length > 1 ? 'Archivos eliminados' : 'Archivo eliminado'} del casillero ${side}: ${had.name}. Podés cargar otro.`);
   $('file' + side).focus();
 }
+document.addEventListener('click', e => { if (!e.target.closest('#parkedDel')) return; S.files = S.files.filter(f => slotOf(f)); distribute(); buildPairs(); drawProf(); });
 for (const side of ['A', 'B', 'C', 'T']) {
   const inp = $('file' + side), drop = $('drop' + side);
   $('del' + side).addEventListener('click', () => clearFile(side));
@@ -2824,8 +2884,8 @@ function listTables(sides) { const o = []; for (const s of sides) if (S.docs[s])
 function buildPairs() {
   const P = [];
   if (S.mode === 'ct') {
-    const tabs = listTables(['A', 'B']);
-    for (const c of listCharts(['A', 'B'])) {
+    const tabs = listTables(['A', 'B']), cs = listCharts(['A', 'B']), real = cs.filter(c => !c.text);
+    for (const c of real.length ? real : cs) {
       const t = tabs.find(t => t.proc === c.proc && t.side === c.side) || tabs.find(t => t.proc === c.proc);
       P.push({ on: !!t, left: c, opts: tabs, right: t || null });
     }
@@ -3395,15 +3455,51 @@ async function chkModel(r, which = chkWhich) {
   const C = E.checklistFill(auto.map(({ num, text, rep }) => ({ num, text, rep })), r.findings, src.R, { vi: T.vi });
   let k = 0;
   const items = T.items.map(it => {
-    if (!it.auto) return { num: it.num, sec: it.sec, text: it.text, rep: '', st: '', auto: '', obs: '', acts: [], fs: [], man: true };
+    if (!it.auto) return { num: it.num, sec: it.sec, text: it.text, rep: '', st: '', auto: '', obs: '', acts: [], fs: [], man: true, ns: '' };
     const c = C.items[k++];
-    return { num: c.num, sec: it.sec, text: c.text, rep: c.rep, st: c.st, auto: c.st, obs: c.obs.join('\n'), acts: c.acts, fs: c.fs };
+    return { num: c.num, sec: it.sec, text: c.text, rep: c.rep, st: c.st, auto: c.st, obs: c.obs.join('\n'), acts: c.acts, fs: c.fs, ns: '' };
   });
-  const M = { kind: T.kind, vi: T.vi, which, type: S.type, draft: 'A', name: chkFileName(src.chartFile, 'A', T.vi && S.type), nameEdited: false, src, loose: C.loose, items };
+  const M = { kind: T.kind, vi: T.vi, which, type: S.type, draft: 'A', other: '', name: chkFileName(src.chartFile, 'A', T.vi && S.type), nameEdited: false, src, loose: C.loose, items };
   if (T.vi) Object.assign(M, { des: src.R.designer || '', ver: src.R.verifier || $('who').value.trim() || chkMem('cmp.ver'), aixm: '' });
   else M.cart = chkMem('cmp.cart');
   r.chks[which] = M;
   return M;
+}
+
+// sugerencias para «Otras consideraciones»: el usuario elige cuáles van (antes se escribían solas)
+function chkOtherSug(M) {
+  const d = new Date(), p2 = n => String(n).padStart(2, '0'), today = `${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()}`;
+  const arinc = M.src.arincFile ? ` y ARINC 424 «${M.src.arincFile}»` : '';
+  const out = M.vi ? [`Apartado 2 (Reporte y ARINC 424) completado automáticamente por el comparador de cartas el ${today}: reporte «${M.src.repFile}» contra carta «${M.src.chartFile}»${arinc}.`,
+    `La herramienta solo compara el reporte con la carta${M.src.arincFile ? ' y la ARINC 424' : ''}: marca U donde hay diferencias y N/A en los ítems sin uso de la plantilla. Los S, y los apartados 1 y 3, los marca el verificador.`,
+    `Los N° de las observaciones son los del registro de diferencias (PDF) de la misma comparación.`]
+    : [`Checklist completada automáticamente por el comparador de cartas el ${today}: reporte «${M.src.repFile}» contra carta «${M.src.chartFile}»${arinc}.`,
+    `Los N° de las observaciones son los del registro de diferencias (PDF) de la misma comparación.`];
+  const lb = M.loose.filter(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO');
+  if (lb.length) out.push('Diferencias sin ítem en la checklist: ' + lb.map(f => `N° ${f.n} ${f.ref} (${f.field})`).join('; ') + '.');
+  for (const f of lb) out.push(`N° ${f.n} · ${f.ref} · ${f.field}: esperado ${f.expected}, encontrado ${f.found}.`);
+  return out;
+}
+// sugerencias para la corrección de un ítem no satisfactorio: lo que pide corregir y sus observaciones
+const chkNsSug = m => [...new Set([...(m.acts || []), ...(m.obs || '').split('\n')].map(l => l.trim()).filter(l => l && !/^Sin diferencias en \d/.test(l)))];
+const chkHasLine = (txt, l) => (txt || '').split('\n').some(x => x.trim() === l);
+const chkToggleLine = (txt, l) => chkHasLine(txt, l) ? (txt || '').split('\n').filter(x => x.trim() !== l).join('\n') : ((txt || '').trim() ? txt.replace(/\s+$/, '') + '\n' : '') + l;
+const chkTaRows = t => Math.min(9, Math.max(2, (t || '').split('\n').reduce((a, l) => a + Math.ceil((l.length + 1) / 70), 0)));
+function chkSugHtml(list, txt, key) {
+  return list.length ? `<div class="chkSug">${list.map((l, k) => `<button type="button" data-sug="${key}:${k}" aria-pressed="${chkHasLine(txt, l)}" title="${chkHasLine(txt, l) ? 'Quitar' : 'Agregar'}">${esc(l)}</button>`).join('')}</div>` : '';
+}
+// sección de abajo de los ítems: la arma el usuario
+function renderChkEnd(M) {
+  const el = $('chkEnd'); if (!el) return;
+  const U = M.vi ? 'U' : 'N', bad = M.items.map((m, i) => ({ m, i })).filter(x => x.m.st === 'N');
+  M._sug = { o: chkOtherSug(M) }; bad.forEach(({ m, i }) => { M._sug[i] = chkNsSug(m); });
+  el.innerHTML = `<h4>Ítems no satisfactorios</h4>
+  <p class="hint">${bad.length ? `Una fila por ítem marcado ${U}. Escribí la corrección requerida; las sugerencias salen de las observaciones del ítem: tocá una para agregarla o quitarla.` : `Ningún ítem marcado ${U}: la tabla sale vacía.`}</p>
+  ${bad.map(({ m, i }) => `<div class="chkNs" data-i="${i}"><div class="chkN">${esc(m.num || '·')}</div><div><div class="chkNsT">${esc(m.text.length > 110 ? m.text.slice(0, 110) + '…' : m.text)}</div>${chkSugHtml(M._sug[i], m.ns, i)}<textarea data-ns="${i}" rows="${chkTaRows(m.ns)}" placeholder="Corrección requerida (la plantilla pide informarla)" aria-label="Corrección requerida del ítem ${esc(m.num || '')}">${esc(m.ns || '')}</textarea></div></div>`).join('')}
+  <h4>Otras consideraciones / comentarios</h4>
+  <p class="hint">Sale en el Word tal cual lo escribas. Sugerencias de la comparación (tocá para agregar o quitar):</p>
+  ${chkSugHtml(M._sug.o, M.other, 'o')}
+  <textarea id="chkOther" rows="${Math.max(3, chkTaRows(M.other))}" placeholder="Comentarios (opcional)" aria-label="Otras consideraciones / comentarios">${esc(M.other || '')}</textarea>`;
 }
 
 // completa la plantilla con el estado actual (lo automático más lo que el revisor cambió en pantalla)
@@ -3434,23 +3530,14 @@ async function chkFill(r, which = chkWhich) {
       // la plantilla IAC repite números (10, 11, 12): la segunda aparición se marca "(2°)"
       const c = wCells(tr), nth = M.items.slice(0, M.items.indexOf(m) + 1).filter(x => x.num === m.num).length;
       chkCellText(c[0], [!m.num ? m.text.slice(0, 40) + (m.text.length > 40 ? '…' : '') : dup.has(m.num) && nth > 1 ? `${m.num} (${nth}°)` : m.num]);
-      chkCellText(c[1], m.acts.length ? m.acts : [m.obs.split('\n')[0] || 'Ver observaciones del ítem'], { sz: 16 });
+      chkCellText(c[1], (m.ns || '').split('\n').filter(l => l.trim()), { sz: 16 });
     });
   }
   // otras consideraciones
   const oT = T.find(/Otras consideraciones/i);
   if (oT) {
     const tc = wCells(wRows(oT)[1] || wRows(oT)[0]).pop(), d0 = tc.ownerDocument, keep = wEls(tc, 'p').find(p => wPText(p).trim());
-    const arinc = M.src.arincFile ? ` y ARINC 424 «${M.src.arincFile}»` : '';
-    const lines = M.vi ? [`Apartado 2 (Reporte y ARINC 424) completado automáticamente por el comparador de cartas el ${today}: reporte «${M.src.repFile}» contra carta «${M.src.chartFile}»${arinc}.`,
-      `La herramienta solo compara el reporte con la carta${M.src.arincFile ? ' y la ARINC 424' : ''}: marca U donde hay diferencias y N/A en los ítems sin uso de la plantilla. Los S, y los apartados 1 y 3, los marca el verificador.`,
-      `Los N° de las observaciones son los del registro de diferencias (PDF) de la misma comparación.`,
-      `Marcados automáticamente: U ${M.items.filter(m => m.auto === 'N').length}, N/A ${M.items.filter(m => m.auto === 'NA').length}.`]
-      : [`Checklist completada automáticamente por el comparador de cartas el ${today}: reporte «${M.src.repFile}» contra carta «${M.src.chartFile}»${arinc}.`,
-      `Los N° de las observaciones son los del registro de diferencias (PDF) de la misma comparación.`,
-      `Marcados automáticamente: S ${M.items.filter(m => m.auto === 'S').length}, N ${M.items.filter(m => m.auto === 'N').length}. Los ítems sin marca se controlan a ojo.`];
-    const lb = M.loose.filter(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO');
-    if (lb.length) lines.push('Diferencias sin ítem en la checklist: ' + lb.map(f => `N° ${f.n} ${f.ref} (${f.field})`).join('; ') + '.');
+    const lines = (M.other || '').split('\n').filter(l => l.trim());
     const pPr = keep && wEls(keep, 'pPr')[0];
     for (const line of lines) {
       const p = d0.createElementNS(W_NS, 'w:p'); if (pPr) p.appendChild(pPr.cloneNode(true));
@@ -3580,7 +3667,8 @@ async function renderChk() {
     <div class="chkSt" role="radiogroup" aria-label="Ítem ${esc(m.num || m.text.slice(0, 30))}">${CHK_ST.map(([k, l]) => `<button type="button" data-st="${k}" aria-pressed="${m.st === k}">${k === 'N' ? U : l}</button>`).join('')}</div>
     <div class="chkTxt">${esc(m.text).replace(/\n/g, '<br>')}${info}</div>
     <textarea aria-label="Observaciones del ítem ${esc(m.num || m.text.slice(0, 30))}" rows="${Math.min(9, Math.max(2, m.obs.split('\n').reduce((a, l) => a + Math.ceil((l.length + 1) / 58), 0)))}">${esc(m.obs)}</textarea></div>`;
-  }).join('')}</div>`;
+  }).join('')}</div><div class="chkEnd" id="chkEnd"></div>`;
+  renderChkEnd(M);
 }
 document.addEventListener('change', async e => {
   if (!e.target.matches('[data-chktpl]')) return;
@@ -3617,8 +3705,14 @@ $('chk').addEventListener('click', async e => {
   if (tb) { chkWhich = tb.dataset.chkw; try { localStorage.setItem('cmp.chkWhich', chkWhich); } catch { /* sin almacenamiento */ } renderChk(); return; }
   const r = S.results[S.cur], M = r && r.chks && r.chks[chkWhich]; if (!M) return;
   const sb = e.target.closest('[data-st]');
-  if (sb) { const row = sb.closest('.chkRow'), m = M.items[+row.dataset.i]; m.st = m.st === sb.dataset.st ? '' : sb.dataset.st; row.className = `chkRow st${m.st || '0'}`; row.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', b.dataset.st === m.st)); return; }
+  if (sb) { const row = sb.closest('.chkRow'), m = M.items[+row.dataset.i]; m.st = m.st === sb.dataset.st ? '' : sb.dataset.st; row.className = `chkRow st${m.st || '0'}`; row.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', b.dataset.st === m.st)); renderChkEnd(M); return; }
   if (e.target.closest('#chkAllS')) { for (const m of M.items) if (!m.man && !m.st && chkOkOnly(m)) m.st = 'S'; renderChk(); return; }
+  const sg = e.target.closest('[data-sug]');
+  if (sg) {
+    const [key, k] = sg.dataset.sug.split(':'), line = M._sug[key][+k];
+    if (key === 'o') M.other = chkToggleLine(M.other, line); else { const m = M.items[+key]; m.ns = chkToggleLine(m.ns, line); }
+    renderChkEnd(M); return;
+  }
   const fb = e.target.closest('.chkFs [data-n]');
   if (fb) { S.sel = +fb.dataset.n; const f = r.findings.find(x => x.n === S.sel); if (f) S.filt[f.status] = true; renderResults(); const row = document.querySelector(`tr[data-n="${S.sel}"]`); (row || $('view')).scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
   const dl = e.target.closest('#chkWord, #chkPdfB');
@@ -3632,6 +3726,10 @@ $('chk').addEventListener('click', async e => {
 $('chk').addEventListener('input', e => {
   const r = S.results[S.cur], M = r && r.chks && r.chks[chkWhich]; if (!M) return;
   const ta = e.target.closest('.chkRow textarea'); if (ta) { M.items[+ta.closest('.chkRow').dataset.i].obs = ta.value; return; }
+  // las sugerencias quedan marcadas según lo que haya en el texto, también si se escribe a mano
+  const sync = (txt, key) => $('chkEnd').querySelectorAll(`[data-sug^="${key}:"]`).forEach(b => b.setAttribute('aria-pressed', chkHasLine(txt, M._sug[key][+b.dataset.sug.split(':')[1]])));
+  if (e.target.dataset.ns != null) { const m = M.items[+e.target.dataset.ns]; m.ns = e.target.value; sync(m.ns, e.target.dataset.ns); return; }
+  if (e.target.id === 'chkOther') { M.other = e.target.value; sync(M.other, 'o'); return; }
   const fname = () => chkFileName(M.src.chartFile, M.draft, M.vi && M.type);
   if (e.target.id === 'chkDraft') { M.draft = e.target.value.trim() || 'A'; if (!M.nameEdited) { M.name = fname(); $('chkName').value = M.name; } }
   if (e.target.id === 'chkCart') { M.cart = e.target.value; try { localStorage.setItem('cmp.cart', M.cart); } catch { /* sin almacenamiento */ } }

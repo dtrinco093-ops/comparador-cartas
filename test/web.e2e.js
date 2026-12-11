@@ -110,6 +110,28 @@ const shots = process.argv[2];
     await p.waitForFunction(() => /1 tablas/.test(document.querySelector('#nameC').textContent), null, { timeout: 60000 });
     if (!(await p.textContent('#nameB')).includes('sadf-carta')) throw new Error('cargar la hoja de texto o la ARINC borró la carta');
     console.log(await p.textContent('#nameC'));
+    // al pasar a «Carta vs tabla» cada archivo va solo a su casillero: A = carta, B = ARINC; el reporte queda guardado sin usar
+    await p.click('#modes button[data-m=ct]');
+    const slots = async () => Object.fromEntries(await Promise.all(['A', 'B', 'C', 'T'].map(async k => [k, (await p.textContent('#name' + k)).split(' · ')[0]])));
+    let sl = await slots();
+    console.log('carta vs tabla:', JSON.stringify(sl), '|', await p.textContent('#parked'));
+    if (!/sadf-carta\.pdf \+ sadf-texto\.pdf|sadf-carta\.pdf/.test(sl.A) || sl.B !== 'sadf-tabla.pdf') throw new Error('«Carta vs tabla» no ubicó la carta en A y la ARINC en B');
+    if (!(await p.textContent('#parked')).includes('sadf-reporte.pdf')) throw new Error('el reporte tendría que quedar guardado sin usar');
+    if (!(await p.$$eval('#pairs input:checked', x => x.length)) || await p.isDisabled('#go') || !(await p.textContent('#pairs')).includes('· B pág.')) throw new Error('«Carta vs tabla» no emparejó la carta con la ARINC');
+    await p.click('#go');
+    await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
+    if (!/Carta vs tabla|hallazgo/i.test(await p.textContent('#res'))) throw new Error('«Carta vs tabla» no corrió con los archivos reubicados');
+    console.log('carta vs tabla con los archivos reubicados:', await p.textContent('#resTitle'));
+    // y al volver a «Reporte vs carta» todo vuelve a su lugar
+    await p.click('#modes button[data-m=rc]');
+    sl = await slots();
+    if (sl.A !== 'sadf-reporte.pdf' || sl.B !== 'sadf-carta.pdf' || sl.T !== 'sadf-texto.pdf' || sl.C !== 'sadf-tabla.pdf' || await p.isVisible('#parked')) throw new Error('al volver a «Reporte vs carta» los archivos no volvieron a su casillero: ' + JSON.stringify(sl));
+    // una carta soltada por error en el casillero del reporte va sola al de la carta
+    await p.click('#delB');
+    await p.setInputFiles('#fileA', sadf[1]);
+    await p.waitForFunction(() => document.querySelector('#nameB').textContent.includes('sadf-carta'), null, { timeout: 60000 });
+    if (!(await p.textContent('#nameA')).includes('sadf-reporte')) throw new Error('la carta soltada en A pisó el reporte');
+    console.log('casilleros por tipo de archivo: ok');
     await p.click('#go');
     await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
     console.log(await p.textContent('#resTitle'));
@@ -150,6 +172,28 @@ const shots = process.argv[2];
         if (!(await z.file('word/document.xml').async('string')).includes('Observación del revisor de prueba')) throw new Error('el Word no tomó lo que cambió el revisor');
       }
       if (await p.$('#chkOpt [data-chktpl]')) throw new Error('con las plantillas incluidas no tiene que pedir cargarlas');
+      // la sección de abajo (ítems no satisfactorios y otras consideraciones) la arma el usuario: arranca vacía, con sugerencias
+      const nN = marks.filter(m => m === 'stN').length, nNs = await p.$$eval('#chkEnd .chkNs', x => x.length);
+      if (nNs !== nN) throw new Error(`una fila de corrección por ítem N: ${nNs} vs ${nN}`);
+      if (await p.inputValue('#chkOther') || (await p.$$eval('#chkEnd [data-ns]', x => x.map(t => t.value).join(''))) !== '') throw new Error('la sección de observaciones tiene que arrancar vacía');
+      const sOther = p.locator('#chkEnd [data-sug^="o:"]'), nSug = await sOther.count();
+      if (nSug < 2) throw new Error('faltan sugerencias para «Otras consideraciones»');
+      await sOther.nth(1).click();
+      const pick = (await sOther.nth(1).textContent()).trim(), skip = (await sOther.nth(0).textContent()).trim();
+      if ((await p.inputValue('#chkOther')).trim() !== pick) throw new Error('tocar una sugerencia tiene que agregarla al texto');
+      const ns0 = p.locator('#chkEnd .chkNs').first();
+      await ns0.locator('[data-sug]').first().click();
+      await ns0.locator('textarea').fill((await ns0.locator('textarea').inputValue()) + '\nCorregir según el reporte (prueba)');
+      {
+        const d = p.waitForEvent('download', { timeout: 60000 }); await p.click('#chkWord');
+        const JSZip = require('jszip'), z = await JSZip.loadAsync(require('fs').readFileSync(await (await d).path()));
+        const x = await z.file('word/document.xml').async('string'), xe = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        if (!x.includes('Corregir según el reporte (prueba)')) throw new Error('el Word no tomó la corrección escrita por el usuario');
+        if (!x.includes(xe(pick).slice(0, 40)) && !x.includes(pick.slice(0, 40))) throw new Error('el Word no tomó la sugerencia elegida');
+        if (x.includes(xe(skip).slice(0, 60)) || x.includes(skip.slice(0, 60))) throw new Error('el Word escribió una sugerencia que el usuario no eligió');
+      }
+      console.log('observaciones armadas por el usuario: ok');
+      if (shots) { await p.locator('#chkEnd').scrollIntoViewIfNeeded(); await p.locator('#chkEnd').screenshot({ path: path.join(shots, 'web-chk-obs.png') }); }
       for (const id of ['#chkWord', '#chkPdfB']) {
         const d = p.waitForEvent('download', { timeout: 60000 }); await p.click(id);
         const f = await d, n = f.suggestedFilename();

@@ -34,6 +34,20 @@ Varios PDF de un mismo lado se juntan con `+` (por ejemplo, la carta, su página
 npm run compare -- reporte.pdf carta.pdf+texto.pdf+tabla.pdf --out reporte
 ```
 
+**Cada archivo va solo a su casillero.** La página mira qué tiene cada PDF (reporte, carta, carta con su tabla, tabla ARINC 424 u hoja de texto) y lo ubica según el modo:
+
+| Modo | A | B | B · hoja de texto | C · ARINC 424 |
+|---|---|---|---|---|
+| Reporte vs carta | reporte | carta | hoja de texto | tabla |
+| Carta vs tabla | carta (y su hoja de texto) | tabla | — | — |
+| Todo, Tabla vs tabla, Carta vs carta, Reporte vs reporte | lo que se soltó en A (referencia) | lo que se soltó en B (a controlar) | — | — |
+
+- Al cambiar de modo no hay que volver a cargar nada. Por ejemplo, de «Reporte vs carta» a «Carta vs tabla», la carta pasa a A y la ARINC a B.
+- Lo que el modo no usa (el reporte en «Carta vs tabla») queda guardado y se avisa debajo de los casilleros. Al volver a un modo que lo usa, vuelve solo a su casillero.
+- Si en «Reporte vs carta» o «Carta vs tabla» se suelta un PDF en el casillero equivocado (la carta en el del reporte), se mueve al que corresponde y se avisa.
+- En los modos de dos versiones el contenido no dice cuál es la referencia, así que manda el casillero donde se soltó.
+- Cambiar de modo borra los resultados si cambió lo que hay en algún casillero.
+
 En la página web, cada casillero acepta varios PDF a la vez. Debajo de cada casillero cargado aparece el botón rojo **Eliminar** (con un cesto): vacía ese casillero para cargar otro archivo. Si ya había resultados, se borran, porque dependen de ese archivo. Cargar un PDF encima de otro también lo reemplaza.
 
 La página web (`web/index.html`) hace lo mismo en el navegador, sin enviar los archivos a ningún servidor. Después de tocar `src/engine.js`, copiá el motor dentro de la página:
@@ -109,10 +123,11 @@ Al comparar **Reporte vs carta** de una SID, STAR o IAC, la checklist de revisi�
 
 
 - Cada hallazgo va al ítem que le corresponde. El ítem se reconoce por su texto ("Elevación del AD.", "HLDG", "Cursos y distancias"…), así que no depende de la numeración del reporte, que cambia entre ILS, VOR y RNP. Los textos del reporte (texto de la STAR/SID, notas, frustrada) se ubican por el número de sección, que es el que figura en la columna "Reporte" de la plantilla.
-- **N** cuando el ítem tiene una diferencia o algo no encontrado. En Observaciones va el N° del hallazgo (el mismo del registro de diferencias en PDF), lo que dice el reporte y lo que dice la carta o la tabla. En "Ítems no satisfactorios" se agrega la acción correctiva.
+- **N** cuando el ítem tiene una diferencia o algo no encontrado. En Observaciones va el N° del hallazgo (el mismo del registro de diferencias en PDF), lo que dice el reporte y lo que dice la carta o la tabla.
 - **S** solo en los ítems que la herramienta controla completos (identificación OACI, elevación del AD, frecuencias, ubicación y valor de cotas, escala, unidades de medida) y cuando todo coincide.
 - Los demás quedan **sin marca** para el control a ojo. Si hubo controles automáticos sin diferencias, la observación lo dice ("Sin diferencias en 27 controles automáticos; el resto del ítem se controla a ojo").
 - En pantalla se puede cambiar cualquier marca u observación antes de descargar. Tocar un N° lleva al hallazgo en la lista y en la carta.
+- **Ítems no satisfactorios y Otras consideraciones los arma el usuario.** Debajo de los ítems, el panel muestra una fila por cada ítem marcado N/U, con su caja de "corrección requerida", y al final la caja de "Otras consideraciones / comentarios". Las dos arrancan **vacías**. Arriba de cada caja aparecen sugerencias: para un ítem, lo que hay que corregir y sus observaciones; para Otras consideraciones, de qué archivos salió la checklist, la referencia a los N° del registro y las diferencias que no tienen ítem. Tocar una sugerencia la agrega al texto, y tocarla de nuevo la quita. También se puede escribir a mano. Al Word y al PDF va solo lo que quedó escrito. Si un ítem N queda sin corrección, su fila sale con la celda vacía, aunque la plantilla pide informarla. Lo mismo vale para la verificación independiente.
 - Se descarga en **Word** (la plantilla original completada: casillas de Word marcadas, encabezado, cuadro de aprobación con fecha, draft y estado) y en **PDF** (el mismo contenido, con el logo y el pie de la plantilla).
 - Nombre del archivo: `<código de la carta>_LRC_Draft_<letra>_Cartografía`, con el código tomado del nombre del PDF de la carta (`B20_DF05__2600_CARTA_v10_PA.pdf` → `B20_LRC_Draft_A_Cartografía.docx`). La letra del draft y el nombre se pueden cambiar.
 
