@@ -15,11 +15,13 @@ const rules = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'e
 const ra = html.indexOf('/*@@RULES_START@@*/'), rb = html.indexOf('/*@@RULES_END@@*/');
 if (ra < 0 || rb < 0) throw new Error('Faltan los marcadores de reglas en web/index.html');
 html = html.slice(0, ra) + '/*@@RULES_START@@*/\nconst RULES_BASE = ' + JSON.stringify(rules, null, 1) + ';\n' + html.slice(rb);
-// plantillas de checklist (Word) tal cual: plantillas/BXX… = STAR, CXX… = IAC, DXX… = SID
+// plantillas de checklist (Word): plantillas/BXX… = STAR, CXX… = IAC, DXX… = SID
+// <L>XX_LRC_… = revisión cartográfica (tal cual); <L>XX_LV… = verificación independiente (modelo en blanco)
 const PL = { star: 'B', iac: 'C', sid: 'D' }, plDir = path.join(__dirname, '..', 'plantillas'), tpls = {};
-for (const [k, L] of Object.entries(PL)) {
-  const f = fs.existsSync(plDir) && fs.readdirSync(plDir).find(n => n.startsWith(L + 'XX_') && n.endsWith('.docx'));
-  if (f) tpls[k] = fs.readFileSync(path.join(plDir, f)).toString('base64');
+const plFiles = fs.existsSync(plDir) ? fs.readdirSync(plDir).filter(n => n.endsWith('.docx')) : [];
+for (const [k, L] of Object.entries(PL)) for (const [key, pre] of [[k, L + 'XX_LRC'], ['vi_' + k, L + 'XX_LV']]) {
+  const f = plFiles.find(n => n.startsWith(pre));
+  if (f) tpls[key] = fs.readFileSync(path.join(plDir, f)).toString('base64');
 }
 const CHK_RE = /const CHK_EMBED = [^;]*; \/\*@@CHK_EMBED@@\*\//;
 if (!CHK_RE.test(html)) throw new Error('Falta el marcador CHK_EMBED en web/index.html');

@@ -116,9 +116,22 @@ Al comparar **Reporte vs carta** de una SID, STAR o IAC, la checklist de revisi�
 - Se descarga en **Word** (la plantilla original completada: casillas de Word marcadas, encabezado, cuadro de aprobación con fecha, draft y estado) y en **PDF** (el mismo contenido, con el logo y el pie de la plantilla).
 - Nombre del archivo: `<código de la carta>_LRC_Draft_<letra>_Cartografía`, con el código tomado del nombre del PDF de la carta (`B20_DF05__2600_CARTA_v10_PA.pdf` → `B20_LRC_Draft_A_Cartografía.docx`). La letra del draft y el nombre se pueden cambiar.
 
-Las plantillas están en `plantillas/`, tal cual se recibieron: `BXX_…docx` (STAR), `CXX_…docx` (IAC) y `DXX_…docx` (SID). `npm run build` las incluye en `web/index.html` (y en `eana.html`), así que la página pública, GitHub Pages y el link del artefacto las traen sin cargar nada. La página no muestra ningún logo: el de EANA, el de la Secretaría de Transporte y el de IDS están solo dentro de los Word de la checklist. Para cambiar una plantilla se reemplaza el archivo en `plantillas/` (con la misma letra inicial) y se vuelve a correr el build.
+Las plantillas de la LRC están en `plantillas/`, tal cual se recibieron: `BXX_LRC_…docx` (STAR), `CXX_LRC_…docx` (IAC) y `DXX_LRC_…docx` (SID). `npm run build` las incluye en `web/index.html` (y en `eana.html`), así que la página pública, GitHub Pages y el link del artefacto las traen sin cargar nada. La página no muestra ningún logo: el de EANA, el de la Secretaría de Transporte y el de IDS están solo dentro de los Word de la checklist. Para cambiar una plantilla se reemplaza el archivo en `plantillas/` (con el mismo comienzo de nombre: `BXX_LRC`, `BXX_LV`…) y se vuelve a correr el build.
 
 El PDF de la checklist es una reproducción de la plantilla (tabla, logo y pie), no una conversión de Word: el documento "tal cual" es el Word.
+
+## Verificación independiente del diseño (SID, STAR, IAC)
+
+En el mismo panel, la pestaña **Verificación independiente (diseño)** completa la lista de verificación independiente del diseñador / verificador (modelo PRO/233/M21: `BXX_LVL` = STAR, `CXX_LVA` = IAC, `DXX_LVS` = SID). Se baja en Word con «Descargar verificación independiente … (Word)», también en la barra del resultado, o en PDF desde el panel.
+
+- **La página solo marca el apartado 2 «Reporte y ARINC 424».** Los apartados 1 (General) y 3 (Archivo de diseño) quedan sin marca para el verificador: en pantalla dicen «Lo completa el verificador».
+- El ítem 2.n sigue la sección n del reporte de diseño (2.12 IAC = 12. Communications Block, 2.15 SID = 15. Departure Climb Rate Table…). Los hallazgos se ubican primero por el texto del ítem («Sigla OACI», «Coordenadas de puntos», «Controlar Tabla ARINC 424»…) y, si no, por esa sección.
+- **U** cuando hay una diferencia o algo no encontrado entre el reporte y la carta o la ARINC 424 (casillero C). **N/A** en los renglones «N/A» de la plantilla. **Nunca S sola**: que la carta coincida con el reporte no verifica el dato contra su fuente (AIP, MADHEL, archivo de obstáculos, archivo de control de coordenadas). La observación dice «Coincide con la carta en N controles; falta verificar el dato en su fuente», y el botón **Marcar S lo que coincide** pone S, a pedido del verificador, en los ítems del apartado 2 sin marca cuyos controles coinciden todos.
+- Los hallazgos de cartografía pura (escala, grilla, DEC MAG, unidades, círculo de 10 NM) no van a la verificación: son de la LRC.
+- Encabezado: OACI, aeródromo e identificación del IFP salen del reporte; **diseñador y verificador** salen del bloque «Coordination» del reporte (los «de actualización» si los hay, si no los «originales»). Archivo AIXM, draft y nombres se pueden editar. Cuadro de aprobación: draft, fecha, archivo AIXM, verificador y «Requiere revisión» si hay algún U.
+- Nombre del archivo como el de los modelos: `<diseño>_LV<L|A|S>_Draft_<letra>`, con el diseño tomado del PDF de la carta (`B20_DF05__2600_CARTA_v10_PA.pdf` → `B20_DF05__2600_LVL_Draft_A.docx`).
+
+Las plantillas de verificación son los modelos recibidos **en blanco**: `plantillas/BXX_LVL_Draft_X.docx`, `CXX_LVA_Draft_X.docx` y `DXX_LVS_Draft_X.docx`, sin nombres, marcas, observaciones ni autor del archivo. Se mantienen su formato, numeración y textos (incluido el título «LISTA DE VERIFICACIÓN (STAR)», sin «INDEPENDIENTE», y la numeración repetida 2.24/2.25 de la SID).
 
 ## Reporte de diseño vs carta
 
@@ -295,7 +308,7 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 src/engine.js         motor (navegador y Node)
 web/index.html        página publicable (motor copiado entre marcadores)
 web/tema-eana.css     estilos de la variante EANA (genera web/eana.html, no versionado)
-plantillas/           plantillas Word de la checklist (B = STAR, C = IAC, D = SID)
+plantillas/           plantillas Word: checklist LRC y verificación independiente LV (B = STAR, C = IAC, D = SID)
 cli/compare.js        comparación A vs B por línea de comandos
 cli/report.js         reporte HTML
 test/                 regresión, inyección de errores y prueba web

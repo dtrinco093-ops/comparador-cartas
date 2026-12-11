@@ -1570,6 +1570,23 @@
       const d = m[4].match(/(\d+[.,]\d+)\s*NM\b/), c = m[4].match(/(\d{1,3}[.,]\d+)\s*[°º˚]?\s*Mag/i);
       if ((d || c) && !R.segLegs.some(x => x.from === m[1] && x.to === m[2])) R.segLegs.push({ from: m[1], to: m[2], kind: m[3], nm: d ? num(d[1]) : null, crs: c ? num(c[1]) : null });
     }
+    // Coordinación: bloques «Name / Company / e-mail / Signature» con el rol escrito a la izquierda
+    // («Diseñador original», «Verificador de / Actualización 2026», «Cartógrafo 2026»…)
+    R.staff = [];
+    const lab = (l, re) => l.items.find(x => re.test(x.s.trim()));
+    for (let i = 0; i < lines.length; i++) {
+      const nm = lab(lines[i], /^Name$/i); if (!nm) continue;
+      const name = lines[i].items.filter(x => x.x > nm.x + 5).map(x => x.s.trim()).join(' ').trim();
+      const role = lines[i].items.filter(x => x.x < nm.x - 5).map(x => x.s.trim());
+      for (let j = i + 1; j < lines.length && j < i + 8; j++) {
+        if (lab(lines[j], /^Name$/i)) break;
+        role.push(...lines[j].items.filter(x => x.x < nm.x - 5).map(x => x.s.trim()));
+        if (lab(lines[j], /^Signature$/i)) break;
+      }
+      if (name) R.staff.push({ role: role.join(' ').replace(/\s+/g, ' ').trim(), name });
+    }
+    const who = re => { const c = R.staff.filter(p => re.test(p.role)); return (c.filter(p => /actualizaci/i.test(p.role)).pop() || c.pop() || {}).name || ''; };
+    R.designer = who(/^Dise[ñn]ador/i); R.verifier = who(/^Verificador(?!.*Cartograf)/i);
     return R;
   }
 
@@ -2270,33 +2287,55 @@
     if (r === 'Círculo 10 NM') return { keys: ['ring'] };
     return null;
   }
+  /* Verificación independiente (VI, diseñador/verificador): solo el apartado 2 «Reporte y ARINC 424».
+     El ítem 2.n sigue la sección n del reporte de diseño; se ubica primero por el texto del ítem. */
+  const VI_RE = {
+    procId: /Identificaci[oó]n del IFP/i, adName: /Nombre del AD/i, icao: /Sigla OACI/i, adElev: /Elevaci[oó]n (del )?AD/i,
+    comm: /Frecuencia de comunicaciones/i, rdhta: /RDH\s*\/\s*TA|\/\s*TA\b/i, variation: /Variaci[oó]n\s*\/\s*Declinaci[oó]n|Declinaci[oó]n magn[eé]tica/i,
+    fixes: /Coordenadas de puntos/i, thr: /Informaci[oó]n de umbrales|Informaci[oó]n DER/i, msa: /^\s*MSA\s*$/i, obst: /Obst[aá]culos determinantes/i,
+    holding: /Circuitos de espera/i, remarks: /Comentarios adicionales/i, legs: /Segmentos del procedimiento/i, arinc: /Controlar Tabla ARINC/i,
+    notes: /^\s*Notas/i, missed: /aproximaci[oó]n frustrada/i
+  };
+  // hallazgos de cartografía pura (no son del diseño): quedan fuera de la VI
+  const VI_CARTO = new Set(['scale', 'grid', 'decmag', 'units', 'ring']);
+  function viSource(f) {
+    const d = String(f.field || '');
+    if (f.kind === 'Reporte vs tabla' || /\(ARINC\)|^ARINC vs|sin decidir$/.test(d)) return { keys: d === 'Velocidad (ARINC)' ? ['arinc', 'notes'] : ['arinc', 'fixes'] };
+    const src = chkSource(f);
+    if (src && src.keys.some(k => VI_CARTO.has(k))) return { carto: true, keys: [] };
+    return src;
+  }
   const CHK_SECNUM = { procId: 'procId', adName: 'adName', icao: 'icao', adElev: 'adElev', comm: 'comm', rdhta: 'rdhta', variation: 'variation', fixes: 'fixes', thr: 'thr', msa: 'msa', obst: 'obst', holding: 'holding', remarks: 'remarks' };
   const BAD = s => s === 'DIFERENCIA' || s === 'NO ENCONTRADO';
-  function checklistFill(items, findings, R) {
+  function checklistFill(items, findings, R, opt = {}) {
+    const vi = !!opt.vi, RE = vi ? VI_RE : CHK_RE;
     const nums = it => (String(it.rep || '').match(/\d{1,2}/g) || []).map(Number);
-    const byRe = re => items.findIndex(it => re.test(it.text));
+    const byRe = re => (re ? items.findIndex(it => re.test(it.text)) : -1);
     const byNum = n => (n == null || isNaN(n) ? -1 : items.findIndex(it => nums(it).includes(n)));
     const secNum = k => { const s = R && CHK_SECNUM[k] && R.sections.find(x => SEC[CHK_SECNUM[k]].test(x.title)); return s ? parseInt(s.num, 10) : null; };
     const where = f => {
-      const src = chkSource(f); if (!src) return -1;
+      const src = vi ? viSource(f) : chkSource(f); if (!src) return -1;
+      if (src.carto) return -2;
       if (src.num != null) { const i = byNum(src.num); if (i >= 0) return i; }
-      for (const k of src.keys) { let i = byRe(CHK_RE[k]); if (i < 0) i = byNum(secNum(k)); if (i >= 0) return i; }
+      for (const k of src.keys) { let i = byRe(RE[k]); if (i < 0) i = byNum(secNum(k)); if (i >= 0) return i; }
       return -1;
     };
     const cut = (v, n = 70) => { const t = String(v == null ? '—' : v).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
     const out = items.map(it => ({ ...it, fs: [], st: '', obs: [], acts: [] })), loose = [];
-    for (const f of findings) { const i = where(f); (i >= 0 ? out[i].fs : loose).push(f); }
+    for (const f of findings) { const i = where(f); if (i >= 0) out[i].fs.push(f); else if (i === -1) loose.push(f); }
     for (const it of out) {
       const bad = it.fs.filter(f => BAD(f.status)), rev = it.fs.filter(f => f.status === 'REVISAR'), ok = it.fs.filter(f => f.status === 'OK' || f.status === 'ESPERADO');
-      const full = CHK_FULL.some(re => re.test(it.text));
-      it.st = bad.length ? 'N' : !rev.length && ok.length && full ? 'S' : '';
+      // en la VI la herramienta solo ve la carta (y la ARINC 424): no da por verificado un ítem del diseño; marca U y los N/A de la plantilla
+      const full = !vi && CHK_FULL.some(re => re.test(it.text));
+      it.st = bad.length ? 'N' : vi && /^\s*N\/A\s*$/i.test(it.text) ? 'NA' : !rev.length && ok.length && full ? 'S' : '';
       for (const f of bad) {
         const fd = cut(f.found), where = f.kind === 'Reporte vs tabla' ? 'tabla' : 'carta';
         it.obs.push(`N° ${f.n} · ${cut(f.ref, 40)} · ${f.field}: reporte «${cut(f.expected)}», ${where} ${/«/.test(fd) ? fd : '«' + fd + '»'}`);
         it.acts.push(`${f.status === 'NO ENCONTRADO' ? 'Agregar' : 'Corregir'} ${cut(f.ref, 40)} (${f.field}) según el reporte: ${cut(f.expected, 90)} [N° ${f.n}]`);
       }
       if (rev.length) it.obs.push(`Revisar a ojo: N° ${rev.map(f => f.n).join(', ')}`);
-      if (ok.length) it.obs.push(`Sin diferencias en ${ok.length} ${ok.length === 1 ? 'control automático' : 'controles automáticos'}${full ? '' : '; el resto del ítem se controla a ojo'}`);
+      if (ok.length) it.obs.push(vi ? `Coincide con la carta${it.fs.some(f => viSource(f).keys.includes('arinc')) ? ' y la ARINC 424' : ''} en ${ok.length} ${ok.length === 1 ? 'control' : 'controles'}; falta verificar el dato en su fuente`
+        : `Sin diferencias en ${ok.length} ${ok.length === 1 ? 'control automático' : 'controles automáticos'}${full ? '' : '; el resto del ítem se controla a ojo'}`);
       it.auto = it.fs.length > 0;
     }
     return { items: out, loose };

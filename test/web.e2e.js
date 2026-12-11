@@ -158,6 +158,33 @@ const shots = process.argv[2];
           if (!x.includes('☒') || !x.includes('SADF') || !x.includes('Nuevo draft')) throw new Error('el Word de la checklist no quedó completado');
         }
       }
+      // Verificación independiente (diseñador/verificador): pestaña aparte; la página solo marca el apartado 2
+      if (await p.isHidden('#dlVi')) throw new Error('falta el botón «Descargar verificación independiente»');
+      await p.click('#chk [data-chkw=vi]');
+      await p.waitForSelector('#chk .chkSec', { timeout: 30000 });
+      const vi = await p.$$eval('#chk .chkRow', rs => rs.map(r => [r.querySelector('.chkN').textContent.trim(), r.className.replace('chkRow ', '')]));
+      console.log('verificación:', vi.map(x => x.join(':')).join(' '));
+      if (vi.some(([n, st]) => !/^2\./.test(n) && st !== 'st0')) throw new Error('la VI marcó algo fuera del apartado 2');
+      if (!vi.some(([n, st]) => /^2\./.test(n) && st === 'stNA')) throw new Error('la VI tendría que marcar N/A los ítems sin uso');
+      if (vi.some(([, st]) => st === 'stS')) throw new Error('la VI no pone S sola');
+      const des = await p.inputValue('#chkDes'), ver = await p.inputValue('#chkVer');
+      if (!des || !ver || des === ver) throw new Error('diseñador y verificador tienen que salir del reporte');
+      if (await p.$('#chkAllS')) await p.click('#chkAllS');
+      if (!(await p.$$eval('#chk .chkRow', rs => rs.some(r => r.classList.contains('stS'))))) throw new Error('«Marcar S lo que coincide» no marcó nada');
+      await p.fill('#chkAixm', 'AIXM de prueba v9');
+      for (const [id, ext] of [['#dlVi', 'docx'], ['#chkPdfB', 'pdf']]) {
+        const d = p.waitForEvent('download', { timeout: 60000 }); await p.click(id);
+        const f = await d, n = f.suggestedFilename();
+        console.log('verificación:', n);
+        if (!new RegExp(`^sadf-carta_LV[LAS]_Draft_A\\.${ext}$`).test(n)) throw new Error('nombre de verificación inesperado: ' + n);
+        if (ext === 'docx') {
+          const JSZip = require('jszip'), z = await JSZip.loadAsync(require('fs').readFileSync(await f.path()));
+          const x = await z.file('word/document.xml').async('string');
+          if (!x.includes('VERIFICACI') || !x.includes('SADF') || !x.includes('AIXM de prueba v9') || !x.includes('☒')) throw new Error('el Word de la verificación no quedó completado');
+        }
+      }
+      await p.click('#chk [data-chkw=lrc]');
+      await p.waitForSelector('#chkCart', { timeout: 30000 });
     } else console.log('(sin plantilla STAR en plantillas/: se prueba solo el aviso)');
   } else console.log('(sin muestras SADF: se salta reporte vs carta)');
   console.log('errores de consola:', errs.length ? errs : 'ninguno');

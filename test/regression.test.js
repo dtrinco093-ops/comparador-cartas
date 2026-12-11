@@ -498,6 +498,37 @@ test('checklist: cada hallazgo va a su ítem (por contenido o por número de sec
   assert.strictEqual(C.items.find(i => i.num === '4').acts.length, 1);
 });
 
+test('verificación independiente: solo marca U (diferencias) y N/A; lo de cartografía queda afuera', () => {
+  const items = [
+    { num: '2.2', text: 'N/A', rep: '2' },
+    { num: '2.7', text: 'Sigla OACI correcta', rep: '7' },
+    { num: '2.9', text: 'Elevación AD.', rep: '9' },
+    { num: '2.13', text: 'Notas DME/Especificación de navegación/Límites de velocidad.', rep: '13' },
+    { num: '2.25', text: 'Coordenadas de puntos y radio-ayudas. Controlar con archivo de control de coordenadas.', rep: '25' },
+    { num: '2.29', text: 'Controlar Tabla Arinc424', rep: '29' }
+  ];
+  const R = { sections: [{ num: '7', title: 'ICAO Identifier' }] };
+  let n = 0; const f = o => ({ n: ++n, status: 'OK', kind: 'Reporte vs carta', expected: 'x', found: 'x', ...o });
+  const fs_ = [
+    f({ ref: 'Título', field: 'Indicador OACI' }),
+    f({ ref: 'Encabezado', field: 'AD ELEV', status: 'DIFERENCIA', expected: "10'", found: "12'" }),
+    f({ ref: '13. Plan View Operational Notes', field: 'Texto' }),
+    f({ ref: 'SNT', field: 'Fijo en la carta' }),
+    f({ ref: 'SEMDI', field: 'Altitud del fijo (ARINC)', status: 'DIFERENCIA' }),
+    f({ ref: 'Escala', field: 'Escala gráfica vs grilla', status: 'REVISAR' }),
+    f({ ref: 'Margen', field: 'Fecha de diseño', status: 'DIFERENCIA' })
+  ];
+  const C = E.checklistFill(items, fs_, R, { vi: true }), st = Object.fromEntries(C.items.map(i => [i.num, i.st]));
+  assert.deepStrictEqual(st, { '2.2': 'NA', '2.7': '', '2.9': 'N', '2.13': '', '2.25': '', '2.29': 'N' }, 'nunca pone S: que la carta coincida no verifica el diseño');
+  assert.strictEqual(C.items.find(i => i.num === '2.13').fs.length, 1, 'el texto de la sección 13 va al ítem 2.13');
+  assert.strictEqual(C.items.find(i => i.num === '2.25').fs.length, 1, 'los fijos van a «Coordenadas de puntos»');
+  assert.match(C.items.find(i => i.num === '2.7').obs.join(' '), /falta verificar el dato en su fuente/);
+  assert.deepStrictEqual(C.loose.map(x => x.field), ['Fecha de diseño'], 'la escala es de cartografía: no va a la VI ni a «otras consideraciones»');
+  // la misma comparación en la LRC sigue igual: el dato ARINC va a los fijos
+  const L = E.checklistFill([{ num: '8', text: 'PLANTA:\n-Simbología y Nombre de los fijos o WPT.', rep: '13' }], [fs_[4]], R);
+  assert.strictEqual(L.items[0].st, 'N');
+});
+
 /* ---------- BE13 (SABE): SID, STAR e IAC reales, sin errores conocidos ---------- */
 const BE13 = ['sid', 'star', 'iac'].flatMap(t => [S(`be13-${t}-reporte.pdf`), S(`be13-${t}-carta.pdf`)]);
 const haveBe13 = BE13.every(f => fs.existsSync(f));
@@ -507,6 +538,34 @@ const getBe13 = async t => be13[t] || (be13[t] = await (async () => {
   return { R: [...rep.reports.values()][0], pg: carta.pages.find(p => p.kind === 'chart') };
 })());
 const bad = fs_ => fs_.filter(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO').map(f => `${f.ref} | ${f.field} | ${f.expected} → ${f.found}`);
+
+test('BE13: diseñador y verificador de la actualización salen de «Coordination»', { skip: !haveBe13 }, async () => {
+  for (const t of ['sid', 'star', 'iac']) {
+    const { R } = await getBe13(t);
+    assert.ok(R.staff.length >= 4, t + ': bloques de coordinación');
+    const des = R.staff.find(p => /^Dise[ñn]ador de actualizaci/i.test(p.role)), ver = R.staff.find(p => /^Verificador de actualizaci/i.test(p.role));
+    assert.ok(des && ver, t + ': roles de actualización');
+    assert.strictEqual(R.designer, des.name, t); assert.strictEqual(R.verifier, ver.name, t);
+    assert.notStrictEqual(R.designer, R.verifier, t);
+  }
+});
+
+test('BE13: la verificación independiente sin errores no marca U', { skip: !haveBe13 || !fs.existsSync(path.join(__dirname, '..', 'plantillas')) }, async () => {
+  const JSZip = require('jszip'), dir = path.join(__dirname, '..', 'plantillas');
+  const tx = x => (x.match(/<w:t(?:\s[^>]*)?>[^<]*<\/w:t>/g) || []).map(t => t.replace(/<[^>]+>/g, '')).join('').replace(/[​-‍﻿]/g, '').trim();
+  for (const [t, L] of [['star', 'B'], ['iac', 'C'], ['sid', 'D']]) {
+    const f = fs.readdirSync(dir).find(n => n.startsWith(L + 'XX_LV')); if (!f) continue;
+    const x = await (await JSZip.loadAsync(fs.readFileSync(path.join(dir, f)))).file('word/document.xml').async('string');
+    const items = x.split(/<w:tr[ >]/).slice(1).map(r => r.split(/<w:tc>|<w:tc /).slice(1).map(tx)).filter(c => c.length === 6 && /^2\.\d+$/.test(c[0])).map(c => ({ num: c[0], text: c[4], rep: c[0].slice(2) }));
+    assert.ok(items.length >= 25, t + ': ítems del apartado 2');
+    const { R, pg } = await getBe13(t);
+    const C = E.checklistFill(items, E.compareReportChart(R, { pages: [pg], tables: [] }), R, { vi: true });
+    assert.deepStrictEqual(C.items.filter(i => i.st === 'N').map(i => i.num), [], t);
+    assert.ok(C.items.some(i => i.st === 'NA') && !C.items.some(i => i.st === 'S'), t);
+    const has = (re, n = 1) => assert.ok(C.items.find(i => re.test(i.text)).fs.length >= n, t + ': ' + re);
+    has(/Sigla OACI/); has(/^MSA/); has(/Coordenadas de puntos/, 5); has(/Obst[aá]culos determinantes/); has(/Comentarios adicionales/);
+  }
+});
 
 test('BE13: las tres cartas coinciden con su reporte (sin falsos positivos)', { skip: !haveBe13 }, async () => {
   for (const t of ['sid', 'star', 'iac']) {
