@@ -120,6 +120,14 @@ Los hallazgos sin celda (por ejemplo, un fijo que aparece en la carta y no en la
 
 ## Checklist de revisión cartográfica (SID, STAR, IAC)
 
+**En todos los modos.** La checklist cartográfica (LRC) y la verificación independiente (VI) se pueden generar desde cualquier comparación de una SID, STAR o IAC: Todo, Tabla vs tabla, Carta vs carta, Carta vs tabla, Reporte vs carta, Reporte vs tabla y Reporte vs reporte. Lo único que no tiene checklist es el resultado «Registro de fijos, márgenes y tablas sin pareja», que no es un procedimiento.
+
+- Sin reporte de diseño, el encabezado (OACI, aeródromo y procedimiento) sale del título de la carta o de la tabla, por ejemplo «SAN FERNANDO (SADF)». Diseñador y verificador quedan para completar.
+- Cada hallazgo va al ítem que corresponde. La observación nombra los dos lados según la comparación: «tabla «054º», carta «055º»», «tabla A … tabla B …», «publicado … calculado …».
+- **Sin S automática** cuando no hay reporte o se comparan dos versiones (A vs B): que coincidan no prueba que el dato esté bien. En esos casos la herramienta marca solo N/U donde hay diferencias y el resto queda para el revisor.
+- El nombre del archivo sale de la carta o la tabla que se controla: la B en las comparaciones A vs B y la ARINC en «Reporte vs tabla».
+
+
 Al comparar **Reporte vs carta** de una SID, STAR o IAC, la checklist de revisión (LRC) se completa sola con la plantilla del **procedimiento elegido** arriba (STAR = plantilla B, IAC = C, SID = D). Se descarga en Word con el botón «Descargar checklist … (Word)», al lado de «Descargar reporte PDF», y debajo de los resultados queda el panel para revisarla y modificarla antes de bajarla. Si el código del archivo de la carta (B20, C00, D20…) o el reporte son de otro procedimiento que el elegido, el panel lo avisa.
 
 
@@ -210,6 +218,17 @@ Resultado con el ejemplo SADF (STAR RNP RWY 05, reporte + carta + página de tex
 - Tabla: LANDA y DF423 tienen la coordenada de DF422 (tramos de 24,7 y 14,5 NM con longitud cero).
 - Escala gráfica: 10 NM ≈ 52 pt; según la grilla 10 NM ≈ 82 pt (Revisar).
 - Revisar: el bloque de comunicaciones del reporte es una imagen; la cota de 223 ft (LANDA → DF423) no aparece; los tramos TF no muestran altitud en la carta (ver Pendiente).
+
+## Carta, reporte y tabla juntos
+
+En «Reporte vs carta», si además de la carta hay una tabla, sea la ARINC 424 del casillero C o la tabla en el mismo PDF que la carta, el resultado junta las **tres comparaciones de a pares** en una sola lista, numerada de corrido:
+
+- **reporte vs carta**: lo de siempre. La ARINC sigue decidiendo qué altitudes y velocidades van en la carta.
+- **reporte vs tabla**: el control completo del modo «Reporte vs tabla» (tramos, esperas, altitudes), con la celda de la tabla marcada. «ARINC vs altitud mínima» no se repite, porque ya sale en reporte vs carta.
+- **carta vs tabla**: fijos, cursos, distancias y altitudes de la carta contra la tabla, igual que en el modo «Carta vs tabla».
+- Con «Consistencia interna» marcada, también la de la tabla.
+
+Cada fila de la lista dice de qué comparación viene, y el registro en PDF también. La vista muestra la carta (y la hoja de texto) con sus marcas y, debajo, la tabla con un círculo en cada celda. La checklist y la verificación independiente se arman con los hallazgos de las tres comparaciones.
 
 ## Reporte de diseño vs tabla ARINC 424
 

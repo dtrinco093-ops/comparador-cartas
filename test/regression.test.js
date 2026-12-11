@@ -764,3 +764,15 @@ test('Reporte vs tabla (SADF): tramos, esperas y altitudes contra la ARINC 424, 
   const h = bad(run(mut(rows => { rows.push({ ...at(rows, '10', 'LANDA'), seq: '80', pt: 'HM', turn: 'R', alt: '5000', speed: '-230', dist: '4.0', crsM: '173' }); })));
   assert.ok(h.includes('DIFERENCIA Espera LANDA Viraje') && h.includes('DIFERENCIA Espera LANDA Velocidad de la espera') && !h.some(x => /LANDA (Altitud de la espera|Distancia|Rumbo)/.test(x)), h.join(' | '));
 });
+
+test('checklist sin reporte o entre versiones: sin S automática y observaciones con los nombres de cada lado', () => {
+  const items = [{ num: '1', text: 'Identificación OACI.', rep: '' }, { num: '2', text: 'Cursos y distancias.', rep: '' }, { num: '3', text: 'PLANTA: Nombre de los fijos o WPT.', rep: '' }];
+  const fs = [
+    { n: 1, kind: 'Reporte vs carta', ref: 'Encabezado', field: 'Indicador OACI', expected: 'SADF', found: 'SADF', status: 'OK' },
+    { n: 2, kind: 'Carta vs tabla', ref: 'MUGUL → VUPOL', field: 'Curso magnético', expected: '054º', found: '055º', status: 'DIFERENCIA' },
+    { n: 3, kind: 'Tabla vs tabla', ref: 'Seq 20 · DF423', field: 'Coordenadas', expected: 'S 1', found: 'S 2', status: 'DIFERENCIA' }];
+  const a = E.checklistFill(items, fs, null, {}), b = E.checklistFill(items, fs, null, { noS: true });
+  assert.strictEqual(a.items[0].st, 'S'); assert.strictEqual(b.items[0].st, '', 'sin reporte no pone S');
+  assert.strictEqual(b.items[1].st, 'N'); assert.match(b.items[1].obs[0], /tabla «054º», carta «055º»/); assert.match(b.items[1].acts[0], /según la tabla/);
+  assert.strictEqual(b.items[2].st, 'N'); assert.match(b.items[2].obs[0], /tabla A «S 1», tabla B «S 2»/);
+});

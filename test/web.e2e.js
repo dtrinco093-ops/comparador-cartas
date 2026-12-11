@@ -57,6 +57,11 @@ const shots = process.argv[2];
   const esp = () => p.$eval('#sum button[data-s=ESPERADO] .n', n => +n.textContent);
   const nEsp = await esp();
   console.log('esperados (reglas del repositorio):', nEsp);
+  // las dos checklists en cualquier comparación (acá carta vs carta, sin reporte): sin S automática
+  await p.waitForSelector('#chk:not([hidden]) .chkRow', { timeout: 30000 });
+  if (await p.isHidden('#dlChk') || await p.isHidden('#dlVi')) throw new Error('faltan las dos checklists en «Todo»');
+  if (await p.$$eval('#chk .chkRow', rs => rs.some(r => r.classList.contains('stS')))) throw new Error('sin reporte la checklist no pone S sola');
+  { const d = p.waitForEvent('download', { timeout: 60000 }); await p.click('#dlVi'); console.log('verificación en «Todo»:', (await d).suggestedFilename()); }
   if (nEsp !== 4) throw new Error('se esperaban 4 hallazgos ESPERADO (leyenda bilingüe en 4 cartas), hubo ' + nEsp);
   // marcar un hallazgo desde la lista y después quitar la regla
   const tabs0 = await p.$$('#tabs button');
@@ -136,6 +141,9 @@ const shots = process.argv[2];
     await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
     console.log(await p.textContent('#resTitle'));
     const txt = await p.textContent('#list');
+    // carta + reporte + ARINC: el resultado junta las tres comparaciones de a pares
+    for (const via of ['reporte vs carta', 'reporte vs tabla']) if (!txt.includes(via)) throw new Error('falta en la lista de los tres archivos: ' + via);
+    if (!(await p.$('#view .cv canvas'))) throw new Error('falta la carta en la vista de los tres archivos');
     // con la ARINC del casillero C: coordenadas de la tabla controladas y sin avisos de altitud por tramo
     if (txt.includes('Altitud máxima por tramo')) throw new Error('el resultado no usó la ARINC 424 (siguen los avisos de altitud por tramo)');
     for (const want of ['CURSE', "369'", "S 34°25'42.97\""]) if (!txt.includes(want)) throw new Error('falta en la lista de reporte vs carta: ' + want);
@@ -145,7 +153,7 @@ const shots = process.argv[2];
     if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rc.png'), fullPage: false }); }
     const dl2 = p.waitForEvent('download', { timeout: 60000 });
     await p.click('#dlPdf');
-    console.log('PDF reporte vs carta:', (await dl2).suggestedFilename());
+    { const d2 = await dl2; console.log('PDF reporte vs carta:', d2.suggestedFilename()); if (shots) await d2.saveAs(path.join(shots, 'rc-' + d2.suggestedFilename())); }
     // Checklist de revisión (STAR): sin plantilla pide cargarla; con plantilla se completa y se descarga en Word y PDF
     await p.waitForSelector('#chk:not([hidden])', { timeout: 30000 });
     const tpl = path.join(root, 'plantillas', 'BXX_LRC_Draft_X_Cartografia.docx');
@@ -244,8 +252,10 @@ const shots = process.argv[2];
       if (!/LANDA/.test(rtL) || !/Coordenadas \(tabla\)/.test(rtL)) throw new Error('«Reporte vs tabla» no encontró la diferencia de coordenadas de LANDA');
       await p.waitForSelector('#view .cv canvas', { timeout: 30000 });
       if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rt.png'), fullPage: false }); }
+      await p.waitForSelector('#chk [data-chkw=vi]', { timeout: 30000 });
+      await p.click('#chk [data-chkw=vi]');
       await p.waitForSelector('#chk .chkSec', { timeout: 30000 });
-      if (await p.$('#chk [data-chkw=lrc]')) throw new Error('sin carta no va la checklist cartográfica');
+      if (!(await p.$('#chk [data-chkw=lrc]')) || await p.isHidden('#dlChk')) throw new Error('«Reporte vs tabla» también tiene que ofrecer la checklist cartográfica');
       for (const id of ['#dlVi', '#dlPdf']) {
         const d = p.waitForEvent('download', { timeout: 60000 }); await p.click(id);
         const dd = await d, n = dd.suggestedFilename(); console.log('reporte vs tabla:', n);

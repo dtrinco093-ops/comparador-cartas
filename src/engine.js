@@ -2404,6 +2404,9 @@
     if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
     if (d === 'Velocidad (ARINC)') return { keys: ['legs', 'notes'] };
     if (/^Tramos?\b/.test(r)) return { keys: ['legs'] };
+    // carta vs tabla, tabla vs tabla y consistencia: tramos (cursos y distancias) y altitudes de los fijos
+    if (/^(Curso magnético|Curso verdadero|Distancia \(NM\)|Path terminator|Transición|Tramo)$/.test(d) || /^(Curso|Distancia)/.test(d) && f.kind !== 'Reporte vs carta') return { keys: ['legs'] };
+    if (/^(Altitud|Altitud \(otro rótulo del fijo\)|Coordenadas|Identificador de fijo|Altitud para la carta \(azul\))$/.test(d)) return { keys: ['fixes'] };
     if (r === 'Escala') return { keys: ['scale'] };
     if (r === 'Georreferencia' || r === 'Grilla') return { keys: ['grid'] };
     if (r === 'DEC MAG') return { keys: ['decmag'] };
@@ -2431,6 +2434,8 @@
   }
   const CHK_SECNUM = { procId: 'procId', adName: 'adName', icao: 'icao', adElev: 'adElev', comm: 'comm', rdhta: 'rdhta', variation: 'variation', fixes: 'fixes', thr: 'thr', msa: 'msa', obst: 'obst', holding: 'holding', remarks: 'remarks' };
   const BAD = s => s === 'DIFERENCIA' || s === 'NO ENCONTRADO';
+  // en la observación de un ítem: cómo se llama cada lado del hallazgo (esperado, encontrado) según la comparación
+  const CHK_SIDES = { 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'], 'Reporte vs reporte': ['reporte A', 'reporte B'], Consistencia: ['publicado', 'calculado'] };
   function checklistFill(items, findings, R, opt = {}) {
     const vi = !!opt.vi, RE = vi ? VI_RE : CHK_RE;
     const nums = it => (String(it.rep || '').match(/\d{1,2}/g) || []).map(Number);
@@ -2451,14 +2456,15 @@
       const bad = it.fs.filter(f => BAD(f.status)), rev = it.fs.filter(f => f.status === 'REVISAR'), ok = it.fs.filter(f => f.status === 'OK' || f.status === 'ESPERADO');
       // en la VI la herramienta solo ve la carta (y la ARINC 424): no da por verificado un ítem del diseño; marca U y los N/A de la plantilla
       const full = !vi && CHK_FULL.some(re => re.test(it.text));
-      it.st = bad.length ? 'N' : vi && /^\s*N\/A\s*$/i.test(it.text) ? 'NA' : !rev.length && ok.length && full ? 'S' : '';
+      // opt.noS: comparaciones entre versiones (A vs B) o sin reporte: que coincidan no prueba que el dato esté bien
+      it.st = bad.length ? 'N' : vi && /^\s*N\/A\s*$/i.test(it.text) ? 'NA' : !rev.length && ok.length && full && !opt.noS ? 'S' : '';
       for (const f of bad) {
-        const fd = cut(f.found), where = f.kind === 'Reporte vs tabla' ? 'tabla' : 'carta';
-        it.obs.push(`N° ${f.n} · ${cut(f.ref, 40)} · ${f.field}: reporte «${cut(f.expected)}», ${where} ${/«/.test(fd) ? fd : '«' + fd + '»'}`);
-        it.acts.push(`${f.status === 'NO ENCONTRADO' ? 'Agregar' : 'Corregir'} ${cut(f.ref, 40)} (${f.field}) según el reporte: ${cut(f.expected, 90)} [N° ${f.n}]`);
+        const fd = cut(f.found), [ref, where] = CHK_SIDES[f.kind] || CHK_SIDES['Reporte vs carta'];
+        it.obs.push(`N° ${f.n} · ${cut(f.ref, 40)} · ${f.field}: ${ref} «${cut(f.expected)}», ${where} ${/«/.test(fd) ? fd : '«' + fd + '»'}`);
+        it.acts.push(`${f.status === 'NO ENCONTRADO' ? 'Agregar' : 'Corregir'} ${cut(f.ref, 40)} (${f.field}) según ${/^(tabla|carta)/.test(ref) ? 'la ' : 'el '}${ref}: ${cut(f.expected, 90)} [N° ${f.n}]`);
       }
       if (rev.length) it.obs.push(`Revisar a ojo: N° ${rev.map(f => f.n).join(', ')}`);
-      if (ok.length) it.obs.push(vi ? `Coincide con la carta${it.fs.some(f => viSource(f).keys.includes('arinc')) ? ' y la ARINC 424' : ''} en ${ok.length} ${ok.length === 1 ? 'control' : 'controles'}; falta verificar el dato en su fuente`
+      if (ok.length) it.obs.push(vi ? `Coincide con ${opt.against || 'la carta' + (it.fs.some(f => viSource(f).keys.includes('arinc')) ? ' y la ARINC 424' : '')} en ${ok.length} ${ok.length === 1 ? 'control' : 'controles'}; falta verificar el dato en su fuente`
         : `Sin diferencias en ${ok.length} ${ok.length === 1 ? 'control automático' : 'controles automáticos'}${full ? '' : '; el resto del ítem se controla a ojo'}`);
       it.auto = it.fs.length > 0;
     }
