@@ -12,6 +12,7 @@ Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal 
 | Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84), fijos distintos con la misma coordenada (tramos de longitud cero) y separador decimal con coma ("30,6": se lee como 30.6 y se informa como formato a revisar). Cada transición se controla por separado: empieza con un IF o cuando la secuencia vuelve a empezar (las SID arrancan con un CF) |
 | Fijos entre tablas | Un mismo fijo debe tener las mismas coordenadas en todas las tablas de A y de B |
 | **Reporte vs carta** | El reporte de diseño (*Instrument Procedure Report* de SID, STAR o aproximación) contra la carta, su página de texto y su tabla. Ver abajo |
+| **Reporte vs tabla** | El reporte de diseño contra la tabla ARINC 424, sin carta: fijos, coordenadas, transiciones y tramos, esperas y altitudes. Ver abajo |
 | Reporte vs reporte | Dos versiones del reporte de diseño, sección por sección |
 
 La herramienta **señala** diferencias, pero **no aprueba** datos: cada hallazgo lo revisa y decide quien firma.
@@ -39,6 +40,7 @@ npm run compare -- reporte.pdf carta.pdf+texto.pdf+tabla.pdf --out reporte
 | Modo | A | B | B · hoja de texto | C · ARINC 424 |
 |---|---|---|---|---|
 | Reporte vs carta | reporte | carta | hoja de texto | tabla |
+| Reporte vs tabla | reporte | tabla ARINC 424 | — | — |
 | Carta vs tabla | carta (y su hoja de texto) | tabla | — | — |
 | Todo, Tabla vs tabla, Carta vs carta, Reporte vs reporte | lo que se soltó en A (referencia) | lo que se soltó en B (a controlar) | — | — |
 
@@ -208,6 +210,26 @@ Resultado con el ejemplo SADF (STAR RNP RWY 05, reporte + carta + página de tex
 - Tabla: LANDA y DF423 tienen la coordenada de DF422 (tramos de 24,7 y 14,5 NM con longitud cero).
 - Escala gráfica: 10 NM ≈ 52 pt; según la grilla 10 NM ≈ 82 pt (Revisar).
 - Revisar: el bloque de comunicaciones del reporte es una imagen; la cota de 223 ft (LANDA → DF423) no aparece; los tramos TF no muestran altitud en la carta (ver Pendiente).
+
+## Reporte de diseño vs tabla ARINC 424
+
+Modo **Reporte vs tabla**: A = reporte de diseño, B = tabla ARINC 424. Si están cargadas, la carta y la hoja de texto quedan guardadas sin usar. Se controla:
+
+- **Fijos y coordenadas**: cada fijo de la tabla en el reporte y al revés (salvo radioayudas), y sus coordenadas al 0,01".
+- **Transiciones y tramos**:
+  - A cada transición del reporte le corresponde la de la tabla que empieza (STAR) o termina (SID) en el fijo que le da nombre. Si ninguna, la que más fijos comparte.
+  - Cada tramo del reporte tiene que estar en esa transición, llegando al mismo fijo y con el mismo *path terminator*. Los tramos sin fijo de llegada (CA hasta una altitud) se buscan por tipo.
+  - Los tramos de la tabla que el reporte no tiene salen **Revisar**. La primera fila (IF) no cuenta como tramo.
+  - Una transición de la tabla que no está en el reporte sale **Revisar**.
+- **Esperas**: si la tabla tiene la fila HM/HA/HF del fijo, se comparan viraje, altitud, velocidad, distancia de alejamiento y rumbo. El rumbo se da por bueno si coincide con cualquiera de los dos del reporte. Si la tabla no codifica la espera, sale un solo aviso **Revisar** con todas, porque puede estar en otra tabla de esperas.
+- **Altitudes**:
+  - Ninguna restricción de la tabla puede quedar por debajo de la altitud mínima del reporte («−» no cuenta como piso).
+  - La altitud que el reporte manda a la carta (azul) tiene que estar codificada en la tabla. Si no lo está, o tiene otro valor, sale **Revisar**.
+- Con «Consistencia interna» marcada, también la consistencia de la tabla: distancias y cursos verdaderos recalculados desde las coordenadas, y coordenadas repetidas.
+
+La vista y el PDF muestran la tabla con un círculo numerado en cada celda con hallazgo, una hoja por página. La **verificación independiente** se completa igual que en «Reporte vs carta». La checklist cartográfica (LRC) no, porque no hay carta.
+
+Lo que el reporte no trae no se controla contra él: curso y distancia de cada tramo (los controla la consistencia interna), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF. SID e IAC no tienen todavía una ARINC de muestra: el emparejamiento de transiciones para SID está pensado pero no probado con datos reales.
 
 ## Márgenes
 

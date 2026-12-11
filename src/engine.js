@@ -2221,18 +2221,94 @@
   }
 
   /* ---------- Reporte vs tabla de codificación ---------- */
-  function compareReportTable(R, t) {
-    const out = [], base = { kind: 'Reporte vs tabla', proc: t.proc };
+  /* Reporte de diseño vs tabla ARINC 424.
+     Siempre: fijos (en los dos) y coordenadas. Con opt.full (modo «Reporte vs tabla»), además:
+     - transiciones y tramos: cada tramo del reporte (tipo y fijo de llegada) en la transición de la tabla que le corresponde, y al revés;
+     - esperas: viraje, altitud, velocidad, distancia y rumbo contra la fila HM/HA/HF de la tabla;
+     - altitudes: la restricción codificada no puede quedar por debajo de la mínima del reporte, y la altitud que el reporte manda
+       a la carta (azul) tiene que estar codificada.
+     opt.side: casillero de la tabla, para marcar las celdas con círculos. */
+  function compareReportTable(R, t, opt = {}) {
+    const out = [], base = { kind: 'Reporte vs tabla', proc: t.proc }, sd = opt.side;
+    const cells = (r, ...ks) => sd ? cellsOf(...ks.map(k => cellOf(r, k, sd))) : undefined;
     const seen = new Set();
     for (const r of t.rows) {
       if (!r.fix || seen.has(r.fix)) continue; seen.add(r.fix);
       const f = R.fixes.find(x => x.ident === r.fix);
-      if (!f) { if (!/^RW\d/.test(r.fix)) out.push(F({ ...base, ref: r.fix, field: 'Fijo', expected: '—', found: r.fix, status: 'REVISAR', note: 'Está en la tabla y no en el reporte (NAVAID, Fix and Waypoint)' })); continue; }
+      if (!f) { if (!/^RW\d/.test(r.fix)) out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'Fijo', expected: '—', found: r.fix, status: 'REVISAR', note: 'Está en la tabla y no en el reporte (NAVAID, Fix and Waypoint)', page: r.page, side: sd, cells: cells(r, 'fix') })); continue; }
       if (!f.coord || r.lat == null) continue;
       const d = Math.max(Math.abs(f.coord.lat - r.lat), Math.abs(f.coord.lon - r.lon)) * 3600;
-      out.push(F({ ...base, ref: r.fix, field: 'Coordenadas (tabla)', expected: f.coord.txt, found: r.coordTxt, status: d <= 0.006 ? 'OK' : 'DIFERENCIA', note: d <= 0.006 ? '' : `Diferencia de ${d >= 60 ? (d / 60).toFixed(1) + "'" : d.toFixed(2) + '"'} · tabla pág. ${r.page}, secuencia ${r.seq}` }));
+      out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'Coordenadas (tabla)', expected: f.coord.txt, found: r.coordTxt, status: d <= 0.006 ? 'OK' : 'DIFERENCIA', note: d <= 0.006 ? '' : `Diferencia de ${d >= 60 ? (d / 60).toFixed(1) + "'" : d.toFixed(2) + '"'} · tabla pág. ${r.page}, secuencia ${r.seq}`, page: r.page, side: sd, cells: cells(r, 'coordTxt') }));
     }
     for (const f of R.fixes) if (!seen.has(f.ident) && !/NAVAID/i.test(f.cat || '')) out.push(F({ ...base, ref: f.ident, field: 'Fijo', expected: f.ident, found: '—', status: 'REVISAR', note: 'Está en el reporte y no en la tabla' }));
+    if (!opt.full) return out;
+
+    const segs = segments(t.rows), isHold = pt => /^H[MAF]$/.test(pt || '');
+    const fixSet = new Set(R.fixes.map(f => f.ident).concat(t.rows.map(r => r.fix).filter(Boolean)));
+    // 1) transiciones y tramos
+    const byTrans = new Map();
+    for (const l of R.legs || []) { if (!byTrans.has(l.trans)) byTrans.set(l.trans, []); byTrans.get(l.trans).push(l); }
+    const usedSeg = new Set(), holdNoRow = [];
+    for (const [tr, legs] of byTrans) {
+      const tos = new Set(legs.map(l => l.to).filter(x => fixSet.has(x)));
+      // la transición de la tabla: la que empieza (STAR) o termina (SID) en el fijo que le da nombre; si no, la que más fijos comparte
+      const score = sg => (sg[0].fix === tr || sg[sg.length - 1].fix === tr ? 1000 : 0) + sg.filter(r => tos.has(r.fix)).length - (usedSeg.has(sg) ? 0.5 : 0);
+      const sg = segs.slice().sort((x, y) => score(y) - score(x))[0];
+      if (!sg || score(sg) < 1) { out.push(F({ ...base, ref: 'Transición ' + tr, field: 'Transición', expected: tr, found: '—', status: 'NO ENCONTRADO', note: 'La transición del reporte no está en la tabla' })); continue; }
+      usedSeg.add(sg);
+      const name = `${tr} (Seq ${sg[0].seq}–${sg[sg.length - 1].seq})`;
+      const matched = new Set();
+      for (const l of legs) {
+        const ref = `${tr} · ${l.from} → ${l.to}`;
+        if (l.type === 'HM' || l.type === 'HA' || l.type === 'HF') {
+          const hr = sg.find(r => isHold(r.pt) && r.fix === l.to) || t.rows.find(r => isHold(r.pt) && r.fix === l.to);
+          if (hr) { matched.add(hr); out.push(F({ ...base, ref, seq: hr.seq, field: 'Path terminator', expected: l.type, found: hr.pt, status: hr.pt === l.type ? 'OK' : 'DIFERENCIA', page: hr.page, side: sd, cells: cells(hr, 'pt') })); }
+          else holdNoRow.push(l.to);
+          continue;
+        }
+        let r = fixSet.has(l.to) ? sg.find(x => x.fix === l.to && !isHold(x.pt) && !matched.has(x)) : sg.find(x => x.pt === l.type && !matched.has(x) && !fixSet.has(x.fix));
+        if (!r) { out.push(F({ ...base, ref, field: 'Tramo', expected: `${l.type} hasta ${l.to}`, found: '—', status: 'NO ENCONTRADO', note: `El tramo del reporte no está en la transición ${name} de la tabla` })); continue; }
+        matched.add(r);
+        out.push(F({ ...base, ref, seq: r.seq, field: 'Path terminator', expected: l.type, found: r.pt || '—', status: r.pt === l.type ? 'OK' : 'DIFERENCIA', note: r.pt === l.type ? '' : 'El tipo de tramo de la tabla no es el del reporte', page: r.page, side: sd, cells: cells(r, 'pt') }));
+      }
+      // filas de la tabla que el reporte no tiene (la primera, IF o inicio de la transición, no es un tramo)
+      for (const r of sg.slice(1)) if (!matched.has(r) && !isHold(r.pt) && r.pt !== 'IF') out.push(F({ ...base, ref: `${tr} · ${rowRef(r)}`, seq: r.seq, field: 'Tramo', expected: '—', found: `${r.pt || '?'} hasta ${r.fix || '—'}`, status: 'REVISAR', note: 'Tramo de la tabla que no figura en el reporte para esta transición', page: r.page, side: sd, cells: cells(r, 'row') }));
+    }
+    if (byTrans.size) for (const sg of segs) if (!usedSeg.has(sg)) out.push(F({ ...base, ref: `Transición ${sg[0].fix} (Seq ${sg[0].seq}–${sg[sg.length - 1].seq})`, seq: sg[0].seq, field: 'Transición', expected: '—', found: sg.map(r => r.fix).filter(Boolean).join(' → '), status: 'REVISAR', note: 'Transición de la tabla que no figura en el reporte', page: sg[0].page, side: sd, cells: cells(sg[0], 'row') }));
+
+    // 2) esperas
+    const holdRows = t.rows.filter(r => isHold(r.pt));
+    for (const h of R.holdings || []) {
+      const r = holdRows.find(x => x.fix === h.ident);
+      if (!r) { if (!holdNoRow.includes(h.ident)) holdNoRow.push(h.ident); continue; }
+      const ref = 'Espera ' + h.ident, add = (field, exp, got, ok, col, note) => out.push(F({ ...base, ref, seq: r.seq, field, expected: exp, found: got || '—', status: ok ? 'OK' : 'DIFERENCIA', note: ok ? '' : note || '', page: r.page, side: sd, cells: cells(r, col) }));
+      if (h.dir) add('Viraje', h.dir, r.turn, String(r.turn || '').toUpperCase().startsWith(h.dir), 'turn');
+      if (h.alt) { const v = (String(r.alt || '').match(/\d{3,5}/g) || []).map(Number); add('Altitud de la espera', h.alt + ' ft', r.alt, v.includes(h.alt), 'alt'); }
+      if (h.ias) { const v = (String(r.speed || '').match(/\d{3}/) || [])[0]; add('Velocidad de la espera', h.ias + ' KT', r.speed, +v === h.ias, 'speed'); }
+      if (h.legNM && /^\d/.test(r.dist || '')) add('Distancia de alejamiento', h.legNM + ' NM', r.dist, Math.abs(+r.dist - h.legNM) < 0.05, 'dist');
+      if ((h.courses || []).length && /^\d{3}/.test(r.crsM || '')) add('Rumbo de la espera', h.courses.join(' / ') + 'º', r.crsM, h.courses.includes(r.crsM.slice(0, 3)), 'crsM', 'El rumbo de la tabla no es ninguno de los del reporte');
+    }
+    if (holdNoRow.length) out.push(F({ ...base, ref: 'Esperas', field: 'Espera en la tabla', expected: [...new Set(holdNoRow)].join(', '), found: 'sin fila HM/HA/HF', status: 'REVISAR', note: 'El reporte tiene estas esperas y la tabla no las codifica (puede estar en otra tabla de esperas)' }));
+
+    // 3) altitudes de los fijos
+    const ftOf = a => !a ? null : a.fl != null ? a.fl * 100 : a.ft;
+    const done = new Set();
+    for (const r of t.rows) {
+      if (!r.fix || /^RW\d/.test(r.fix) || isHold(r.pt)) continue;
+      const f = R.fixes.find(x => x.ident === r.fix); if (!f) continue;
+      const raw = String(r.alt || '').replace(/\s+/g, '').toUpperCase(), vals = (raw.match(/FL\d{3}|\d{3,5}/g) || []).map(v => v.startsWith('FL') ? +v.slice(2) * 100 : +v);
+      const k = r.fix + '|' + raw; if (done.has(k)) continue; done.add(k);
+      if (vals.length && f.alt && !raw.startsWith('-')) {
+        const low = Math.min(...vals), min = ftOf(f.alt);
+        out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'ARINC vs altitud mínima', expected: '≥ ' + altLabel(f.alt), found: r.alt, status: low >= min ? 'OK' : 'DIFERENCIA', note: low >= min ? '' : `La tabla permite ${low} ft y el reporte da una mínima de ${min} ft`, page: r.page, side: sd, cells: cells(r, 'alt') }));
+      }
+      if (R.anyBlue && f.altBlue && f.alt) {
+        const want = ftOf(f.alt), has = vals.includes(want);
+        if (!t.rows.some(x => x.fix === r.fix && (String(x.alt || '').match(/\d{3,5}/g) || []).map(Number).includes(want)))
+          out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'Altitud para la carta (azul)', expected: altLabel(f.alt), found: r.alt || '—', status: 'REVISAR', note: vals.length ? 'El reporte manda esta altitud a la carta y la tabla codifica otra' : 'El reporte manda esta altitud a la carta (azul) y la tabla no la codifica', page: r.page, side: sd, cells: cells(r, 'alt') }));
+        else if (has) out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'Altitud para la carta (azul)', expected: altLabel(f.alt), found: r.alt, status: 'OK', page: r.page, side: sd, cells: cells(r, 'alt') }));
+      }
+    }
     return out;
   }
 

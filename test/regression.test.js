@@ -741,3 +741,26 @@ test('STAR B22: el tramo común MUGUL → VUPOL de las 6 transiciones se control
   assert.deepStrictEqual(v.filter(f => /Variación/.test(f.field)).map(f => f.ref), []);
   assert.deepStrictEqual(v.filter(f => f.status !== 'OK').map(f => `${f.ref} ${f.field}`), []);
 });
+
+test('Reporte vs tabla (SADF): tramos, esperas y altitudes contra la ARINC 424, con errores inyectados', { skip: !fs.existsSync(S('sadf-reporte.pdf')) || !fs.existsSync(S('sadf-tabla.pdf')) }, async () => {
+  const R = [...(await readPdf(S('sadf-reporte.pdf'))).reports.values()][0], t = [...(await readPdf(S('sadf-tabla.pdf'))).tables.values()][0];
+  const run = tt => E.compareReportTable(R, tt, { full: true, side: 'B' });
+  const bad = F => F.filter(f => f.status !== 'OK').map(f => `${f.status} ${f.ref} ${f.field}`);
+  // la ARINC real: solo las dos coordenadas copiadas (LANDA, DF423) y las esperas que la tabla no codifica
+  const F = run(t);
+  assert.deepStrictEqual(bad(F), ['DIFERENCIA LANDA Coordenadas (tabla)', 'DIFERENCIA DF423 Coordenadas (tabla)', 'REVISAR Esperas Espera en la tabla']);
+  assert.ok(F.filter(f => f.field === 'Path terminator' && f.status === 'OK').length >= 25, 'los tramos del reporte están en la tabla');
+  assert.ok(F.some(f => f.ref === 'SEMDI' && f.field === 'Altitud para la carta (azul)' && f.status === 'OK'));
+  assert.ok(F.filter(f => f.status !== 'OK' && f.cells).every(f => f.cells.length), 'cada hallazgo con fila lleva su celda para el círculo');
+  // sin opt.full (uso dentro de «Reporte vs carta») no cambia nada
+  assert.ok(E.compareReportTable(R, t).every(f => ['Fijo', 'Coordenadas (tabla)'].includes(f.field)));
+  // errores inyectados
+  const mut = fn => { const rows = t.rows.map(r => ({ ...r })); fn(rows); return { ...t, rows }; };
+  const at = (rows, seq, fix) => rows.find(r => r.seq === seq && r.fix === fix);
+  assert.ok(bad(run(mut(rows => { at(rows, '50', 'DF510').pt = 'DF'; }))).includes('DIFERENCIA TENIL · UGSOR → DF510 Path terminator'));
+  assert.ok(bad(run(mut(rows => { rows.splice(rows.indexOf(at(rows, '40', 'UGSOR')), 1); }))).some(x => /^NO ENCONTRADO VURID · VUBUS → UGSOR Tramo$|^NO ENCONTRADO TENIL · VUBUS → UGSOR Tramo$/.test(x)));
+  const a1 = bad(run(mut(rows => { for (const r of rows) if (r.fix === 'SEMDI') r.alt = '+3000'; })));
+  assert.ok(a1.includes('DIFERENCIA SEMDI ARINC vs altitud mínima') && a1.includes('REVISAR SEMDI Altitud para la carta (azul)'), a1.join(' | '));
+  const h = bad(run(mut(rows => { rows.push({ ...at(rows, '10', 'LANDA'), seq: '80', pt: 'HM', turn: 'R', alt: '5000', speed: '-230', dist: '4.0', crsM: '173' }); })));
+  assert.ok(h.includes('DIFERENCIA Espera LANDA Viraje') && h.includes('DIFERENCIA Espera LANDA Velocidad de la espera') && !h.some(x => /LANDA (Altitud de la espera|Distancia|Rumbo)/.test(x)), h.join(' | '));
+});

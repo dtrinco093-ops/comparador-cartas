@@ -232,6 +232,26 @@ const shots = process.argv[2];
       }
       await p.click('#chk [data-chkw=lrc]');
       await p.waitForSelector('#chkCart', { timeout: 30000 });
+      // Reporte vs tabla: A = reporte, B = ARINC 424 (la carta y la hoja de texto quedan guardadas sin usar)
+      await p.click('#modes button[data-m=rt]');
+      const rtA = await p.textContent('#nameA'), rtB = await p.textContent('#nameB');
+      if (!rtA.startsWith('sadf-reporte.pdf') || !rtB.startsWith('sadf-tabla.pdf')) throw new Error(`«Reporte vs tabla» no ubicó reporte y ARINC: ${rtA} | ${rtB}`);
+      if (!/sadf-carta\.pdf/.test(await p.textContent('#parked'))) throw new Error('la carta tendría que quedar guardada sin usar');
+      await p.click('#go');
+      await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
+      const rtT = await p.textContent('#resTitle'), rtL = await p.textContent('#list');
+      console.log('reporte vs tabla:', rtT);
+      if (!/LANDA/.test(rtL) || !/Coordenadas \(tabla\)/.test(rtL)) throw new Error('«Reporte vs tabla» no encontró la diferencia de coordenadas de LANDA');
+      await p.waitForSelector('#view .cv canvas', { timeout: 30000 });
+      if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rt.png'), fullPage: false }); }
+      await p.waitForSelector('#chk .chkSec', { timeout: 30000 });
+      if (await p.$('#chk [data-chkw=lrc]')) throw new Error('sin carta no va la checklist cartográfica');
+      for (const id of ['#dlVi', '#dlPdf']) {
+        const d = p.waitForEvent('download', { timeout: 60000 }); await p.click(id);
+        const dd = await d, n = dd.suggestedFilename(); console.log('reporte vs tabla:', n);
+        if (shots) await dd.saveAs(path.join(shots, 'rt-' + n));
+        if (id === '#dlVi' && n !== 'sadf-tabla_LVL_Draft_A.docx') throw new Error('nombre de la VI en reporte vs tabla: ' + n);
+      }
     } else console.log('(sin plantilla STAR en plantillas/: se prueba solo el aviso)');
   } else console.log('(sin muestras SADF: se salta reporte vs carta)');
   console.log('errores de consola:', errs.length ? errs : 'ninguno');
