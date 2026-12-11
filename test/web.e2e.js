@@ -117,6 +117,9 @@ const shots = process.argv[2];
     // con la ARINC del casillero C: coordenadas de la tabla controladas y sin avisos de altitud por tramo
     if (txt.includes('Altitud máxima por tramo')) throw new Error('el resultado no usó la ARINC 424 (siguen los avisos de altitud por tramo)');
     for (const want of ['CURSE', "369'", "S 34°25'42.97\""]) if (!txt.includes(want)) throw new Error('falta en la lista de reporte vs carta: ' + want);
+    // la diferencia de texto de la hoja de texto se ve marcada sobre esa hoja, debajo de la carta
+    await p.waitForSelector('#view .cv.sheet canvas', { timeout: 30000 });
+    if (!(await p.textContent('#view')).includes('Hoja de texto')) throw new Error('falta el rótulo de la hoja de texto en la vista');
     if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rc.png'), fullPage: false }); }
     const dl2 = p.waitForEvent('download', { timeout: 60000 });
     await p.click('#dlPdf');

@@ -6,9 +6,36 @@
 
   /* ---------- Extracción de texto ---------- */
   async function extractPage(page) {
-    const vp = page.getViewport({ scale: 1 });
-    const W = vp.width, H = vp.height;
     const tc = await page.getTextContent();
+    let pg = readItems(page, tc, 0);
+    // Carta horizontal guardada «acostada» en una hoja vertical (como se imprime en la AIP), o al revés:
+    // si la mayor parte del texto no está derecho, se gira la página para leerla derecha. El giro queda
+    // en pg.turn (grados, horario) y la imagen se dibuja con el mismo giro, así los círculos coinciden.
+    const turn = pageTurn(pg.items);
+    if (turn) pg = readItems(page, tc, turn);
+    pg.turn = turn;
+    pg.orient = pg.W > pg.H ? 'horizontal' : 'vertical';
+    return pg;
+  }
+  // giro (0, 90, 180, 270) que deja derecha la mayor parte del texto, pesado por cantidad de letras
+  function pageTurn(items) {
+    const w = { 0: 0, 90: 0, 180: 0, 270: 0 };
+    let tot = 0;
+    for (const it of items) {
+      const n = it.s.replace(/\s+/g, '').length; if (!n) continue;
+      const a = ((Math.round(it.ang / 90) * 90) % 360 + 360) % 360, d = Math.abs(((it.ang - a) % 360 + 540) % 360 - 180);
+      if (d > 10) continue; // texto inclinado (rótulos sobre rutas): no decide
+      w[a] += n; tot += n;
+    }
+    if (tot < 40) return 0;
+    const best = [90, 180, 270].sort((p, q) => w[q] - w[p])[0];
+    // el texto a 90º antihorario (se lee de abajo hacia arriba) se endereza girando la hoja 90º en sentido horario
+    return w[best] > tot * 0.5 && w[best] > w[0] * 1.5 ? best : 0;
+  }
+  function readItems(page, tc, turn) {
+    const rotation = (((page.rotate || 0) + turn) % 360 + 360) % 360;
+    const vp = turn ? page.getViewport({ scale: 1, rotation }) : page.getViewport({ scale: 1 });
+    const W = vp.width, H = vp.height;
     const items = [];
     // Se pasa cada texto al espacio de pantalla del viewport: así las páginas con /Rotate 90
     // (tablas apaisadas del SUP) quedan con la misma geometría que las que no están rotadas.
@@ -135,9 +162,17 @@
       let p = proc;
       if (!p) { const m = all.match(/(?:approach|departure|arrival) chart\s+(.{3,40}?)(?:\s{2,}|$)/i); if (m) p = normProc(m[1]); }
       if (!p && chartType === 'wac') { const m = all.match(/\b(\d{4})\b/); p = m ? 'WAC ' + m[1] : 'WAC'; }
-      return { kind: 'chart', proc: p, title: p };
+      return { kind: 'chart', proc: p, title: p, textSheet: isTextSheet(pg) };
     }
     return { kind: 'other', proc: '', title: '' };
+  }
+  // Hoja de texto de la carta (segunda hoja: descripción, falla de comunicaciones…): tiene el rótulo del
+  // procedimiento pero casi todo son renglones largos. Una carta es sobre todo rótulos cortos
+  // (fijos, altitudes, rumbos): en las muestras, 78 % o más de rótulos de 1-2 palabras; la hoja de texto, 8 %.
+  function isTextSheet(pg) {
+    const rs = pg.runs.filter(r => r.s.trim()), n = rs.length; if (n < 8) return false;
+    const w = r => r.s.trim().split(/\s+/).length;
+    return rs.filter(r => w(r) <= 2).length / n < 0.4 && rs.filter(r => w(r) >= 6).length / n > 0.3;
   }
   const normProc = s => (s || '').toUpperCase().replace(/[“”"']/g, '').replace(/\s+/g, ' ').trim();
 
@@ -900,7 +935,7 @@
       return { key: g.key, label: g.label, n: fs.length, pixels: px, w, h,
         marks: fs.filter(f => f.pos).map(f => ({ n: f.n, status: f.status, x: f.pos.x * sc, y: f.pos.y * sc })),
         boxes: fs.flatMap(f => zones(f).map(b => ({ n: f.n, status: f.status, x: b.x * sc, y: b.y * sc, w: b.w * sc, h: b.h * sc }))),
-        unplaced: fs.filter(f => !f.pos && !f.box).map(f => f.n) };
+        unplaced: fs.filter(f => !f.pos && !f.box && !f.at).map(f => f.n) };
     });
   }
 
@@ -1821,15 +1856,18 @@
   const pgName = p => { const f = p.fname || (p.file ? String(p.file).split(/[\\/]/).pop() : ''); return (f ? f + ' ' : '') + 'pág. ' + (p.pnum || p.num); };
   function compareReportChart(R, side, opt = {}) {
     const out = [], o = { ...DEFAULTS, ...opt };
-    const charts = (side.pages || []).filter(p => p.kind === 'chart'), others = (side.pages || []).filter(p => p.kind !== 'chart' && p.kind !== 'table' && p.kind !== 'report');
+    // la hoja de texto de la carta no es la carta: se usa solo para buscar textos (no tiene encabezado, planta ni perfil)
+    const charts = (side.pages || []).filter(p => p.kind === 'chart' && !p.textSheet), others = (side.pages || []).filter(p => (p.kind !== 'chart' || p.textSheet) && p.kind !== 'table' && p.kind !== 'report');
     const allPg = charts.concat(others);
     const base = { kind: 'Reporte vs carta', proc: R.proc };
-    if (!charts.length) return [F({ ...base, ref: 'Carta', field: 'Carta del procedimiento', expected: R.proc || 'carta', found: '—', status: 'NO ENCONTRADO', note: 'No hay una carta en el archivo de la carta' })];
+    if (!charts.length) return [F({ ...base, ref: 'Carta', field: 'Carta del procedimiento', expected: R.proc || 'carta', found: '—', status: 'NO ENCONTRADO', note: others.some(p => p.textSheet) ? 'Solo está la hoja de texto: falta la carta' : 'No hay una carta en el archivo de la carta' })];
     const score = pg => R.fixes.filter(f => pg.runs.some(r => r.t === f.ident)).length + (tok(pg.proc || '') === tok(R.proc || '') ? 5 : 0);
     const pg = charts.slice().sort((a, b) => score(b) - score(a))[0];
     // copias de los runs con su página (no se modifican los objetos de la página leída)
     const allRuns = allPg.flatMap(p => p.runs.map(r => ({ ...r, pg: p }))), runs = allRuns.filter(r => r.pg === pg);
     const on = r => (r && r.pg === pg ? { x: r.x, y: r.y } : null);
+    // texto encontrado en otra página (hoja de texto): su posición en esa página, para marcarla con círculo y número
+    const off = r => (r && r.pg && r.pg !== pg ? { x: r.x, y: r.y, side: r.pg.side || null, num: r.pg.num, label: pgName(r.pg) } : null);
     const add = f => out.push(F({ ...base, ...f }));
     const G = georef(pg, R.fixes);
     const T = c => (G && c ? G(c) : null);
@@ -1930,7 +1968,7 @@
       // o un nombre de 5 caracteres pegado a otro texto de la misma línea («2500 FT BE409»: el SAR junto al fijo)
       const labs = runs.filter(r => r.t === f.ident || r.t === '(' + f.ident + ')' || (/NAVAID/i.test(f.cat || '') && r.t.startsWith(f.ident) && /^1[01]\d\.\d{1,2}$/.test(r.t.slice(f.ident.length))) || (f.ident.length >= 5 && Math.abs(r.ang) < 5 && r.s.trim().split(/\s+/).length <= 4 && (r.s.trim().split(/\s+/).pop() === f.ident || r.s.trim().split(/\s+/)[0] === f.ident)));
       const inText = !labs.length && allRuns.find(r => r.t.includes(f.ident));
-      add({ ref: f.ident, field: 'Fijo en la carta', expected: f.ident, found: labs.length ? `${labs.length} rótulo(s)` : inText ? 'solo en textos' : '—', status: labs.length ? 'OK' : inText ? 'REVISAR' : 'NO ENCONTRADO', note: labs.length ? '' : 'El fijo del reporte no figura como rótulo en la carta', pos: on(labs[0]) });
+      add({ ref: f.ident, field: 'Fijo en la carta', expected: f.ident, found: labs.length ? `${labs.length} rótulo(s)` : inText ? 'solo en textos' : '—', status: labs.length ? 'OK' : inText ? 'REVISAR' : 'NO ENCONTRADO', note: labs.length ? '' : 'El fijo del reporte no figura como rótulo en la carta', pos: on(labs[0]), at: labs.length ? null : off(inText) });
       const coded = arinc && arinc.fixes.has(f.ident) ? arinc.alt.get(f.ident) || [] : null;
       if (coded && coded.length) {
         // restricción codificada: tiene que estar en la carta, junto al fijo, con ese valor
@@ -1988,7 +2026,7 @@
         const close = labs.flatMap(l => near(runs, l, 60, r => anyMax.test(r.t)));
         const hit = close.find(r => re.test(r.t)) || allRuns.find(r => re.test(r.t) && (r.t.includes(fx) || roles.some(ro => new RegExp('(^|[^A-Z])' + ro + 'MAX').test(r.t))));
         const any = !hit && allRuns.find(r => re.test(r.t));
-        add({ ref: fx, field: 'Velocidad (ARINC)', expected: `MAX ${v}KT`, found: hit ? hit.s : close.length ? close[0].s : any ? any.s + ' (no asociada al fijo)' : '—', status: hit ? 'OK' : close.length ? 'DIFERENCIA' : any ? 'REVISAR' : 'NO ENCONTRADO', note: `ARINC 424: velocidad máxima ${v} KT en ${fx}`, pos: on(hit || close[0] || any || labs[0]) });
+        add({ ref: fx, field: 'Velocidad (ARINC)', expected: `MAX ${v}KT`, found: hit ? hit.s : close.length ? close[0].s : any ? any.s + ' (no asociada al fijo)' : '—', status: hit ? 'OK' : close.length ? 'DIFERENCIA' : any ? 'REVISAR' : 'NO ENCONTRADO', note: `ARINC 424: velocidad máxima ${v} KT en ${fx}`, pos: on(hit || close[0] || any || labs[0]), at: off(hit || any) });
       }
     }
     // Esperas
@@ -2111,17 +2149,17 @@
       const m = textMatch(t.text, allRuns);
       if (nextRef && m.cov < 0.9 && !(m.best && m.cand.some(c => c.r === m.best && c.bl >= normTxt(t.text).length * 0.4))) { elsewhere.push(t); continue; }
       const where = m.best ? (m.best.pg === pg ? 'carta' : pgName(m.best.pg)) : '';
-      if (m.cov >= 0.999) { add({ ref: t.ref, field: 'Texto', expected: t.text, found: 'igual (' + where + ')', status: 'OK', pos: on(m.best) }); continue; }
+      if (m.cov >= 0.999) { add({ ref: t.ref, field: 'Texto', expected: t.text, found: 'igual (' + where + ')', status: 'OK', pos: on(m.best), at: off(m.best) }); continue; }
       const src = m.cand.filter(c => c.used || c.r === m.best).sort((a, b) => a.from - b.from).map(c => c.r.s).filter((s, i, a) => a.indexOf(s) === i).join(' ');
       const diff = src ? wordDiff(t.text, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
       if (m.cov < 0.5) add({ ref: t.ref, field: 'Texto', expected: t.text, found: '—', status: 'NO ENCONTRADO', note: 'No se encontró este texto en la carta ni en las páginas de texto cargadas' });
-      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b]) => `«${b}» en vez de «${a}»`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}`, pos: on(m.best) });
+      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b]) => `«${b}» en vez de «${a}»`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}`, pos: on(m.best), at: off(m.best) });
     }
-    if (elsewhere.length) add({ ref: elsewhere[0].ref, field: 'Texto en otra página', expected: elsewhere.map(t => t.text).join(' / '), found: '—', status: 'REVISAR', note: `${elsewhere.length} párrafo(s) del reporte no están en la carta, y la carta remite a otra página («${nextRef.s.trim()}»). Cargá esa página junto con la carta para compararlos.`, pos: on(nextRef) });
+    if (elsewhere.length) add({ ref: elsewhere[0].ref, field: 'Texto en otra página', expected: elsewhere.map(t => t.text).join(' / '), found: '—', status: 'REVISAR', note: `${elsewhere.length} párrafo(s) del reporte no están en la carta, y la carta remite a otra página («${nextRef.s.trim()}»). Cargá esa página junto con la carta para compararlos.`, pos: on(nextRef), at: off(nextRef) });
     if (R.designDate) {
       const r = allRuns.find(x => /FECHADEDISE[ÑN]O/.test(x.t));
       const g = r && (r.s.match(/dise[ñn]o\s*:?\s*([A-Z]{3,10}\.?\s*\d{4})/i) || [])[1];
-      add({ ref: 'Margen', field: 'Fecha de diseño', expected: R.designDate, found: g ? g.toUpperCase() : '—', status: g && tok(g) === tok(R.designDate) ? 'OK' : g ? 'DIFERENCIA' : 'NO ENCONTRADO', pos: on(r) });
+      add({ ref: 'Margen', field: 'Fecha de diseño', expected: R.designDate, found: g ? g.toUpperCase() : '—', status: g && tok(g) === tok(R.designDate) ? 'OK' : g ? 'DIFERENCIA' : 'NO ENCONTRADO', pos: on(r), at: off(r) });
     }
     // Tablas de codificación cargadas junto con la carta: coordenadas de cada fijo contra el reporte
     for (const t of side.tables || []) out.push(...compareReportTable(R, t));

@@ -668,3 +668,54 @@ test('sin ARINC: las altitudes no marcadas para la carta van en un solo aviso (B
   assert.strictEqual(u.length, 1); assert.match(u[0].expected, /NEBOX/); assert.match(u[0].expected, /LANDA/);
   assert.ok(!f.some(x => x.field === 'Altitud mínima del fijo' && x.status === 'REVISAR'));
 });
+
+/* ---------- Orientación y hoja de texto ---------- */
+// PDF con la página girada (/Rotate): la carta queda «acostada», como una carta horizontal impresa en una hoja vertical
+const readRotated = async (f, deg) => {
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(f)), isEvalSupported: false, verbosity: 0 }).promise;
+  const wrap = { numPages: doc.numPages, getPage: async n => { const p = await doc.getPage(n), q = Object.create(p); Object.defineProperty(q, 'rotate', { value: ((p.rotate || 0) + deg) % 360 }); return q; } };
+  return E.readDocument(wrap, 'auto');
+};
+const haveSadfTx = ['sadf-reporte.pdf', 'sadf-carta.pdf', 'sadf-texto.pdf'].every(f => fs.existsSync(S(f)));
+
+test('carta girada 90°, 180° o 270°: se endereza sola y da lo mismo que la original', { skip: !haveSadfTx || !haveBe13 }, async () => {
+  for (const [rep, carta, orient] of [['sadf-reporte.pdf', 'sadf-carta.pdf', 'horizontal'], ['be13-iac-reporte.pdf', 'be13-iac-carta.pdf', 'vertical']]) {
+    const R = [...(await readPdf(S(rep))).reports.values()][0];
+    const sig = pg => E.compareReportChart(R, { pages: [pg], tables: [] }).map(f => `${f.ref}|${f.field}|${f.status}`).sort();
+    const orig = (await readPdf(S(carta))).pages[0];
+    assert.strictEqual(orig.turn, 0); assert.strictEqual(orig.orient, orient, carta);
+    for (const deg of [90, 180, 270]) {
+      const pg = (await readRotated(S(carta), deg)).pages[0];
+      assert.strictEqual(pg.kind, 'chart', `${carta} girada ${deg}°`);
+      assert.strictEqual(pg.turn, (360 - deg) % 360, `${carta} girada ${deg}°: giro para leerla`);
+      assert.strictEqual(pg.orient, orient, `${carta} girada ${deg}°`);
+      assert.deepStrictEqual(sig(pg), sig(orig), `${carta} girada ${deg}°`);
+    }
+  }
+});
+
+test('ninguna página derecha se gira (cartas, tablas apaisadas del SUP, reportes)', { skip: !fs.existsSync(S('sup.pdf')) }, async () => {
+  for (const f of ['sup.pdf', 'aip.pdf', 'sanc-sup.pdf', 'sadf-tabla.pdf', 'sadf-reporte.pdf', 'be13-star-carta.pdf', 'be13-sid-carta.pdf'].filter(x => fs.existsSync(S(x)))) {
+    const D = await readPdf(S(f));
+    assert.deepStrictEqual(D.pages.filter(p => p.turn).map(p => p.num), [], f);
+  }
+});
+
+test('hoja de texto: no es la carta, y sus diferencias se marcan sobre ella', { skip: !haveSadfTx }, async () => {
+  const R = [...(await readPdf(S('sadf-reporte.pdf'))).reports.values()][0];
+  const C = (await readPdf(S('sadf-carta.pdf'))).pages[0], T = (await readPdf(S('sadf-texto.pdf'))).pages[0];
+  assert.ok(T.textSheet, 'la hoja de texto se reconoce'); assert.ok(!C.textSheet, 'la carta no es hoja de texto');
+  for (const f of ['aip.pdf', 'sup.pdf', 'be13-iac-carta.pdf', 'be13-sid-carta.pdf'].filter(x => fs.existsSync(S(x))))
+    for (const p of (await readPdf(S(f))).pages.filter(p => p.kind === 'chart')) assert.ok(!p.textSheet, `${f} pág. ${p.num} es carta`);
+  // carta y hoja de texto en el mismo casillero, la hoja primero: el encabezado se busca en la carta
+  const F = E.compareReportChart(R, { pages: [T, C].map(p => ({ ...p, side: 'B' })), tables: [] });
+  for (const k of ['AD ELEV', 'Altitud de transición', 'Variación magnética (año)']) assert.strictEqual(F.find(f => f.field === k).status, 'OK', k);
+  // la hoja de texto en su casillero: los textos hallados ahí llevan su posición en esa hoja
+  const F2 = E.compareReportChart(R, { pages: [C, { ...T, kind: 'other', side: 'T' }], tables: [] });
+  const tx = F2.filter(f => f.field === 'Texto' && f.at);
+  assert.ok(tx.length >= 10 && tx.every(f => f.at.side === 'T' && f.at.num === 1 && f.at.x > 0 && f.at.y > 0 && !f.pos));
+  assert.ok(tx.some(f => f.status === 'DIFERENCIA'), 'la diferencia del texto de falla de comunicaciones está en la hoja de texto');
+  // solo la hoja de texto: falta la carta (no se inventan diferencias del encabezado)
+  const F3 = E.compareReportChart(R, { pages: [T], tables: [] });
+  assert.strictEqual(F3.length, 1); assert.match(F3[0].note, /Solo está la hoja de texto/);
+});

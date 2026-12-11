@@ -137,6 +137,10 @@ Las plantillas de verificación son los modelos recibidos **en blanco**: `planti
 
 Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte tiene más datos que la carta; lo que va a la carta está en **azul o celeste**. El color se lee del PDF (el operador de relleno de cada texto), no de una imagen, así que es exacto. Las secciones se reconocen por el **título**, no por el número, porque la numeración cambia entre el reporte de SID, STAR y aproximación.
 
+**Carta vertical u horizontal, y hoja de texto.** Al leer cada página se mira hacia dónde está escrita la mayor parte del texto (pesado por cantidad de letras, sin contar los rótulos inclinados sobre las rutas). Si la página está «acostada» (una carta horizontal guardada en una hoja vertical, como se imprime en la AIP, o una carta girada 180°), se endereza antes de leerla y se dibuja con el mismo giro, así el encabezado, el título y los círculos quedan donde corresponden. El casillero lo informa («1 horizontal · 1 girada para leer»). Probado girando 90°, 180° y 270° la STAR de SADF y la IAC de BE13: dan los mismos hallazgos que la original; ninguna de las 220 páginas derechas de las muestras se gira.
+
+La hoja de texto de la carta (descripción, falla de comunicaciones) tiene el rótulo del procedimiento, pero no es la carta: casi todo son renglones largos (en las muestras, 8 % de rótulos de 1-2 palabras, contra 78 % o más en las cartas). Se reconoce sola y nunca se compara como carta: no busca ahí encabezado, TA, AD ELEV ni variación. Sirve para encontrar los textos del reporte, cargada en su casillero o en el mismo PDF que la carta. Los textos hallados en la hoja de texto (iguales, con diferencias o para revisar) se marcan **sobre esa hoja**, con círculo y número: en la página, debajo de la carta, y en el registro PDF, en una hoja «Diferencias · hoja de texto» o «Para revisar · hoja de texto» después de la carta.
+
 | Del reporte | En la carta | Cómo se compara |
 |---|---|---|
 | Procedure Identification + designadores, AD Name, ICAO | Título | Igual, sin importar espacios (sirve para títulos girados 90°) |
