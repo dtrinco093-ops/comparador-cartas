@@ -803,10 +803,13 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(r), seq: r.seq, field: label + ' · formato', expected: c.raw.replace(/(\d),(\d)/g, '$1.$2'), found: c.raw, status: 'REVISAR', note: 'Separador decimal con coma; el resto de la tabla usa punto. El valor se leyó igual para los controles.', page: r.page, side: opt.side, cells: cellsOf(cellOf(r, c.k, opt.side)) }));
     }
     if (decl.length > 1) {
+      // En un tramo largo la variación cambia a lo largo del tramo: sigue siendo REVISAR, pero la nota lo explica.
+      const isLong = d => +d.r.dist > 30;
       const sorted = decl.map(d => d.d).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
       for (const d of decl) {
         const dev = Math.abs(d.d - med);
-        if (dev > 1.0) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(d.r), seq: d.r.seq, field: 'Variación (M−T)', expected: med.toFixed(1) + '°', found: d.d.toFixed(1) + '°', status: 'REVISAR', note: 'La diferencia magnético−verdadero de este tramo no coincide con el resto del procedimiento', page: d.r.page, side: opt.side, cells: cellsOf(cellOf(d.r, 'crsM', opt.side)) }));
+        if (dev > 1.0) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(d.r), seq: d.r.seq, field: 'Variación (M−T)', expected: med.toFixed(1) + '°', found: d.d.toFixed(1) + '°', status: 'REVISAR',
+          note: isLong(d) ? `Tramo largo (${d.r.dist} NM): la variación cambia a lo largo del tramo; confirmar en qué punto se tomó` : 'La diferencia magnético−verdadero de este tramo no coincide con el resto del procedimiento', page: d.r.page, side: opt.side, cells: cellsOf(cellOf(d.r, 'crsM', opt.side)) }));
       }
     }
     // coordenadas del mismo fijo repetidas con distinto valor
@@ -869,9 +872,11 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const tc = Math.max(0, Math.min(1, t));
     return { d: Math.hypot(px - (ax + tc * dx), py - (ay + tc * dy)), t };
   }
-  function chartLabels(pg) {
+  // navs: radioayudas de 3 letras de la tabla (VOR/NDB de inicio de una STAR). Solo se aceptan esas, como rótulo suelto:
+  // un patrón genérico de 3 letras tomaría GND, APP, TWR, etc.
+  function chartLabels(pg, navs) {
     const runs = pg.runs;
-    const fixes = runs.filter(r => FIX_RE.test(r.t) && !/\s/.test(r.s) && !/^FL\d{3}$/.test(r.t) && !STOP.has(r.t));
+    const fixes = runs.filter(r => (FIX_RE.test(r.t) || (navs && navs.has(r.t) && r.s.trim() === r.t)) && !/\s/.test(r.s) && !/^FL\d{3}$/.test(r.t) && !STOP.has(r.t));
     const crs = runs.filter(r => /^\d{3}º$/.test(r.t)).map(r => ({ ...r, v: r.t.slice(0, 3) }));
     const dist = runs.filter(r => /^\d{1,3}\.\d$/.test(r.t)).map(r => ({ ...r, v: r.t }));
     const alts = [];
@@ -882,10 +887,10 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
   function compareChartTable(pg, t, opt) {
     const out = [];
-    const L = chartLabels(pg);
+    const tableFixes = new Set(t.rows.map(r => r.fix));
+    const L = chartLabels(pg, new Set([...tableFixes].filter(f => /^[A-Z]{3}$/.test(f))));
     const occ = fx => L.fixes.filter(f => f.t === fx);
     const base0 = { proc: t.proc, kind: 'Carta vs tabla', page: pg.num, side: 'C' }, base = base0;
-    const tableFixes = new Set(t.rows.map(r => r.fix));
     // 1) Fijos de la tabla en la carta
     for (const fx of tableFixes) {
       const o = occ(fx);
@@ -917,11 +922,21 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         const near = (lab, c) => {
           if (hold) { const d = Math.hypot(lab.x - c[0].x, lab.y - c[0].y); return d < opt.holdRadius ? d : null; }
           const s = segDist(lab.x, lab.y, c[0].x, c[0].y, c[1].x, c[1].y);
-          return s.d < opt.corridor && s.t > -0.15 && s.t < 1.15 ? s.d : null;
+          // una radioayuda de 3 letras suele estar dentro de un recuadro "fuera de escala": el rótulo no está sobre la línea
+          // sino a un costado, así que el tramo que llega a ella se busca con un corredor 1.5× más ancho
+          const w = opt.corridor * (/^[A-Z]{3}$/.test(c[0].t) || /^[A-Z]{3}$/.test(c[1].t) ? 1.5 : 1);
+          return s.d < w && s.t > -0.15 && s.t < 1.15 ? s.d : null;
         };
         // Se juntan todos los tramos y después se asignan rótulos 1 a 1 (ver más abajo):
         // un mismo rótulo "9.0" ya no puede justificar dos tramos distintos.
-        const check = (field, val, labels, fmt, col) => { if (val && /^\d/.test(val)) pending.push({ ref, seq: r.seq, field, val, labels, fmt, combos, near, row: r, col }); };
+        // Un tramo común a varias transiciones (p. ej. MUGUL → VUPOL repetido en cada STAR) se controla una sola vez:
+        // si cada copia pidiera su propio rótulo, la 2.ª en adelante tomaría el rótulo de otro tramo como "error".
+        const check = (field, val, labels, fmt, col) => {
+          if (!val || !/^\d/.test(val)) return;
+          const k = [hold ? 'H' : p.fix, r.fix, field, val].join('|'), prev = pending.find(q => q.key === k);
+          if (prev) { prev.seqs.push(r.seq); return; }
+          pending.push({ key: k, ref, seq: r.seq, seqs: [r.seq], field, val, labels, fmt, combos, near, row: r, col });
+        };
         if (r.crsM && /^\d{3}/.test(r.crsM)) check('Curso magnético', r.crsM.slice(0, 3), L.crs, v => v + 'º', 'crsM');
         if (r.dist && /^\d/.test(r.dist)) {
           if (hold) {
@@ -938,9 +953,13 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     pending.forEach((q, qi) => { for (const c of q.combos) for (const lab of q.labels) { if (lab.v !== q.val) continue; const d = q.near(lab, c); if (d != null) pairs.push({ qi, lab, d }); } });
     pairs.sort((x, y) => x.d - y.d);
     for (const pr of pairs) { if (got.has(pr.qi) || used.has(pr.lab)) continue; got.set(pr.qi, pr.lab); used.add(pr.lab); }
+    // Tramos que salen de un fijo sin rótulo (inicio fuera de escala, solo en un texto): su rótulo no se puede ubicar,
+    // pero tampoco puede ser "el valor equivocado" de otro tramo. Se reservan los rótulos libres con su valor.
+    for (const q of pending) if (!q.combos.length) for (const lab of q.labels) if (lab.v === q.val) used.add(lab);
     pending.forEach((q, qi) => {
       const { ref, seq, field, val, labels, fmt, combos, near } = q, base = { ...base0, _row: q.row, _col: q.col };
-      if (got.has(qi)) { out.push(F({ ...base, ref, seq, field, expected: fmt(val), found: fmt(val), status: 'OK', pos: got.get(qi) })); return; }
+      const common = q.seqs.length > 1 ? `Tramo común a ${q.seqs.length} transiciones (Seq ${q.seqs.join(', ')}): se controla una vez` : '';
+      if (got.has(qi)) { out.push(F({ ...base, ref, seq, field, expected: fmt(val), found: fmt(val), status: 'OK', note: common, pos: got.get(qi) })); return; }
       if (!combos.length) {
         const any = labels.find(l => l.v === val);
         out.push(F({ ...base, ref, seq, field, expected: fmt(val), found: any ? fmt(any.v) + ' (sin vincular)' : '—', status: any ? 'REVISAR' : 'NO ENCONTRADO',
@@ -954,6 +973,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         if (used.has(lab)) continue;
         if (!best || d < best.d) best = { lab, d };
       }
+      if (best && shared && shared.d <= best.d) best = null; // el rótulo correcto está más cerca: es compartido, no un error
       if (best) out.push(F({ ...base, ref, seq, field, expected: fmt(val), found: fmt(best.lab.v), status: 'DIFERENCIA', note: 'El rótulo junto al tramo tiene otro valor', pos: best.lab }));
       else if (shared) out.push(F({ ...base, ref, seq, field, expected: fmt(val), found: fmt(val) + ' (rótulo compartido)', status: 'REVISAR', note: 'El único rótulo con este valor ya corresponde a otro tramo: confirmar que un solo rótulo cubre los dos', pos: shared.lab }));
       else {

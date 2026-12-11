@@ -719,3 +719,24 @@ test('hoja de texto: no es la carta, y sus diferencias se marcan sobre ella', { 
   const F3 = E.compareReportChart(R, { pages: [T], tables: [] });
   assert.strictEqual(F3.length, 1); assert.match(F3[0].note, /Solo está la hoja de texto/);
 });
+
+test('STAR B22: el tramo común MUGUL → VUPOL de las 6 transiciones se controla una vez y no da falsas diferencias', { skip: !fs.existsSync(S('b22-star-carta.pdf')) }, async () => {
+  const pg = (await readPdf(S('b22-star-carta.pdf'))).pages.find(p => p.kind === 'chart');
+  const t = [...(await readPdf(S('b22-star-arinc.pdf'))).tables.values()][0];
+  const F = E.compareChartTable(pg, t, E.DEFAULTS);
+  assert.deepStrictEqual(F.filter(f => f.status !== 'OK').map(f => `${f.ref} ${f.field}`), []);
+  const mv = F.filter(f => f.ref === 'MUGUL → VUPOL');
+  assert.deepStrictEqual(mv.map(f => f.field + ' ' + f.found).sort(), ['Curso magnético 054º', 'Distancia (NM) 6.1 NM']);
+  assert.match(mv[0].note, /común a 6 transiciones/);
+  // las radioayudas de inicio (SNT, NIN, DIL) se reconocen como rótulos y sus tramos se controlan
+  for (const fx of ['SNT', 'NIN', 'DIL']) assert.strictEqual(F.filter(f => f.ref === `${fx} → MUGUL` && f.status === 'OK').length, 2, fx);
+  // un error real se sigue viendo: 054º → 055º en la carta, y 101º → 110º en el tramo NIN → MUGUL
+  const mut = (from, to) => ({ ...pg, runs: pg.runs.map(r => r.t === from ? { ...r, t: to, s: to } : r) });
+  const d1 = E.compareChartTable(mut('054º', '055º'), t, E.DEFAULTS).filter(f => f.status !== 'OK');
+  assert.ok(d1.some(f => f.ref === 'MUGUL → VUPOL' && f.field === 'Curso magnético' && f.status !== 'OK'), JSON.stringify(d1.map(f => f.ref)));
+  const d2 = E.compareChartTable(mut('101º', '110º'), t, E.DEFAULTS).filter(f => f.status !== 'OK');
+  assert.ok(d2.some(f => f.ref === 'NIN → MUGUL' && f.status === 'DIFERENCIA' && f.found === '110º'), JSON.stringify(d2.map(f => [f.ref, f.status, f.found])));
+  // la variación M−T de los tramos largos queda para revisar, con la explicación
+  const v = E.checkTable(t, { ...E.DEFAULTS, side: 'B' }).filter(f => f.field === 'Variación (M−T)');
+  assert.ok(v.length && v.every(f => f.status === 'REVISAR' && /Tramo largo/.test(f.note)));
+});

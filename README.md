@@ -286,6 +286,16 @@ Para comparar sin aplicar las reglas:
 npm run compare -- A.pdf B.pdf --sin-esperados
 ```
 
+## Carta vs tabla: cómo se leen los tramos
+
+- La fila con Seq N (10, 20, 30…) tiene el curso y la distancia del tramo **que llega** a su fijo desde el de la fila anterior. Por ejemplo, la fila 30 VUPOL tiene el tramo MUGUL → VUPOL. Cada vez que vuelve a empezar la numeración (o aparece un IF) empieza otra transición.
+- Cada rótulo de la carta justifica **un solo** tramo: los pares tramo–rótulo se asignan de a uno, del más cercano al más lejano.
+- **Tramo común a varias transiciones.** En una STAR con varias transiciones que terminan en el mismo tramo (MUGUL → VUPOL en las 6 de la B22), ese tramo está dibujado y rotulado una sola vez. Por eso se controla una sola vez: el hallazgo dice en qué transiciones (Seq) se repite. Antes, la 2.ª copia en adelante tomaba como "error" el rótulo de otro tramo (101º / 107.4 de NIN → MUGUL).
+- **Radioayudas de inicio.** Las radioayudas de 3 letras de la tabla (SNT, NIN, DIL) se aceptan como rótulo de fijo solo si figuran en la tabla y están solas, así que GND, APP y TWR no cuentan. Como suelen estar en un recuadro "fuera de escala", al costado de la línea, el tramo que llega a ellas se busca con un corredor 1,5 veces más ancho.
+- **Rótulos reservados.** Si un tramo sale de un fijo que no está rotulado, su rótulo queda reservado y no se usa como "valor equivocado" de otro tramo.
+- **Rótulo compartido.** Si el rótulo con el valor correcto está más cerca del tramo que uno con otro valor, sale **Revisar (rótulo compartido)** y no Diferencia.
+- **Variación M−T en tramos largos.** En la consistencia interna, la variación (magnético − verdadero) de un tramo de más de 30 NM sigue saliendo **Revisar** si se aparta más de 1° de la mediana del procedimiento. La nota aclara que en un tramo largo la variación cambia a lo largo del recorrido, así que hay que confirmar en qué punto se tomó.
+
 ## Tolerancias por defecto
 
 - Distancia: **0,06 NM**.
