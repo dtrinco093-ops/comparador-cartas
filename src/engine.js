@@ -1889,6 +1889,24 @@
     // altitud del fijo: rótulo de altitud justo debajo del nombre (no una cota de obstáculo)
     const altBelow = (lab, want) => runs.filter(r => r !== lab && ALT_LAB.test(r.t) && Math.abs(r.x - lab.x) <= 30 && r.y - lab.y > 0 && r.y - lab.y <= 22 && (sameAlt(labAlt(r), want) || ((labAlt(r).fl || labAlt(r).ft >= 1000) && !obstLabels.has(labAlt(r).ft)))).sort((a, b) => (a.y - lab.y) - (b.y - lab.y))[0];
     const chartCoords = runs.map(r => ({ r, m: r.s.replace(/\s+/g, ' ').match(CH_COORD) })).filter(x => x.m);
+    // ARINC 424 cargada junto con la carta: es la que decide qué fijos llevan altitud y velocidad en la carta
+    // (el reporte da la altitud mínima de diseño; la restricción publicada es la codificada)
+    const arinc = (() => {
+      const rows = (side.tables || []).flatMap(t => t.rows || []).filter(r => r.fix);
+      if (!rows.length) return null;
+      const A = { fixes: new Set(), alt: new Map(), spd: new Map() };
+      for (const r of rows) {
+        A.fixes.add(r.fix);
+        const raw = String(r.alt || '').replace(/\s+/g, '').toUpperCase(), vals = /^RW\d/.test(r.fix) ? [] : raw.match(/FL\d{3}|\d{3,5}/g) || [];
+        if (vals.length) { const L = A.alt.get(r.fix) || []; if (!L.some(x => x.raw === raw)) L.push({ raw, desc: /^[+\-@B]/.test(raw) ? raw[0] : '@', vals: vals.map(v => v.startsWith('FL') ? { fl: +v.slice(2) } : { ft: +v }), seq: r.seq }); A.alt.set(r.fix, L); }
+        const sp = String(r.speed || '').match(/(\d{3})/);
+        if (sp) { const L = A.spd.get(r.fix) || []; if (!L.includes(+sp[1])) L.push(+sp[1]); A.spd.set(r.fix, L); }
+      }
+      return A;
+    })();
+    const ftOf = a => !a ? null : a.fl != null ? a.fl * 100 : a.ft;
+    const nearAlt = l => near(runs, l, 40, r => ALT_LAB.test(r.t) && !obstLabels.has(labAlt(r).ft) && (labAlt(r).fl || labAlt(r).ft >= 1000));
+    const undecided = [];
     for (const f of R.fixes) {
       if (/^RW\d/.test(f.ident) || /LTP|FTP/i.test(f.type || '')) continue;
       // radioayuda rotulada con su frecuencia en el mismo texto: «AE 109.5»
@@ -1896,13 +1914,35 @@
       const labs = runs.filter(r => r.t === f.ident || r.t === '(' + f.ident + ')' || (/NAVAID/i.test(f.cat || '') && r.t.startsWith(f.ident) && /^1[01]\d\.\d{1,2}$/.test(r.t.slice(f.ident.length))) || (f.ident.length >= 5 && Math.abs(r.ang) < 5 && r.s.trim().split(/\s+/).length <= 4 && (r.s.trim().split(/\s+/).pop() === f.ident || r.s.trim().split(/\s+/)[0] === f.ident)));
       const inText = !labs.length && allRuns.find(r => r.t.includes(f.ident));
       add({ ref: f.ident, field: 'Fijo en la carta', expected: f.ident, found: labs.length ? `${labs.length} rótulo(s)` : inText ? 'solo en textos' : '—', status: labs.length ? 'OK' : inText ? 'REVISAR' : 'NO ENCONTRADO', note: labs.length ? '' : 'El fijo del reporte no figura como rótulo en la carta', pos: on(labs[0]) });
-      if (f.alt) {
+      const coded = arinc && arinc.fixes.has(f.ident) ? arinc.alt.get(f.ident) || [] : null;
+      if (coded && coded.length) {
+        // restricción codificada: tiene que estar en la carta, junto al fijo, con ese valor
+        for (const c of coded) for (const v of c.vals) {
+          if (!labs.length) break;
+          const below = labs.map(l => altBelow(l, v)).filter(Boolean), around = labs.flatMap(nearAlt);
+          const hit = below.concat(around).find(r => sameAlt(labAlt(r), v)), other = below.length ? below : around;
+          add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: altLabel(v), found: hit ? hit.s : other.length ? [...new Set(other.map(r => r.s))].join(', ') : '—', status: hit ? 'OK' : other.length ? 'DIFERENCIA' : 'NO ENCONTRADO', note: `ARINC 424: ${c.raw} (secuencia ${c.seq})${hit ? '; la simbología (sub/sobrerrayado) se controla a ojo' : other.length ? '; la altitud junto al fijo es otra' : '; la carta no muestra la altitud codificada'}`, pos: on(hit || other[0] || labs[0]) });
+        }
+        // la restricción codificada no puede quedar por debajo de la altitud mínima del reporte
+        if (f.alt) for (const c of coded) {
+          if (c.desc === '-') continue; // «a o por debajo»: no fija un piso
+          const low = Math.min(...c.vals.map(ftOf)), min = ftOf(f.alt);
+          add({ ref: f.ident, field: 'ARINC vs altitud mínima', expected: '≥ ' + altLabel(f.alt), found: c.raw, status: low >= min ? 'OK' : 'DIFERENCIA', note: low >= min ? 'La restricción codificada respeta la altitud mínima del reporte' : `La ARINC 424 permite ${low} ft y el reporte da una mínima de ${min} ft (${f.altTxt || altStr(f.alt)})` });
+        }
+      } else if (coded) {
+        // la ARINC no restringe este fijo: no hace falta altitud en la carta
+        const shown = labs.map(l => altBelow(l, null)).filter(Boolean);
+        if (shown.length) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: [...new Set(shown.map(r => r.s))].join(', '), status: 'REVISAR', note: 'La carta muestra una altitud en un fijo que la ARINC 424 no restringe', pos: on(shown[0]) });
+        else if (f.alt && R.anyBlue && f.altBlue) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: altLabel(f.alt) + ' en el reporte (azul)', status: 'REVISAR', note: 'El reporte marca la altitud para la carta y la ARINC 424 no la codifica: definir cuál vale', pos: on(labs[0]) });
+      } else if (f.alt) {
         const found = labs.map(l => altBelow(l, f.alt)).filter(Boolean);
         const okR = found.find(r => sameAlt(labAlt(r), f.alt));
         const exp = altLabel(f.alt);
         const required = R.anyBlue ? f.altBlue : false;
         if (okR) add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: exp, found: okR.s, status: 'OK', note: required ? '' : 'No está marcada para la carta, pero coincide', pos: on(okR) });
-        else if (found.length) add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: exp, found: found.map(r => r.s).join(', '), status: required ? 'DIFERENCIA' : 'REVISAR', note: 'Reporte: ' + (f.altTxt || altStr(f.alt)) + (required ? '' : ' (no marcada en azul)'), pos: on(found[0]) });
+        else if (found.length && required) add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: exp, found: found.map(r => r.s).join(', '), status: 'DIFERENCIA', note: 'Reporte: ' + (f.altTxt || altStr(f.alt)), pos: on(found[0]) });
+        // no marcada para la carta y la carta muestra otra: sin la ARINC no se puede decidir; van todas juntas en un aviso
+        else if (found.length) undecided.push({ f, exp, found });
         else if (required && labs.length) add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: exp, found: '—', status: 'NO ENCONTRADO', note: 'El reporte la marca para la carta (azul) y no está debajo del fijo', pos: on(labs[0]) });
       }
       if (f.coord && labs.length) {
@@ -1918,6 +1958,20 @@
         const fq = num(f.freq);
         const r = labs.flatMap(l => near(runs, l, 40, x => /\b1[01]\d\.\d{1,2}\b/.test(x.s)))[0];
         if (r) { const g = +r.s.match(/\b(1[01]\d\.\d{1,2})\b/)[1]; add({ ref: f.ident, field: 'Frecuencia', expected: String(fq), found: String(g), status: g === fq ? 'OK' : 'DIFERENCIA', pos: on(r) }); }
+      }
+    }
+    if (undecided.length) add({ ref: 'Altitudes de fijos', field: 'Altitud del fijo sin decidir', expected: undecided.map(u => `${u.f.ident} ${u.exp}`).join(' · '), found: undecided.map(u => `${u.f.ident} ${u.found.map(r => r.s).join('/')}`).join(' · '), status: 'REVISAR', note: `El reporte da una altitud mínima que no está marcada para la carta y la carta muestra otra. ${arinc ? 'Estos fijos no están en la tabla cargada.' : 'Cargá la ARINC 424 junto con la carta: ella decide qué fijos llevan altitud.'}`, pos: on(undecided[0].found[0]) });
+    // Velocidades codificadas en la ARINC 424 («-250»): «MAX 250KT» junto al fijo o en una nota que lo nombra
+    if (arinc) for (const [fx, sps] of arinc.spd) {
+      const fixR = R.fixes.find(x => x.ident === fx), labs = runs.filter(r => r.t === fx || r.t === '(' + fx + ')');
+      const roles = ((fixR && fixR.type) || '').toUpperCase().match(/\b(IAF|IF|FAF|FAP|MAPT)\b/g) || [];
+      if (!labs.length && !allRuns.some(r => r.t.includes(fx))) continue;
+      for (const v of sps) {
+        const re = new RegExp('MAX(IAS)?' + v + 'KTS?(?!\\d)'), anyMax = /MAX(IAS)?\d{3}KT/;
+        const close = labs.flatMap(l => near(runs, l, 60, r => anyMax.test(r.t)));
+        const hit = close.find(r => re.test(r.t)) || allRuns.find(r => re.test(r.t) && (r.t.includes(fx) || roles.some(ro => new RegExp('(^|[^A-Z])' + ro + 'MAX').test(r.t))));
+        const any = !hit && allRuns.find(r => re.test(r.t));
+        add({ ref: fx, field: 'Velocidad (ARINC)', expected: `MAX ${v}KT`, found: hit ? hit.s : close.length ? close[0].s : any ? any.s + ' (no asociada al fijo)' : '—', status: hit ? 'OK' : close.length ? 'DIFERENCIA' : any ? 'REVISAR' : 'NO ENCONTRADO', note: `ARINC 424: velocidad máxima ${v} KT en ${fx}`, pos: on(hit || close[0] || any || labs[0]) });
       }
     }
     // Esperas
@@ -1957,8 +2011,13 @@
       const cand = runs.filter(r => ALT_LAB.test(r.t) && !obstLabels.has(+r.t.replace("'", '')) && !fixAltLabs.has(r) && (labAlt(r).fl || labAlt(r).ft >= 1000)).map(r => ({ r, s: segDist(r.x, r.y, pa.x, pa.y, pb.x, pb.y) })).filter(c => c.s.d <= 22 && c.s.t > -0.08 && c.s.t < 1.08);
       const ok = cand.find(c => sameAlt(labAlt(c.r), l.maxAlt));
       if (ok) add({ ref: 'Tramo ' + k, field: 'Altitud máxima del tramo', expected: altLabel(l.maxAlt), found: ok.r.s, status: 'OK', note: `${l.rows.length} obstáculo(s) en el reporte`, pos: on(ok.r) });
-      else if (cand.length) add({ ref: 'Tramo ' + k, field: 'Altitud máxima del tramo', expected: altLabel(l.maxAlt), found: cand.map(c => c.r.s).join(', '), status: 'DIFERENCIA', note: `Máximo de "Minimum Altitude" de ${l.rows.length} obstáculo(s) del tramo en el reporte`, pos: on(cand[0].r) });
-      else missingLegs.push(`${k} ${altLabel(l.maxAlt)}`);
+      else if (cand.length && !arinc) add({ ref: 'Tramo ' + k, field: 'Altitud máxima del tramo', expected: altLabel(l.maxAlt), found: cand.map(c => c.r.s).join(', '), status: 'DIFERENCIA', note: `Máximo de "Minimum Altitude" de ${l.rows.length} obstáculo(s) del tramo en el reporte`, pos: on(cand[0].r) });
+      else if (cand.length) {
+        // con la ARINC, una altitud mayor sobre el tramo es una restricción publicada; solo importa si queda por debajo de la mínima
+        const low = cand.filter(c => ftOf(labAlt(c.r)) < ftOf(l.maxAlt));
+        if (low.length) add({ ref: 'Tramo ' + k, field: 'Altitud máxima del tramo', expected: '≥ ' + altLabel(l.maxAlt), found: low.map(c => c.r.s).join(', '), status: 'DIFERENCIA', note: `La altitud sobre el tramo queda por debajo del máximo de "Minimum Altitude" de ${l.rows.length} obstáculo(s) del reporte`, pos: on(low[0].r) });
+      }
+      else if (!arinc) missingLegs.push(`${k} ${altLabel(l.maxAlt)}`);
     }
     function labsOrGeo(id) {
       const f = R.fixes.find(x => x.ident === id), g = f && T(f.coord);
@@ -1996,7 +2055,7 @@
         if (cands.length) add({ ref: 'Tramo ' + k, field: 'Curso magnético del tramo', expected: String(exp).padStart(3, '0') + 'º', found: hit ? hit.s : cands.map(r => r.s).join(', '), status: hit ? 'OK' : l.pub || cands.every(r => cdiff(parseInt(r.t, 10), exp) > 5) ? 'DIFERENCIA' : 'REVISAR', note: `${src}: ${crs.toFixed(1)}º${l.pub ? '' : ' (tolerancia ±2º)'}`, pos: on(hit || cands[0]) });
       }
     }
-    if (missingLegs.length) add({ ref: 'Tramos', field: 'Altitud máxima por tramo', expected: missingLegs.join(' · '), found: 'sin altitud junto al tramo', status: 'REVISAR', note: 'Máximo de "Minimum Altitude" de los obstáculos de cada tramo (Controlling Obstacles). No se encontró un rótulo de altitud sobre esos tramos en la carta.' });
+    if (missingLegs.length) add({ ref: 'Tramos', field: 'Altitud máxima por tramo', expected: missingLegs.join(' · '), found: 'sin altitud junto al tramo', status: 'REVISAR', note: 'Máximo de "Minimum Altitude" de los obstáculos de cada tramo (Controlling Obstacles). No se encontró un rótulo de altitud sobre esos tramos en la carta. Si la carta no tiene que mostrarla, cargá la ARINC 424 junto con la carta y este aviso desaparece.' });
     // Cotas de obstáculos: las elevaciones de los obstáculos de control (no DTM) van en la carta, redondeadas (0,5 o más hacia arriba)
     const seen = new Set();
     for (const ob of R.obstacles) {
@@ -2201,7 +2260,8 @@
     if (/^Espera\b/.test(r)) return { keys: ['holding'] };
     if (d === 'Cota en la carta') return { keys: ['obst'] };
     if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
-    if (/^(Fijo en la carta|Altitud mínima del fijo|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
+    if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
+    if (d === 'Velocidad (ARINC)') return { keys: ['legs', 'notes'] };
     if (/^Tramos?\b/.test(r)) return { keys: ['legs'] };
     if (r === 'Escala') return { keys: ['scale'] };
     if (r === 'Georreferencia' || r === 'Grilla') return { keys: ['grid'] };

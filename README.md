@@ -143,6 +143,16 @@ Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte
 | — (IAC) | Círculo de 10 NM | Rótulo «10 NM» + ARP o identificación de la radioayuda |
 | (tabla cargada con la carta) | Tabla de codificación | Coordenadas de cada fijo contra el reporte |
 
+**ARINC 424 cargada junto con la carta.** Los reportes no traen la codificación ("See Report ARINC 424"), y es la codificación la que define qué fijos llevan altitud o velocidad en la carta. Si en el casillero de la carta se carga también la ARINC 424 del procedimiento:
+
+- Fijo con restricción en la ARINC (`+4000`, `FL200`…): tiene que estar junto al fijo con ese valor (OK, Diferencia o No encontrado). La simbología "a / a o por encima / a o por debajo" se mira a ojo.
+- Fijo con `N/A`: no se controla altitud. Si la carta muestra una igual, sale Revisar ("la ARINC no restringe este fijo"); también si el reporte la marca en azul y la ARINC no la codifica.
+- La restricción codificada no puede quedar por debajo de la altitud mínima del reporte (salvo "a o por debajo"): si pasa, es Diferencia entre la tabla y el diseño.
+- Velocidades (`-250`): «MAX 250KT» junto al fijo o en una nota que lo nombre (o que nombre su función: IAF, IF…).
+- Altitud por tramo (de los obstáculos): deja de avisar cuando el tramo no muestra altitud; solo da Diferencia si la carta muestra una por debajo de la mínima.
+
+Sin la ARINC, se controlan las altitudes marcadas en azul en el reporte, y los fijos con una altitud no marcada que la carta muestra distinta van juntos en un solo Revisar ("Altitud del fijo sin decidir"). La ARINC es la autoridad: si le falta una restricción, la herramienta no lo detecta (solo detecta una restricción por debajo de la mínima).
+
 **Georreferencia.** Para ubicar cotas y tramos se usa la grilla rotulada de la carta (meridianos y paralelos, con grados y minutos en el mismo texto o en textos separados: «58º» «30'» o «34º» sobre «20'»); los fijos del reporte confirman el ajuste, y eso mismo es el control del ítem **Grilla LAT/LONG**. Si no hay grilla, se ajusta con los rótulos de los fijos descartando los recuadros "fuera de escala". Con la grilla también se controla la **escala gráfica**.
 
 Otros criterios, ajustados con las cartas BE13 (SABE) reales:

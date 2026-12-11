@@ -318,7 +318,7 @@ test('reporte vs carta + texto + tabla (SADF): hallazgos reales', { skip: !haveS
   ].sort());
   const ok = (ref, field) => assert.strictEqual((fs_.find(f => f.ref === ref && f.field === field) || {}).status, 'OK', ref + ' ' + field);
   ok('Encabezado', 'AD ELEV'); ok('Encabezado', 'Altitud de transición'); ok('Encabezado', 'Variación magnética (año)');
-  ok('MSA', 'Radio y referencia'); ok('MSA', 'Altitud sector 0°–360°'); ok('SEMDI', 'Altitud mínima del fijo');
+  ok('MSA', 'Radio y referencia'); ok('MSA', 'Altitud sector 0°–360°'); ok('SEMDI', 'Altitud del fijo (ARINC)'); ok('SEMDI', 'ARINC vs altitud mínima'); // con la tabla cargada decide la ARINC
   ok('Espera LANDA', 'Altitud mínima (MHA)'); ok('Espera TENIL', 'Velocidad máxima'); ok('Espera SNT', 'Rumbo magnético');
   ok('Obstáculo más alto', 'Cota máxima'); ok('Obstáculo 596\'', 'Cota en la carta');
   // la escala gráfica no coincide con la grilla de la carta (10 NM ≈ 52 pt contra ≈ 82 pt)
@@ -565,4 +565,47 @@ test('BE13: detecta errores sembrados en cursos, distancias, DEC MAG y unidades'
   const pg = clone(pi); setRun(pg, '134º', '144º', 'LOLOD');
   const g = E.compareReportChart(Ri, { pages: [pg], tables: [] }).filter(x => /^Tramo (BE401→LOLOD|LOLOD→PAKEG)$/.test(x.ref) && x.field === 'Curso magnético del tramo');
   assert.ok(g.some(x => x.status === 'DIFERENCIA'), 'curso publicado (28. Segments) cambiado en la carta IAC');
+});
+
+/* ---------- ARINC 424 cargada con la carta: decide altitudes y velocidades ---------- */
+test('ARINC 424: con la tabla no hay avisos de altitud de tramo y SEMDI se controla contra la codificación', { skip: !haveSadf }, async () => {
+  const { R, carta, texto, tabla } = await getSadf();
+  const tables = [...tabla.tables.values()];
+  const sin = E.compareReportChart(R, { pages: [carta.pages[0], texto.pages[0]], tables: [] });
+  const con = E.compareReportChart(R, { pages: [carta.pages[0], texto.pages[0]], tables });
+  assert.ok(sin.some(f => f.ref === 'Tramos' && f.status === 'REVISAR'), 'sin ARINC, los tramos sin altitud quedan para revisar');
+  assert.match(sin.find(f => f.ref === 'Tramos').note, /ARINC 424/);
+  assert.ok(!con.some(f => f.field === 'Altitud máxima por tramo' || f.field === 'Altitud máxima del tramo'), 'con ARINC no hay avisos de altitud por tramo');
+  const get = (fs_, ref, field) => fs_.find(f => f.ref === ref && f.field === field);
+  assert.strictEqual(get(con, 'SEMDI', 'Altitud del fijo (ARINC)').status, 'OK');
+  assert.strictEqual(get(con, 'SEMDI', 'ARINC vs altitud mínima').status, 'OK');
+  for (const fx of ['LANDA', 'TENIL', 'VURID', 'SNT', 'DF410']) assert.strictEqual(get(con, fx, 'Velocidad (ARINC)').status, 'OK', fx);
+  assert.ok(!con.some(f => /^DF4(23|22|52|53)$/.test(f.ref) && f.field === 'Altitud del fijo (ARINC)'), 'fijos N/A: sin control de altitud');
+});
+
+test('ARINC 424: detecta errores sembrados en carta y tabla', { skip: !haveSadf }, async () => {
+  const { R, carta, texto, tabla } = await getSadf();
+  const T = [...tabla.tables.values()];
+  const run = (pg, tables = T) => E.compareReportChart(R, { pages: [pg, texto.pages[0]], tables });
+  const st = (fs_, ref, field) => fs_.filter(f => f.ref === ref && f.field === field).map(f => f.status);
+  // altitud codificada distinta en la carta
+  let pg = clone(carta.pages[0]); setRun(pg, "4000'", "5000'", 'SEMDI');
+  assert.deepStrictEqual(st(run(pg), 'SEMDI', 'Altitud del fijo (ARINC)'), ['DIFERENCIA']);
+  // velocidad codificada que falta en la carta
+  pg = clone(carta.pages[0]); setRun(pg, 'MAX220KT', 'MAX230KT', 'DF410');
+  assert.ok(st(run(pg), 'DF410', 'Velocidad (ARINC)').every(s => s !== 'OK'));
+  // altitud en un fijo que la ARINC no restringe
+  pg = clone(carta.pages[0]); const lab = pg.runs.find(r => r.t === 'DF452'); pg.runs.push({ ...lab, s: "6000'", t: "6000'", y: lab.y + 9 });
+  assert.deepStrictEqual(st(run(pg), 'DF452', 'Altitud del fijo (ARINC)'), ['REVISAR']);
+  // ARINC por debajo de la altitud mínima del reporte
+  const T2 = T.map(t => ({ ...t, rows: t.rows.map(r => r.fix === 'SEMDI' && /4000/.test(r.alt) ? { ...r, alt: '+3500' } : r) }));
+  assert.ok(st(run(carta.pages[0], T2), 'SEMDI', 'ARINC vs altitud mínima').includes('DIFERENCIA'));
+});
+
+test('sin ARINC: las altitudes no marcadas para la carta van en un solo aviso (BE13 STAR)', { skip: !haveBe13 }, async () => {
+  const { R, pg } = await getBe13('star');
+  const f = E.compareReportChart(R, { pages: [pg], tables: [] });
+  const u = f.filter(x => x.field === 'Altitud del fijo sin decidir');
+  assert.strictEqual(u.length, 1); assert.match(u[0].expected, /NEBOX/); assert.match(u[0].expected, /LANDA/);
+  assert.ok(!f.some(x => x.field === 'Altitud mínima del fijo' && x.status === 'REVISAR'));
 });
