@@ -9,7 +9,7 @@ Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal 
 | Carta vs carta | Rótulos cambiados, faltantes o desplazados, símbolos de puntos significativos (GEN 2.3) que faltan o cambian de tipo, más una superposición gráfica (magenta = solo en A, azul = solo en B, verde = relleno o color distinto) |
 | Márgenes | Encabezado, pie y textos de borde, campo por campo: publicación, página AIP, edición, fecha de vigencia, fecha de diseño, notas de cambio (es/en), criterio y área de diseño. Entre archivos (cartas y tablas) y dentro de cada archivo |
 | Carta vs tabla | Fijos, cursos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla |
-| Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84), variación magnética del procedimiento, fijos distintos con la misma coordenada (tramos de longitud cero) y separador decimal con coma ("30,6": se lee como 30.6 y se informa como formato a revisar). Cada transición se controla por separado: empieza con un IF o cuando la secuencia vuelve a empezar (las SID arrancan con un CF) |
+| Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84), fijos distintos con la misma coordenada (tramos de longitud cero) y separador decimal con coma ("30,6": se lee como 30.6 y se informa como formato a revisar). Cada transición se controla por separado: empieza con un IF o cuando la secuencia vuelve a empezar (las SID arrancan con un CF) |
 | Fijos entre tablas | Un mismo fijo debe tener las mismas coordenadas en todas las tablas de A y de B |
 | **Reporte vs carta** | El reporte de diseño (*Instrument Procedure Report* de SID, STAR o aproximación) contra la carta, su página de texto y su tabla. Ver abajo |
 | Reporte vs reporte | Dos versiones del reporte de diseño, sección por sección |
@@ -309,7 +309,7 @@ npm run compare -- A.pdf B.pdf --sin-esperados
 - **Radioayudas de inicio.** Las radioayudas de 3 letras de la tabla (SNT, NIN, DIL) se aceptan como rótulo de fijo solo si figuran en la tabla y están solas, así que GND, APP y TWR no cuentan. Como suelen estar en un recuadro "fuera de escala", al costado de la línea, el tramo que llega a ellas se busca con un corredor 1,5 veces más ancho.
 - **Rótulos reservados.** Si un tramo sale de un fijo que no está rotulado, su rótulo queda reservado y no se usa como "valor equivocado" de otro tramo.
 - **Rótulo compartido.** Si el rótulo con el valor correcto está más cerca del tramo que uno con otro valor, sale **Revisar (rótulo compartido)** y no Diferencia.
-- **Variación M−T en tramos largos.** En la consistencia interna, la variación (magnético − verdadero) de un tramo de más de 30 NM sigue saliendo **Revisar** si se aparta más de 1° de la mediana del procedimiento. La nota aclara que en un tramo largo la variación cambia a lo largo del recorrido, así que hay que confirmar en qué punto se tomó.
+- **Variación M−T.** No se controla que la diferencia entre el curso magnético y el verdadero sea la misma en todos los tramos: la variación depende del fijo y de la fecha de cálculo, y puede cambiar entre tramos sin que sea un error.
 
 ## Tolerancias por defecto
 

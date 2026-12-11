@@ -503,11 +503,9 @@
   function checkTable(t, opt) {
     const out = [];
     const tolD = opt.tolDist, tolC = opt.tolCourse;
-    const decl = [];
     for (const seg of segments(t.rows)) {
       for (let i = 1; i < seg.length; i++) {
         const p = seg[i - 1], r = seg[i];
-        if (r.crsM && r.crsT && /^\d/.test(r.crsM) && /^\d/.test(r.crsT)) decl.push({ r, d: angDiff(+r.crsM, +r.crsT) });
         if (r.pt === 'HM' || r.pt === 'HA' || r.pt === 'HF') continue;
         if (p.lat == null || r.lat == null) continue;
         const g = inverse(p.lat, p.lon, r.lat, r.lon);
@@ -537,16 +535,8 @@
       const label = { dist: 'Distancia (NM)', course: 'Curso', rnp: 'RNP' }[c.k];
       out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(r), seq: r.seq, field: label + ' · formato', expected: c.raw.replace(/(\d),(\d)/g, '$1.$2'), found: c.raw, status: 'REVISAR', note: 'Separador decimal con coma; el resto de la tabla usa punto. El valor se leyó igual para los controles.', page: r.page, side: opt.side, cells: cellsOf(cellOf(r, c.k, opt.side)) }));
     }
-    if (decl.length > 1) {
-      // En un tramo largo la variación cambia a lo largo del tramo: sigue siendo REVISAR, pero la nota lo explica.
-      const isLong = d => +d.r.dist > 30;
-      const sorted = decl.map(d => d.d).sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
-      for (const d of decl) {
-        const dev = Math.abs(d.d - med);
-        if (dev > 1.0) out.push(F({ proc: t.proc, kind: 'Consistencia', ref: rowRef(d.r), seq: d.r.seq, field: 'Variación (M−T)', expected: med.toFixed(1) + '°', found: d.d.toFixed(1) + '°', status: 'REVISAR',
-          note: isLong(d) ? `Tramo largo (${d.r.dist} NM): la variación cambia a lo largo del tramo; confirmar en qué punto se tomó` : 'La diferencia magnético−verdadero de este tramo no coincide con el resto del procedimiento', page: d.r.page, side: opt.side, cells: cellsOf(cellOf(d.r, 'crsM', opt.side)) }));
-      }
-    }
+    // La diferencia magnético − verdadero NO se compara entre tramos: la variación cambia según el fijo y la fecha
+    // de cálculo, y no tiene por qué ser la misma en todo el procedimiento (criterio de los diseñadores).
     // coordenadas del mismo fijo repetidas con distinto valor
     const byFix = new Map();
     for (const r of t.rows) { if (r.lat == null) continue; if (!byFix.has(r.fix)) byFix.set(r.fix, []); byFix.get(r.fix).push(r); }

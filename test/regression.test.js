@@ -447,8 +447,8 @@ test('SANC: "30,6" con coma se lee como 30.6 y sale como formato a revisar, no c
     assert.ok(!fs2.some(x => x.status === 'DIFERENCIA'), 'sin diferencias: ' + JSON.stringify(fs2.filter(x => x.status === 'DIFERENCIA').map(x => x.ref + ' ' + x.note)));
     const fmt = fs2.find(x => /formato/.test(x.field));
     assert.ok(fmt && fmt.status === 'REVISAR' && fmt.found === '30,6' && fmt.cells.length === 1);
-    // y el curso magnético de KAKAN → BRANC (084 / 077.9) sigue saliendo para revisar
-    assert.ok(fs2.some(x => /Variación/.test(x.field) && /BRANC/.test(x.ref)));
+    // la diferencia M−T no se compara entre tramos (KAKAN → BRANC 084 / 077.9 ya no sale)
+    assert.ok(!fs2.some(x => /Variación/.test(x.field)));
   }
 });
 test('SANC: sin falsos avisos de márgenes; las hojas con sello SUSPENDIDA del AMDT no se comparan', { skip: !haveSanc }, async () => {
@@ -736,7 +736,8 @@ test('STAR B22: el tramo común MUGUL → VUPOL de las 6 transiciones se control
   assert.ok(d1.some(f => f.ref === 'MUGUL → VUPOL' && f.field === 'Curso magnético' && f.status !== 'OK'), JSON.stringify(d1.map(f => f.ref)));
   const d2 = E.compareChartTable(mut('101º', '110º'), t, E.DEFAULTS).filter(f => f.status !== 'OK');
   assert.ok(d2.some(f => f.ref === 'NIN → MUGUL' && f.status === 'DIFERENCIA' && f.found === '110º'), JSON.stringify(d2.map(f => [f.ref, f.status, f.found])));
-  // la variación M−T de los tramos largos queda para revisar, con la explicación
-  const v = E.checkTable(t, { ...E.DEFAULTS, side: 'B' }).filter(f => f.field === 'Variación (M−T)');
-  assert.ok(v.length && v.every(f => f.status === 'REVISAR' && /Tramo largo/.test(f.note)));
+  // la diferencia M−T entre tramos no se controla: no tiene por qué ser la misma en todo el procedimiento
+  const v = E.checkTable(t, { ...E.DEFAULTS, side: 'B' });
+  assert.deepStrictEqual(v.filter(f => /Variación/.test(f.field)).map(f => f.ref), []);
+  assert.deepStrictEqual(v.filter(f => f.status !== 'OK').map(f => `${f.ref} ${f.field}`), []);
 });
