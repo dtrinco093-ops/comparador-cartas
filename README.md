@@ -143,7 +143,7 @@ Sigue las guías "Del reporte a la carta" (SID, STAR, ILS y VOR/RNP). El reporte
 | — (IAC) | Círculo de 10 NM | Rótulo «10 NM» + ARP o identificación de la radioayuda |
 | (tabla cargada con la carta) | Tabla de codificación | Coordenadas de cada fijo contra el reporte |
 
-**ARINC 424 cargada junto con la carta.** Los reportes no traen la codificación ("See Report ARINC 424"), y es la codificación la que define qué fijos llevan altitud o velocidad en la carta. Si en el casillero de la carta se carga también la ARINC 424 del procedimiento:
+**ARINC 424 cargada junto con la carta.** Los reportes no traen la codificación ("See Report ARINC 424"), y es la codificación la que define qué fijos llevan altitud o velocidad en la carta. En «Reporte vs carta» hay un tercer casillero, **C · ARINC 424 (opcional)**: la tabla se carga ahí, aparte, sin pisar la carta (el casillero B sigue aceptando carta + página de texto juntas). Si se carga la ARINC 424 del procedimiento:
 
 - Fijo con restricción en la ARINC (`+4000`, `FL200`…): tiene que estar junto al fijo con ese valor (OK, Diferencia o No encontrado). La simbología "a / a o por encima / a o por debajo" se mira a ojo.
 - Fijo con `N/A`: no se controla altitud. Si la carta muestra una igual, sale Revisar ("la ARINC no restringe este fijo"); también si el reporte la marca en azul y la ARINC no la codifica.
