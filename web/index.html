@@ -146,6 +146,10 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 .view p{margin:8px 2px 0;font-size:13px;color:var(--mute)}
 .view p.tabcap{margin:14px 2px 6px;font-weight:600;color:var(--ink)}
 .view:has(.tabcap){max-height:calc(100vh - 24px);overflow:auto}
+.jump{position:sticky;top:-10px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;margin:-10px -10px 8px;padding:10px 10px 8px;background:var(--card);border-bottom:1px solid var(--line)}
+.jump button{font:500 13px "IBM Plex Sans",sans-serif;min-height:34px;padding:4px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.jump button:hover{border-color:var(--aip)}
+.jump em{font:600 12px "IBM Plex Mono",monospace;font-style:normal;color:var(--diff)}
 .legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;margin:8px 2px 0}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:4px;font-size:15px;opacity:0;transition:opacity .2s;pointer-events:none;max-width:92vw}
 .toast.on{opacity:1}
@@ -215,7 +219,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
             </div>
             <div id="chkOpt">
             <h3 style="font-size:17px;margin:18px 0 4px">Plantillas de checklist (Word)</h3>
-            <p class="hint" style="margin-top:0">Para «Reporte vs carta» de SID, STAR e IAC la página completa la checklist de revisión cartográfica. Cargá el Word genérico de cada una (se reconoce por el título); queda guardado en este navegador. <span id="chkTpls" class="chkTpls"></span></p>
+            <p class="hint" style="margin-top:0">Para «Reporte vs carta vs tabla» de SID, STAR e IAC la página completa la checklist de revisión cartográfica. Cargá el Word genérico de cada una (se reconoce por el título); queda guardado en este navegador. <span id="chkTpls" class="chkTpls"></span></p>
             <div class="acts"><label class="btn" style="display:inline-flex;align-items:center">Cargar plantilla (.docx)<input type="file" accept=".docx" data-chktpl hidden></label></div>
             </div>
             <h3 style="font-size:17px;margin:18px 0 4px">Cambios esperados</h3>
@@ -2592,6 +2596,46 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         else if (has) out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'Altitud para la carta (azul)', expected: altLabel(f.alt), found: r.alt, status: 'OK', page: r.page, side: sd, cells: cells(r, 'alt') }));
       }
     }
+
+    // 4) distancia y curso verdadero de cada tramo, calculados con las coordenadas del REPORTE (la fuente del diseño).
+    // Así un error de la tabla se marca en su celda aunque la tabla sea coherente consigo misma
+    // (coordenada y distancia copiadas juntas mal), y sirve para decidir quién tiene razón cuando carta y tabla no coinciden.
+    const tolD = opt.tolDist != null ? opt.tolDist : DEFAULTS.tolDist, tolC = opt.tolCourse != null ? opt.tolCourse : DEFAULTS.tolCourse;
+    const cRep = new Map(R.fixes.filter(f => f.coord).map(f => [f.ident, f.coord])), doneL = new Set();
+    for (const sg of segs) for (let i = 1; i < sg.length; i++) {
+      const p = sg[i - 1], r = sg[i];
+      if (isHold(r.pt) || !p.fix || !r.fix || p.fix === r.fix) continue;
+      const a = cRep.get(p.fix), b = cRep.get(r.fix); if (!a || !b) continue;
+      const g = inverse(a.lat, a.lon, b.lat, b.lon); if (g.nm < 0.05) continue;
+      const ref = `${p.fix} → ${r.fix}`;
+      if (/^\d/.test(r.dist || '') && Number.isFinite(+r.dist) && !doneL.has(ref + '|d|' + r.dist)) {
+        doneL.add(ref + '|d|' + r.dist);
+        const dd = Math.abs(g.nm - +r.dist);
+        out.push(F({ ...base, ref, seq: r.seq, field: 'Distancia (NM)', expected: g.nm.toFixed(2) + ' (coord. del reporte)', found: r.dist, status: dd <= tolD ? 'OK' : dd <= tolD * 3 ? 'REVISAR' : 'DIFERENCIA', note: dd <= tolD ? '' : `Diferencia de ${dd.toFixed(2)} NM con la distancia entre las coordenadas del reporte`, page: r.page, side: sd, cells: cells(r, 'dist') }));
+      }
+      if (/^\d/.test(r.crsT || '') && Number.isFinite(+r.crsT) && !doneL.has(ref + '|c|' + r.crsT)) {
+        doneL.add(ref + '|c|' + r.crsT);
+        const cd = Math.min(Math.abs(angDiff(g.az1, +r.crsT)), Math.abs(angDiff(g.az2, +r.crsT)));
+        out.push(F({ ...base, ref, seq: r.seq, field: 'Curso verdadero (°)', expected: g.az1.toFixed(1) + ' (coord. del reporte)', found: r.crsT, status: cd <= tolC ? 'OK' : (r.pt === 'CF' || cd <= tolC * 3 ? 'REVISAR' : 'DIFERENCIA'), note: cd <= tolC ? '' : `Diferencia de ${cd.toFixed(1)}° con el rumbo geodésico entre las coordenadas del reporte` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: sd, cells: cells(r, 'crsT') }));
+      }
+    }
+    return out;
+  }
+
+  /* ---------- Carta, reporte y tabla juntos: el reporte desempata ----------
+     - Carta vs tabla en distancia: si el reporte coincide con la tabla, el error está en la carta; si no, en la tabla.
+     - La consistencia interna de distancia/curso se omite cuando el reporte ya controló esa celda (es la fuente). */
+  function arbitrate(fs) {
+    const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^(Distancia \(NM\)|Curso verdadero \(°\))$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
+    const out = [];
+    for (const f of fs) {
+      if (f.kind === 'Consistencia' && rt.has(f.ref + '|' + f.field)) continue;
+      if (f.kind === 'Carta vs tabla' && f.field === 'Distancia (NM)' && f.status !== 'OK') {
+        const g = rt.get(f.ref + '|Distancia (NM)');
+        if (g) { const ok = g.status === 'OK'; out.push({ ...f, note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
+      }
+      out.push(f);
+    }
     return out;
   }
 
@@ -2754,7 +2798,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -2767,7 +2811,7 @@ const E = window.CartaEngine;
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const TYPES = [['iac', 'Aproximación (IAC)'], ['sid', 'SID'], ['star', 'STAR'], ['wac', 'WAC']];
-const MODES = [['all', 'Todo: tablas y cartas'], ['tt', 'Tabla vs tabla'], ['cc', 'Carta vs carta'], ['ct', 'Carta vs tabla'], ['rc', 'Reporte vs carta'], ['rt', 'Reporte vs tabla'], ['rr', 'Reporte vs reporte']];
+const MODES = [['all', 'Todo: tablas y cartas'], ['tt', 'Tabla vs tabla'], ['cc', 'Carta vs carta'], ['ct', 'Carta vs tabla'], ['rc', 'Reporte vs carta vs tabla'], ['rt', 'Reporte vs tabla'], ['rr', 'Reporte vs reporte']];
 const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', ESPERADO: 'Esperado', OK: 'Coincide' };
 const stCls = s => 'st-' + s.split(' ')[0];
 const S = { type: 'sid', mode: 'all', docs: {}, names: {}, pairs: [], results: [], cur: 0, filt: { DIFERENCIA: true, 'NO ENCONTRADO': true, REVISAR: true, ESPERADO: false, OK: false }, sel: null, cache: new Map() };
@@ -2795,13 +2839,13 @@ function renderSeg() {
   $('modes').innerHTML = MODES.map(([k, l]) => `<button type="button" data-m="${k}" aria-pressed="${S.mode === k}" ${S.type === 'wac' && k !== 'cc' && k !== 'all' ? 'disabled' : ''}>${l}</button>`).join('');
   const th = { iac: 'Cartas de aproximación con su tabla de codificación (ARINC).', sid: 'SID con su tabla de codificación. Probado con las SID de SASA (AIP AMDT 1/2027 y SUP A107/2025).', star: 'STAR con su tabla de codificación. Probado con la STAR RNP RWY 02 de SASA (SUP A107/2025).', wac: 'Las WAC no tienen tabla de codificación: solo se comparan dos versiones de la carta (texto y gráfico).' };
   $('typeHint').textContent = th[S.type]; $('typeHint').className = 'hint';
-  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'El reporte de diseño (Instrument Procedure Report) contra la carta: título, AD ELEV, TA, variación, MSA, fijos y altitudes marcadas en azul, esperas, altitud máxima de cada tramo, cotas de obstáculos, textos y notas. Si la carta tiene una segunda hoja de texto, cargala en su casillero; la ARINC 424 va en el suyo. Las dos se controlan contra el reporte, y la ARINC decide qué fijos llevan altitud y velocidad.', rt: 'El reporte de diseño (Instrument Procedure Report) contra la tabla ARINC 424, sin carta: fijos y coordenadas, cada transición y sus tramos (tipo de tramo y fijo), las esperas (viraje, altitud, velocidad, distancia y rumbo), que ninguna restricción de altitud quede por debajo de la mínima del reporte y que la altitud que el reporte manda a la carta (azul) esté codificada.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
+  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'El reporte de diseño (Instrument Procedure Report) contra la carta: título, AD ELEV, TA, variación, MSA, fijos y altitudes marcadas en azul, esperas, altitud máxima de cada tramo, cotas de obstáculos, textos y notas. Si la carta tiene una segunda hoja de texto, cargala en su casillero; la ARINC 424 va en el suyo. Con la tabla cargada (en su casillero o en el mismo PDF que la carta) salen juntas las tres comparaciones: reporte–carta, reporte–tabla y carta–tabla, con los errores de la tabla marcados en sus celdas. La ARINC decide qué fijos llevan altitud y velocidad, y el reporte desempata cuando carta y tabla no coinciden.', rt: 'El reporte de diseño (Instrument Procedure Report) contra la tabla ARINC 424, sin carta: fijos y coordenadas, cada transición y sus tramos (tipo de tramo y fijo), las esperas (viraje, altitud, velocidad, distancia y rumbo), que ninguna restricción de altitud quede por debajo de la mínima del reporte y que la altitud que el reporte manda a la carta (azul) esté codificada.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
   $('modeHint').textContent = mh[S.mode];
   const LA = { all: 'Archivo A · referencia (cartas, tablas o reportes)', ct: 'Archivo A · carta (y tabla)', tt: 'Archivo A · tabla de referencia', cc: 'Archivo A · carta de referencia', rc: 'A · Reporte de diseño', rt: 'A · Reporte de diseño', rr: 'Archivo A · reporte de referencia' };
   const LB = { all: 'Archivo B · a controlar (cartas, tablas o reportes)', ct: 'Archivo B · tabla (opcional)', tt: 'Archivo B · tabla a controlar', cc: 'Archivo B · carta a controlar', rc: 'B · Carta', rt: 'B · Tabla ARINC 424', rr: 'Archivo B · reporte a controlar' };
   $('labA').textContent = LA[S.mode]; $('labB').textContent = LB[S.mode];
-  // casillero de la ARINC 424: solo en «Reporte vs carta»
-  // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte vs carta» (quedan 2 × 2)
+  // casillero de la ARINC 424: solo en «Reporte vs carta vs tabla»
+  // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte vs carta vs tabla» (quedan 2 × 2)
   $('slotT').hidden = $('slotC').hidden = S.mode !== 'rc';
   drawProf();
 }
@@ -2832,7 +2876,7 @@ function mergeDocs(list) {
 }
 /* Los PDF cargados forman un solo conjunto (S.files). Cada uno se clasifica por lo que tiene adentro (reporte, carta,
    carta con tabla, tabla ARINC, hoja de texto) y los casilleros se arman según el modo:
-   - «Reporte vs carta»: A = reporte, B = carta, B · hoja de texto, C = ARINC 424.
+   - «Reporte vs carta vs tabla»: A = reporte, B = carta, B · hoja de texto, C = ARINC 424.
    - «Carta vs tabla»: A = carta (y su hoja de texto), B = tabla. El reporte queda guardado sin usar.
    - Modos de dos versiones (Todo, Tabla vs tabla, Carta vs carta, Reporte vs reporte): cada PDF va al casillero donde se soltó (A = referencia, B = a controlar).
    Así, al pasar de un modo a otro, cada archivo va solo a su casillero y no hay que volver a cargarlo. */
@@ -3126,10 +3170,11 @@ $('go').addEventListener('click', async () => {
           // «ARINC vs altitud mínima» ya sale de reporte–carta.
           fs = fs.filter(f => f.kind !== 'Reporte vs tabla');
           for (const { t, side } of tabS) {
-            fs.push(...E.compareReportTable(R, t, { full: true, side }).filter(f => f.field !== 'ARINC vs altitud mínima'));
+            fs.push(...E.compareReportTable(R, t, { ...o, full: true, side }).filter(f => f.field !== 'ARINC vs altitud mínima'));
             fs.push(...E.compareChartTable(chart, t, o));
             if ($('optCons').checked) fs.push(...E.checkTable(t, { ...o, side }));
           }
+          fs = E.arbitrate(fs); // el reporte desempata carta vs tabla y reemplaza la consistencia interna donde ya controló la celda
           res.tabs = { T: tabS[0] };
           res.trio = true;
           for (const f of fs) if (f.kind && f.kind !== 'Consistencia') f.via = f.kind.toLowerCase();
@@ -3137,8 +3182,8 @@ $('go').addEventListener('click', async () => {
         }
       } else if (mode === 'rt') {
         const R = S.docs[p.left.side].data.reports.get(p.left.key), t = getTable(p.right.side, p.right.proc);
-        fs = E.compareReportTable(R, t, { full: true, side: p.right.side });
-        if ($('optCons').checked) fs = fs.concat(E.checkTable(t, { ...o, side: p.right.side }));
+        fs = E.compareReportTable(R, t, { ...o, full: true, side: p.right.side });
+        if ($('optCons').checked) fs = E.arbitrate(fs.concat(E.checkTable(t, { ...o, side: p.right.side })));
         res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side} vs tabla ARINC 424 ${p.right.side}`;
         res.tabs = { T: { side: p.right.side, t } };
       } else if (mode === 'rr') {
@@ -3217,7 +3262,7 @@ function tableMarks(r, key, fs) {
   }
   return out;
 }
-async function tableShot(side, t, num, marks) {
+async function tableShot(side, t, num, marks, sel = null) {
   const pg = getPage(side, num), o = await renderCanvas(side, num, 1600), sc = o.sc;
   const a = (t.areas && t.areas[num]) || { x: 0, y: 0, w: pg.W, h: pg.H }, P = 12;
   // Franjas de la hoja a mostrar: el área de la tabla y, si hay marcas en el encabezado o el pie,
@@ -3246,7 +3291,7 @@ async function tableShot(side, t, num, marks) {
   for (const m of marks) {
     const b = m.box, cx = (b.x + b.w / 2) * sc - X0, cy = mapY((b.y + b.h / 2) * sc);
     const rx = b.w * sc / 2 + R * 0.9, ry = b.h * sc / 2 + R * 0.75;
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, 7); ctx.strokeStyle = COL[m.status]; ctx.lineWidth = R / 3.2; ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, 7); ctx.strokeStyle = COL[m.status]; ctx.lineWidth = m.n === sel ? R / 1.6 : R / 3.2; ctx.stroke();
     // número del hallazgo arriba a la derecha del círculo; si la celda tiene varios, se corren a la derecha
     const k = Math.round(cx) + ':' + Math.round(cy), i = per.get(k) || 0; per.set(k, i + 1);
     const lx = Math.min(c.width - R, cx + rx * 0.72 + R * 0.75 + i * R * 2.2), ly = Math.max(R, cy - ry * 0.72 - R * 0.6);
@@ -3257,11 +3302,11 @@ async function tableShot(side, t, num, marks) {
 }
 const tabLabel = (side, num) => { const pg = getPage(side, num), d = S.docs[side]; return `Tabla ${side}${pg && d.pdfs.length > 1 ? ' · ' + pg.fname : ''} · pág. ${pg ? pg.pnum : num}`; };
 // imágenes de tabla para un grupo de hallazgos: tabla vs tabla empareja las hojas de A y B por orden
-async function tableShots(r, fs) {
+async function tableShots(r, fs, sel = null) {
   const out = [];
   if (r.tabs.T) {
     const tb = r.tabs.T, M = tableMarks(r, 'T', fs);
-    for (const num of tb.t.pages) if (M.has(num)) out.push({ c: await tableShot(tb.side, tb.t, num, M.get(num)), label: tabLabel(tb.side, num), num });
+    for (const num of tb.t.pages) if (M.has(num)) out.push({ c: await tableShot(tb.side, tb.t, num, M.get(num), sel), label: tabLabel(tb.side, num), num, ns: M.get(num).map(m => m.n) });
     return [out];
   }
   const MA = tableMarks(r, 'A', fs), MB = tableMarks(r, 'B', fs), PA = r.tabs.A.t.pages, PB = r.tabs.B.t.pages, groups = [];
@@ -3269,9 +3314,9 @@ async function tableShots(r, fs) {
     const a = PA[i], b = PB[i];
     if (!(MA.has(a) || MB.has(b))) continue;
     const g = [];
-    if (a != null) g.push({ c: await tableShot('A', r.tabs.A.t, a, MA.get(a) || []), label: tabLabel('A', a) });
+    if (a != null) g.push({ c: await tableShot('A', r.tabs.A.t, a, MA.get(a) || [], sel), label: tabLabel('A', a), ns: (MA.get(a) || []).map(m => m.n) });
     else g.push({ c: null, label: 'Tabla A: no tiene esta hoja' });
-    if (b != null) g.push({ c: await tableShot('B', r.tabs.B.t, b, MB.get(b) || []), label: tabLabel('B', b) });
+    if (b != null) g.push({ c: await tableShot('B', r.tabs.B.t, b, MB.get(b) || [], sel), label: tabLabel('B', b), ns: (MB.get(b) || []).map(m => m.n) });
     else g.push({ c: null, label: 'Tabla B: no tiene esta hoja' });
     groups.push(g);
   }
@@ -3311,7 +3356,7 @@ function renderList() {
 }
 async function renderView() {
   const r = S.results[S.cur], v = $('view');
-  if (r && r.tabs && !r.img) { v.innerHTML = ''; await appendTables(v, r); return; }
+  if (r && r.tabs && !r.img) { v.innerHTML = ''; await appendTables(v, r); addJump(v); return; }
   if (!r || !r.img) { v.innerHTML = `<p>${r && r.mode === 'tt' ? 'Comparación de tablas: no hay carta para mostrar. Los números de página están en el reporte.' : r && r.mode === 'rr' ? 'Comparación de reportes: no hay carta para mostrar.' : ''}</p>`; return; }
   const W = 1100;
   let base, sc;
@@ -3319,12 +3364,15 @@ async function renderView() {
   const c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
   drawMarkers(c.getContext('2d'), base, sc, r.findings.filter(f => S.filt[f.status] && f.status !== 'OK'), S.sel);
   v.innerHTML = ''; const box = document.createElement('div'); box.className = 'cv'; box.appendChild(c); v.appendChild(box);
+  box.dataset.jump = r.vis ? 'Carta A' : 'Carta'; box.dataset.ns = r.findings.filter(f => S.filt[f.status] && f.status !== 'OK' && f.pos).map(f => f.n).join(' ');
   const p = document.createElement('p');
   if (r.vis) { p.innerHTML = `<span class="legend"><span><span class="dot" style="background:#d61462"></span> solo en A</span><span><span class="dot" style="background:#1460d6"></span> solo en B</span><span><span class="dot" style="background:#00a66e"></span> relleno o color distinto</span><span><span class="dot" style="background:#b9b9b9"></span> coincide</span></span>`; }
   else p.textContent = `${imgLabel(r)}. Los números marcan los hallazgos de la lista; tocá una fila para resaltarla.`;
   v.appendChild(p);
-  await appendSheets(v, r);
+  // carta, reporte y tabla: la tabla va justo debajo de la carta (antes de la hoja de texto, que puede ser larga)
   if (r.tabs) await appendTables(v, r);
+  await appendSheets(v, r);
+  addJump(v);
   c.addEventListener('click', e => {
     const rc = c.getBoundingClientRect(), x = (e.clientX - rc.left) * c.width / rc.width / sc, y = (e.clientY - rc.top) * c.height / rc.height / sc;
     let best = null; for (const f of r.findings) { if (!f.pos || !S.filt[f.status] || f.status === 'OK') continue; const d = Math.hypot(f.pos.x - x, f.pos.y - y); if (d < 25 && (!best || d < best.d)) best = { f, d }; }
@@ -3344,12 +3392,30 @@ function sheetGroups(fs) {
   return [...m.values()];
 }
 const sheetLabel = g => { const pg = getPage(g.side, g.num), d = S.docs[g.side]; return `${g.side === 'T' ? 'casillero «Hoja de texto»' : 'casillero ' + g.side}${pg && pg.fname && (d.pdfs.length > 1 || g.side === 'T') ? ' · ' + pg.fname : ''} pág. ${pg ? pg.pnum || pg.num : g.num}`; };
+// Barra para saltar dentro de la vista (carta, tabla, hoja de texto) con la cantidad de marcas de cada una;
+// al tocar una fila de la lista, la vista va sola a la imagen donde está su círculo.
+function addJump(v) {
+  const as = [...v.querySelectorAll('[data-jump]')];
+  const at = n => as.find(e => e.dataset.ns.split(' ').includes(String(n)));
+  if (as.length > 1) {
+    const nav = document.createElement('div'); nav.className = 'jump'; nav.setAttribute('aria-label', 'Ir a');
+    as.forEach((e, i) => { const n = e.dataset.ns ? e.dataset.ns.split(' ').length : 0, b = document.createElement('button'); b.type = 'button'; b.dataset.k = i; b.innerHTML = `${esc(e.dataset.jump)}${n ? ` <em>${n}</em>` : ''}`; nav.appendChild(b); });
+    nav.addEventListener('click', e => { const b = e.target.closest('button'); if (b) goTo(v, as[+b.dataset.k], true); });
+    v.prepend(nav);
+  }
+  if (S.sel != null && at(S.sel)) goTo(v, at(S.sel), false);
+}
+function goTo(v, el, smooth) {
+  const nav = v.querySelector('.jump'), top = el.offsetTop - (nav ? nav.offsetHeight : 0) - 4;
+  if (v.scrollHeight > v.clientHeight + 2) v.scrollTo({ top: Math.max(0, top), behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto' });
+  else el.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
+}
 async function appendSheets(v, r) {
   const fs = r.findings.filter(f => S.filt[f.status] && f.status !== 'OK');
   for (const g of sheetGroups(fs)) {
     const o = await renderCanvas(g.side, g.num, 1100), c = document.createElement('canvas'); c.width = o.c.width; c.height = o.c.height;
     drawMarkers(c.getContext('2d'), o.c, o.sc, g.fs, S.sel, atPos);
-    const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = `Hoja de texto · ${sheetLabel(g)}`; v.appendChild(h);
+    const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = `Hoja de texto · ${sheetLabel(g)}`; h.dataset.jump = 'Hoja de texto'; h.dataset.ns = g.fs.map(f => f.n).join(' '); v.appendChild(h);
     const box = document.createElement('div'); box.className = 'cv sheet'; box.appendChild(c); v.appendChild(box);
     c.addEventListener('click', e => {
       const rc = c.getBoundingClientRect(), x = (e.clientX - rc.left) * c.width / rc.width / o.sc, y = (e.clientY - rc.top) * c.height / rc.height / o.sc;
@@ -3361,10 +3427,10 @@ async function appendSheets(v, r) {
 // tablas con las celdas marcadas debajo de la vista (tabla vs tabla: A arriba y B abajo, hoja por hoja)
 async function appendTables(v, r) {
   const fs = r.findings.filter(f => S.filt[f.status] && f.status !== 'OK');
-  const groups = await tableShots(r, fs);
+  const groups = await tableShots(r, fs, S.sel);
   if (!groups.some(g => g.length)) { const p = document.createElement('p'); p.textContent = r.mode === 'tt' ? 'Ninguna celda de las tablas tiene hallazgos con los filtros actuales.' : 'La tabla no tiene celdas marcadas con los filtros actuales.'; v.appendChild(p); return; }
   for (const g of groups) for (const it of g) {
-    const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = it.label; v.appendChild(h);
+    const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = it.label; if (it.c) { h.dataset.jump = it.label; h.dataset.ns = (it.ns || []).join(' '); } v.appendChild(h);
     if (it.c) { const box = document.createElement('div'); box.className = 'cv'; box.appendChild(it.c); v.appendChild(box); }
   }
   const p = document.createElement('p'); p.textContent = 'Cada círculo encierra la celda del hallazgo con el mismo número de la lista.'; v.appendChild(p);
@@ -3844,7 +3910,7 @@ async function chkDownload(which, b) {
 $('dlChk').addEventListener('click', () => chkDownload('lrc', $('dlChk')));
 $('dlVi').addEventListener('click', () => chkDownload('vi', $('dlVi')));
 // con las plantillas incluidas en la página no hay nada que cargar a mano
-if (Object.keys(CHK_KIND).every(k => CHK_EMBED[k] && CHK_EMBED['vi_' + k])) $('chkOpt').innerHTML = '<h3 style="font-size:17px;margin:18px 0 4px">Checklists (Word)</h3><p class="hint" style="margin-top:0">Plantillas incluidas: revisión cartográfica (LRC) y verificación independiente del diseño (VI), para STAR (B), IAC (C) y SID (D). Al comparar «Reporte vs carta» se completan solas las del procedimiento elegido y se descargan en Word junto con el reporte.</p>';
+if (Object.keys(CHK_KIND).every(k => CHK_EMBED[k] && CHK_EMBED['vi_' + k])) $('chkOpt').innerHTML = '<h3 style="font-size:17px;margin:18px 0 4px">Checklists (Word)</h3><p class="hint" style="margin-top:0">Plantillas incluidas: revisión cartográfica (LRC) y verificación independiente del diseño (VI), para STAR (B), IAC (C) y SID (D). Al comparar «Reporte vs carta vs tabla» se completan solas las del procedimiento elegido y se descargan en Word junto con el reporte.</p>';
 $('chk').addEventListener('click', async e => {
   const tb = e.target.closest('[data-chkw]');
   if (tb) { chkWhich = tb.dataset.chkw; try { localStorage.setItem('cmp.chkWhich', chkWhich); } catch { /* sin almacenamiento */ } renderChk(); return; }
@@ -4037,6 +4103,18 @@ async function buildPdf() {
         const chartC = sub => { const c = document.createElement('canvas'); c.width = L.w; c.height = L.h; drawMarkers(c.getContext('2d'), b0, sc, sub, null); return c; };
         const unpl = r.tabs ? L.unplaced.filter(n => !gfs.some(f => f.n === n && f.cells && f.cells.length)) : L.unplaced;
         const cap = capOf((r.vis ? 'Fondo: carta A atenuada. En cada zona marcada, la superposición real: magenta = solo en A, azul = solo en B, verde = relleno o color distinto.' : `Archivo ${imgLabel(r)}.`) + ' Los números corresponden a la columna N° de la tabla.' + (r.tabs ? ' A la derecha de la carta, la tabla de codificación con un círculo en la celda de cada hallazgo.' : '') + (unpl.length ? ` Sin ubicación en la carta${r.tabs ? ' ni en la tabla' : ''} (márgenes y resúmenes): N° ${unpl.join(', ')}.` : ''));
+        // hojas de texto con hallazgos de esta capa: una hoja del PDF por cada una, con los mismos números
+        // (también con carta + tabla: la hoja de texto va después de la pareja carta–tabla)
+        const sheetsPdf = async () => {
+          for (const g of sheetGroups(gfs)) {
+            const o = await renderCanvas(g.side, g.num, 1400), c = document.createElement('canvas'); c.width = o.c.width; c.height = o.c.height;
+            drawMarkers(c.getContext('2d'), o.c, o.sc, g.fs, null, atPos);
+            newPage(false); y = head(`${L.label} · hoja de texto: ${g.fs.length}`, GCOL[L.key], M + 2);
+            const cap2 = capOf(`Hoja de texto · ${sheetLabel(g)}. Los números corresponden a la columna N° de la tabla de ${L.label.toLowerCase()}.`);
+            y = stack([{ c, label: null }], y, BOTTOM() - y - cap2.h - 4) + 3;
+            caption(cap2.l, y); y += cap2.h;
+          }
+        };
         if (r.tabs) {
           // carta vs tabla (apaisada): la carta a la izquierda y la hoja de la tabla a la derecha, a la misma altura.
           // Si hay marcas en varias hojas de la tabla, una hoja del PDF por cada una, con la carta mostrando solo los hallazgos de esa hoja.
@@ -4053,6 +4131,7 @@ async function buildPdf() {
             caption(cap.l, y); y += cap.h - 2;
           }
           y = findingsBelow(gfs, y);
+          await sheetsPdf();
           continue;
         }
         // carta sola (vertical): imagen y, debajo, su tabla si entra; si no, en la hoja siguiente
@@ -4063,15 +4142,7 @@ async function buildPdf() {
         caption(cap.l, y);
         if (below) table(gfs, y + cap.h - 1); else { newPage(false); table(gfs, M); }
         y = doc.lastAutoTable.finalY + 6;
-        // hojas de texto con hallazgos de esta capa: una hoja del PDF por cada una, con los mismos números
-        for (const g of sheetGroups(gfs)) {
-          const o = await renderCanvas(g.side, g.num, 1400), c = document.createElement('canvas'); c.width = o.c.width; c.height = o.c.height;
-          drawMarkers(c.getContext('2d'), o.c, o.sc, g.fs, null, atPos);
-          newPage(false); y = head(`${L.label} · hoja de texto: ${g.fs.length}`, GCOL[L.key], M + 2);
-          const cap2 = capOf(`Hoja de texto · ${sheetLabel(g)}. Los números corresponden a la columna N° de la tabla de ${L.label.toLowerCase()}.`);
-          y = stack([{ c, label: null }], y, BOTTOM() - y - cap2.h - 4) + 3;
-          caption(cap2.l, y); y += cap2.h;
-        }
+        await sheetsPdf();
       }
     }
     if (!r.img) { if (listed.length) table(listed, y); else none(y); }

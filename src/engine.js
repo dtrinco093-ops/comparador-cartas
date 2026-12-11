@@ -2309,6 +2309,46 @@
         else if (has) out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'Altitud para la carta (azul)', expected: altLabel(f.alt), found: r.alt, status: 'OK', page: r.page, side: sd, cells: cells(r, 'alt') }));
       }
     }
+
+    // 4) distancia y curso verdadero de cada tramo, calculados con las coordenadas del REPORTE (la fuente del diseño).
+    // Así un error de la tabla se marca en su celda aunque la tabla sea coherente consigo misma
+    // (coordenada y distancia copiadas juntas mal), y sirve para decidir quién tiene razón cuando carta y tabla no coinciden.
+    const tolD = opt.tolDist != null ? opt.tolDist : DEFAULTS.tolDist, tolC = opt.tolCourse != null ? opt.tolCourse : DEFAULTS.tolCourse;
+    const cRep = new Map(R.fixes.filter(f => f.coord).map(f => [f.ident, f.coord])), doneL = new Set();
+    for (const sg of segs) for (let i = 1; i < sg.length; i++) {
+      const p = sg[i - 1], r = sg[i];
+      if (isHold(r.pt) || !p.fix || !r.fix || p.fix === r.fix) continue;
+      const a = cRep.get(p.fix), b = cRep.get(r.fix); if (!a || !b) continue;
+      const g = inverse(a.lat, a.lon, b.lat, b.lon); if (g.nm < 0.05) continue;
+      const ref = `${p.fix} → ${r.fix}`;
+      if (/^\d/.test(r.dist || '') && Number.isFinite(+r.dist) && !doneL.has(ref + '|d|' + r.dist)) {
+        doneL.add(ref + '|d|' + r.dist);
+        const dd = Math.abs(g.nm - +r.dist);
+        out.push(F({ ...base, ref, seq: r.seq, field: 'Distancia (NM)', expected: g.nm.toFixed(2) + ' (coord. del reporte)', found: r.dist, status: dd <= tolD ? 'OK' : dd <= tolD * 3 ? 'REVISAR' : 'DIFERENCIA', note: dd <= tolD ? '' : `Diferencia de ${dd.toFixed(2)} NM con la distancia entre las coordenadas del reporte`, page: r.page, side: sd, cells: cells(r, 'dist') }));
+      }
+      if (/^\d/.test(r.crsT || '') && Number.isFinite(+r.crsT) && !doneL.has(ref + '|c|' + r.crsT)) {
+        doneL.add(ref + '|c|' + r.crsT);
+        const cd = Math.min(Math.abs(angDiff(g.az1, +r.crsT)), Math.abs(angDiff(g.az2, +r.crsT)));
+        out.push(F({ ...base, ref, seq: r.seq, field: 'Curso verdadero (°)', expected: g.az1.toFixed(1) + ' (coord. del reporte)', found: r.crsT, status: cd <= tolC ? 'OK' : (r.pt === 'CF' || cd <= tolC * 3 ? 'REVISAR' : 'DIFERENCIA'), note: cd <= tolC ? '' : `Diferencia de ${cd.toFixed(1)}° con el rumbo geodésico entre las coordenadas del reporte` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: sd, cells: cells(r, 'crsT') }));
+      }
+    }
+    return out;
+  }
+
+  /* ---------- Carta, reporte y tabla juntos: el reporte desempata ----------
+     - Carta vs tabla en distancia: si el reporte coincide con la tabla, el error está en la carta; si no, en la tabla.
+     - La consistencia interna de distancia/curso se omite cuando el reporte ya controló esa celda (es la fuente). */
+  function arbitrate(fs) {
+    const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^(Distancia \(NM\)|Curso verdadero \(°\))$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
+    const out = [];
+    for (const f of fs) {
+      if (f.kind === 'Consistencia' && rt.has(f.ref + '|' + f.field)) continue;
+      if (f.kind === 'Carta vs tabla' && f.field === 'Distancia (NM)' && f.status !== 'OK') {
+        const g = rt.get(f.ref + '|Distancia (NM)');
+        if (g) { const ok = g.status === 'OK'; out.push({ ...f, note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
+      }
+      out.push(f);
+    }
     return out;
   }
 
@@ -2471,7 +2511,7 @@
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

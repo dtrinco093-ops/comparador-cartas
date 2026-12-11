@@ -131,9 +131,9 @@ const shots = process.argv[2];
     const pairsAll = await p.textContent('#pairs');
     if (!pairsAll.includes('Reporte vs carta')) throw new Error('el modo Todo no emparejó el reporte con la carta');
     await p.click('#modes button[data-m=cc]');
-    if (await p.isVisible('#slotC') || await p.isVisible('#slotT')) throw new Error('los casilleros de hoja de texto y ARINC 424 solo van en «Reporte vs carta»');
+    if (await p.isVisible('#slotC') || await p.isVisible('#slotT')) throw new Error('los casilleros de hoja de texto y ARINC 424 solo van en «Reporte vs carta vs tabla»');
     await p.click('#modes button[data-m=rc]');
-    if (!(await p.isVisible('#slotC')) || !(await p.isVisible('#slotT'))) throw new Error('faltan los casilleros de hoja de texto y ARINC 424 en «Reporte vs carta»');
+    if (!(await p.isVisible('#slotC')) || !(await p.isVisible('#slotT'))) throw new Error('faltan los casilleros de hoja de texto y ARINC 424 en «Reporte vs carta vs tabla»');
     // la hoja de texto y la ARINC se cargan aparte y no pisan la carta
     await p.setInputFiles('#fileT', sadf[2]);
     await p.waitForFunction(() => document.querySelector('#nameT').textContent.includes('hoja'), null, { timeout: 60000 });
@@ -177,6 +177,18 @@ const shots = process.argv[2];
     // la diferencia de texto de la hoja de texto se ve marcada sobre esa hoja, debajo de la carta
     await p.waitForSelector('#view .cv.sheet canvas', { timeout: 30000 });
     if (!(await p.textContent('#view')).includes('Hoja de texto')) throw new Error('falta el rótulo de la hoja de texto en la vista');
+    // la tabla con sus círculos va debajo de la carta; la barra «Ir a» lleva a cada imagen y tocar una fila de la tabla lleva a su celda
+    {
+      if (!(await p.textContent('#modes')).includes('Reporte vs carta vs tabla')) throw new Error('el modo tiene que llamarse «Reporte vs carta vs tabla»');
+      const caps = await p.$$eval('#view .tabcap', x => x.map(e => e.textContent));
+      if (!/^Tabla C/.test(caps[0] || '')) throw new Error('la tabla tiene que ir justo debajo de la carta: ' + caps.join(' | '));
+      const jump = await p.$$eval('#view .jump button', x => x.map(e => e.textContent));
+      if (jump.length < 3 || !jump.some(j => /^Tabla C/.test(j))) throw new Error('falta la barra para saltar a carta, tabla y hoja de texto: ' + jump.join(' | '));
+      await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click();
+      await p.waitForFunction(() => { const v = document.querySelector('#view'), h = [...v.querySelectorAll('.tabcap')].find(e => /^Tabla C/.test(e.textContent)); return h && v.scrollTop > 0 && Math.abs(h.offsetTop - v.scrollTop) < 120; }, null, { timeout: 15000 });
+      await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click(); // deseleccionar
+      console.log('vista del trío: tabla debajo de la carta, barra', jump.join(' | '));
+    }
     if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rc.png'), fullPage: false }); }
     const dl2 = p.waitForEvent('download', { timeout: 60000 });
     await p.click('#dlPdf');

@@ -39,14 +39,14 @@ npm run compare -- reporte.pdf carta.pdf+texto.pdf+tabla.pdf --out reporte
 
 | Modo | A | B | B · hoja de texto | C · ARINC 424 |
 |---|---|---|---|---|
-| Reporte vs carta | reporte | carta | hoja de texto | tabla |
+| Reporte vs carta vs tabla | reporte | carta | hoja de texto | tabla |
 | Reporte vs tabla | reporte | tabla ARINC 424 | — | — |
 | Carta vs tabla | carta (y su hoja de texto) | tabla | — | — |
 | Todo, Tabla vs tabla, Carta vs carta, Reporte vs reporte | lo que se soltó en A (referencia) | lo que se soltó en B (a controlar) | — | — |
 
-- Al cambiar de modo no hay que volver a cargar nada. Por ejemplo, de «Reporte vs carta» a «Carta vs tabla», la carta pasa a A y la ARINC a B.
+- Al cambiar de modo no hay que volver a cargar nada. Por ejemplo, de «Reporte vs carta vs tabla» a «Carta vs tabla», la carta pasa a A y la ARINC a B.
 - Lo que el modo no usa (el reporte en «Carta vs tabla») queda guardado y se avisa debajo de los casilleros. Al volver a un modo que lo usa, vuelve solo a su casillero.
-- Si en «Reporte vs carta» o «Carta vs tabla» se suelta un PDF en el casillero equivocado (la carta en el del reporte), se mueve al que corresponde y se avisa.
+- Si en «Reporte vs carta vs tabla» o «Carta vs tabla» se suelta un PDF en el casillero equivocado (la carta en el del reporte), se mueve al que corresponde y se avisa.
 - En los modos de dos versiones el contenido no dice cuál es la referencia, así que manda el casillero donde se soltó.
 - Cambiar de modo borra los resultados si cambió lo que hay en algún casillero.
 
@@ -227,14 +227,29 @@ Resultado con el ejemplo SADF (STAR RNP RWY 05, reporte + carta + página de tex
 
 ## Carta, reporte y tabla juntos
 
-En «Reporte vs carta», si además de la carta hay una tabla, sea la ARINC 424 del casillero C o la tabla en el mismo PDF que la carta, el resultado junta las **tres comparaciones de a pares** en una sola lista, numerada de corrido:
+El modo se llama **Reporte vs carta vs tabla**. La tabla es opcional; si además de la carta hay una tabla, sea la ARINC 424 del casillero C o la tabla en el mismo PDF que la carta, el resultado junta las **tres comparaciones de a pares** en una sola lista, numerada de corrido:
 
 - **reporte vs carta**: lo de siempre. La ARINC sigue decidiendo qué altitudes y velocidades van en la carta.
 - **reporte vs tabla**: el control completo del modo «Reporte vs tabla» (tramos, esperas, altitudes), con la celda de la tabla marcada. «ARINC vs altitud mínima» no se repite, porque ya sale en reporte vs carta.
 - **carta vs tabla**: fijos, cursos, distancias y altitudes de la carta contra la tabla, igual que en el modo «Carta vs tabla».
 - Con «Consistencia interna» marcada, también la de la tabla.
 
-Cada fila de la lista dice de qué comparación viene, y el registro en PDF también. La vista muestra la carta (y la hoja de texto) con sus marcas y, debajo, la tabla con un círculo en cada celda. La checklist y la verificación independiente se arman con los hallazgos de las tres comparaciones.
+**El reporte desempata.** Cuando carta y tabla no coinciden en una distancia, se mira la distancia entre las coordenadas del reporte:
+- Si coincide con la tabla, la nota dice «corregir la carta».
+- Si no coincide, la nota dice «revisar la tabla».
+
+Donde el reporte ya controló la distancia o el curso de una celda, la consistencia interna de esa misma celda no se repite. Ejemplo de SADF: LANDA y DF423 tienen la coordenada de DF422 copiada. La distancia publicada está bien y el error está en las coordenadas, que ya salen marcadas, así que los dos avisos de «longitud cero» desaparecen.
+
+Cada fila de la lista dice de qué comparación viene, y el registro en PDF también.
+
+**Vista:**
+- La carta va arriba, la tabla con un círculo en cada celda con hallazgo justo debajo, y al final la hoja de texto.
+- Arriba de la vista, una barra lleva a cada imagen y dice cuántas marcas tiene.
+- Tocar una fila de la lista lleva a la imagen donde está su círculo y lo resalta, sea en la carta, la tabla o la hoja de texto.
+
+**PDF:** la carta y la tabla van lado a lado, cada una con sus círculos, y la hoja de texto marcada en la página siguiente. Antes, con tabla cargada, la hoja de texto faltaba en el PDF.
+
+La checklist y la verificación independiente se arman con los hallazgos de las tres comparaciones, así que una sola corrida alcanza para la checklist del procedimiento completo.
 
 ## Reporte de diseño vs tabla ARINC 424
 
@@ -250,11 +265,12 @@ Modo **Reporte vs tabla**: A = reporte de diseño, B = tabla ARINC 424. Si está
 - **Altitudes**:
   - Ninguna restricción de la tabla puede quedar por debajo de la altitud mínima del reporte («−» no cuenta como piso).
   - La altitud que el reporte manda a la carta (azul) tiene que estar codificada en la tabla. Si no lo está, o tiene otro valor, sale **Revisar**.
-- Con «Consistencia interna» marcada, también la consistencia de la tabla: distancias y cursos verdaderos recalculados desde las coordenadas, y coordenadas repetidas.
+- **Distancia y curso verdadero de cada tramo**, calculados con las coordenadas **del reporte** (geodésica WGS-84), contra los de la tabla. Esto marca la celda aunque la tabla sea coherente consigo misma, por ejemplo si coordenada y distancia se copiaron mal juntas. En los tramos CF, una diferencia de curso sale Revisar.
+- Con «Consistencia interna» marcada, también la consistencia de la tabla: distancias y cursos verdaderos recalculados desde las coordenadas de la tabla, y coordenadas repetidas. No se repite en las celdas que ya controló el reporte.
 
-La vista y el PDF muestran la tabla con un círculo numerado en cada celda con hallazgo, una hoja por página. La **verificación independiente** se completa igual que en «Reporte vs carta». La checklist cartográfica (LRC) no, porque no hay carta.
+La vista y el PDF muestran la tabla con un círculo numerado en cada celda con hallazgo, una hoja por página. La **verificación independiente** se completa igual que en «Reporte vs carta vs tabla». La checklist cartográfica (LRC) no, porque no hay carta.
 
-Lo que el reporte no trae no se controla contra él: curso y distancia de cada tramo (los controla la consistencia interna), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF. SID e IAC no tienen todavía una ARINC de muestra: el emparejamiento de transiciones para SID está pensado pero no probado con datos reales.
+Lo que el reporte no trae no se controla contra él: curso magnético (el reporte de SID/STAR no lo publica), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF. SID e IAC no tienen todavía una ARINC de muestra: el emparejamiento de transiciones para SID está pensado pero no probado con datos reales.
 
 ## Márgenes
 

@@ -765,6 +765,28 @@ test('Reporte vs tabla (SADF): tramos, esperas y altitudes contra la ARINC 424, 
   assert.ok(h.includes('DIFERENCIA Espera LANDA Viraje') && h.includes('DIFERENCIA Espera LANDA Velocidad de la espera') && !h.some(x => /LANDA (Altitud de la espera|Distancia|Rumbo)/.test(x)), h.join(' | '));
 });
 
+test('Reporte vs tabla: distancia y curso de la tabla con las coordenadas del reporte, y el reporte desempata carta vs tabla', { skip: !fs.existsSync(S('sadf-reporte.pdf')) || !fs.existsSync(S('sadf-tabla.pdf')) }, async () => {
+  const R = [...(await readPdf(S('sadf-reporte.pdf'))).reports.values()][0], t = [...(await readPdf(S('sadf-tabla.pdf'))).tables.values()][0];
+  const run = tt => E.compareReportTable(R, tt, { full: true, side: 'C' });
+  const legs = run(t).filter(f => /^(Distancia \(NM\)|Curso verdadero \(°\))$/.test(f.field));
+  // la ARINC real: todas las distancias y cursos verdaderos coinciden con el reporte (aunque LANDA y DF423 tengan la coordenada copiada)
+  assert.ok(legs.length >= 24 && legs.every(f => f.status === 'OK'), legs.filter(f => f.status !== 'OK').map(f => f.ref + ' ' + f.field).join(' | '));
+  // distancia y curso cambiados en la tabla, coherentes o no con sus coordenadas: se marcan en su celda
+  const rows = t.rows.map(r => ({ ...r })), r = rows.find(x => x.fix === 'ORUPA' && x.dist === '50.7'); r.dist = '51.7'; r.crsT = '356.6';
+  const bad = run({ ...t, rows }).filter(f => f.status !== 'OK' && /Distancia|Curso/.test(f.field));
+  assert.deepStrictEqual(bad.map(f => `${f.status} ${f.ref} ${f.field}`), ['DIFERENCIA TENIL → ORUPA Distancia (NM)', 'DIFERENCIA TENIL → ORUPA Curso verdadero (°)']);
+  assert.ok(bad.every(f => f.cells && f.cells.length && f.side === 'C'));
+  // desempate: carta vs tabla en distancia → la nota dice cuál corregir; la consistencia de la misma celda se omite
+  const fsx = (rtStatus) => [
+    { kind: 'Carta vs tabla', ref: 'TENIL → ORUPA', field: 'Distancia (NM)', expected: '50.7 NM', found: '57.0 NM', status: 'DIFERENCIA', note: '' },
+    { kind: 'Reporte vs tabla', ref: 'TENIL → ORUPA', field: 'Distancia (NM)', expected: '50.72 (coord. del reporte)', found: '50.7', status: rtStatus },
+    { kind: 'Consistencia', ref: 'TENIL → ORUPA', field: 'Distancia (NM)', expected: '50.7', found: '0.00 (calc.)', status: 'DIFERENCIA' },
+    { kind: 'Consistencia', ref: 'ORUPA → VUBUS', field: 'Distancia (NM)', expected: '29.6', found: '29.63 (calc.)', status: 'OK' }];
+  const okT = E.arbitrate(fsx('OK')), badT = E.arbitrate(fsx('DIFERENCIA'));
+  assert.match(okT[0].note, /corregir la carta/); assert.match(badT[0].note, /revisar la tabla/);
+  assert.strictEqual(okT.filter(f => f.kind === 'Consistencia').length, 1, 'la consistencia de la celda que ya controló el reporte se omite; las demás quedan');
+});
+
 test('checklist sin reporte o entre versiones: sin S automática y observaciones con los nombres de cada lado', () => {
   const items = [{ num: '1', text: 'Identificación OACI.', rep: '' }, { num: '2', text: 'Cursos y distancias.', rep: '' }, { num: '3', text: 'PLANTA: Nombre de los fijos o WPT.', rep: '' }];
   const fs = [
