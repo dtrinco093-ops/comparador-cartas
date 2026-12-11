@@ -31,6 +31,27 @@ const shots = process.argv[2];
   await p.route('https://fonts.googleapis.com/**', route => route.abort());
   await p.goto('file://' + path.join(root, 'web', process.env.PAGE || 'index.html'));
   await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 });
+  // Tema: Auto sigue al sistema; Claro/Oscuro fijan data-theme y sobreviven a una recarga
+  {
+    await p.emulateMedia({ colorScheme: 'light' });
+    const bg = () => p.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const st = () => p.evaluate(() => ({ t: document.documentElement.dataset.theme || 'auto', on: document.querySelector('[data-theme-set][aria-pressed=true]')?.dataset.themeSet }));
+    let s = await st(); if (s.t !== 'auto' || s.on !== 'auto') throw new Error('el tema tiene que arrancar en Auto: ' + JSON.stringify(s));
+    const light = await bg();
+    await p.click('[data-theme-set=dark]');
+    s = await st(); if (s.t !== 'dark' || s.on !== 'dark') throw new Error('Oscuro no se aplicó: ' + JSON.stringify(s));
+    if (await bg() === light) throw new Error('Oscuro no cambió el fondo');
+    await p.reload(); await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 });
+    s = await st(); if (s.t !== 'dark' || s.on !== 'dark') throw new Error('Oscuro no se recordó al recargar: ' + JSON.stringify(s));
+    await p.emulateMedia({ colorScheme: 'dark' });
+    await p.click('[data-theme-set=light]');
+    if (await bg() !== light) throw new Error('Claro no se impuso sobre un sistema oscuro');
+    await p.click('[data-theme-set=auto]');
+    s = await st(); if (s.t !== 'auto' || await p.evaluate(() => localStorage.getItem('cmp.theme')) !== null) throw new Error('Auto no limpió el tema guardado');
+    if (await bg() === light) throw new Error('Auto no siguió al sistema oscuro');
+    await p.emulateMedia({ colorScheme: 'light' });
+    console.log('Tema: Auto / Claro / Oscuro OK');
+  }
   // por defecto los reportes no traen los ítems que coinciden: lo elige el usuario
   if (await p.isChecked('#optOk')) throw new Error('el tilde «Incluir los ítems que coinciden» tiene que arrancar desmarcado');
   await p.click('#types button[data-t=sid]');
@@ -87,6 +108,12 @@ const shots = process.argv[2];
     await tabs[1].click();
     await p.waitForTimeout(1500);
     await p.screenshot({ path: path.join(shots, 'web-cc.png') });
+    await p.click('[data-theme-set=dark]'); await p.waitForTimeout(300);
+    await p.evaluate(() => document.querySelector('#res').scrollIntoView());
+    await p.screenshot({ path: path.join(shots, 'web-cc-oscuro.png') });
+    await p.evaluate(() => scrollTo(0, 0)); await p.screenshot({ path: path.join(shots, 'web-top-oscuro.png') });
+    await p.click('[data-theme-set=auto]');
+    await p.screenshot({ path: path.join(shots, 'web-top-claro.png') });
   }
   // Reporte de diseño vs carta: A = reporte, B = carta, B · hoja de texto (otro PDF), C = ARINC 424
   const sadf = ['sadf-reporte', 'sadf-carta', 'sadf-texto', 'sadf-tabla'].map(n => path.join(root, 'samples', n + '.pdf'));

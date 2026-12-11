@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Comparador de cartas AIP</title>
+<script>try{const t=localStorage.getItem('cmp.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{/* sin almacenamiento: sigue al sistema */}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -26,6 +27,13 @@ h1,h2,h3{font-family:Archivo,"IBM Plex Sans",sans-serif;line-height:1.05;margin:
 .top .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;align-items:end}
 .top h1{font-size:clamp(30px,4vw,46px);font-weight:800;letter-spacing:-.01em}
 .top p{margin:10px 0 0;max-width:56ch;color:#dbe7f4}
+.theme{display:inline-flex;align-items:center;gap:8px;margin-top:16px;font-size:13px;color:#dbe7f4}
+.theme div{display:inline-flex;border:1px solid rgb(255 255 255/.55);border-radius:4px;overflow:hidden}
+.theme button{font:500 13px "IBM Plex Sans",sans-serif;min-height:32px;padding:4px 12px;border:0;border-inline-start:1px solid rgb(255 255 255/.35);background:transparent;color:#fff;cursor:pointer}
+.theme button:first-child{border-inline-start:0}
+.theme button:hover{background:rgb(255 255 255/.14)}
+.theme button[aria-pressed=true]{background:#fff;color:#123a63;font-weight:600}
+.theme button:focus-visible{outline:2px solid var(--sup);outline-offset:-2px}
 .prof{width:100%;height:120px;display:block}
 .prof text{font:600 16px "IBM Plex Sans",sans-serif;fill:#fff}
 .prof .sm{font:500 12px "IBM Plex Mono",monospace;fill:#cfe0f2}
@@ -158,6 +166,9 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     <div>
       <h1>Comparador de cartas y tablas de codificación</h1>
       <p>Subí el PDF, elegí qué comparar y descargá el registro de diferencias. Los archivos se procesan en tu navegador: no se envían a ningún servidor.</p>
+      <div class="theme" role="group" aria-label="Tema de la página">Tema
+        <div><button type="button" data-theme-set="auto">Auto</button><button type="button" data-theme-set="light">Claro</button><button type="button" data-theme-set="dark">Oscuro</button></div>
+      </div>
     </div>
     <svg class="prof" id="prof" viewBox="0 0 560 120" role="img" aria-label="Avance: tipo de carta, archivos, comparación y registro"></svg>
   </div>
@@ -4077,6 +4088,20 @@ async function buildPdf() {
 
 renderSeg(); drawProf();
 }
+</script>
+<script>
+// Tema: Auto sigue al sistema (color-scheme light dark); Claro/Oscuro fijan data-theme y se recuerdan en este navegador.
+(() => {
+  const btns = document.querySelectorAll('[data-theme-set]');
+  const paint = () => { const t = document.documentElement.dataset.theme || 'auto'; for (const b of btns) b.setAttribute('aria-pressed', String(b.dataset.themeSet === t)); };
+  for (const b of btns) b.addEventListener('click', () => {
+    const t = b.dataset.themeSet;
+    if (t === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+    try { if (t === 'auto') localStorage.removeItem('cmp.theme'); else localStorage.setItem('cmp.theme', t); } catch { /* sin almacenamiento: vale solo para esta sesión */ }
+    paint();
+  });
+  paint();
+})();
 </script>
 </body>
 </html>

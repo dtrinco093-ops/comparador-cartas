@@ -52,6 +52,12 @@ npm run compare -- reporte.pdf carta.pdf+texto.pdf+tabla.pdf --out reporte
 
 En la página web, cada casillero acepta varios PDF a la vez. Debajo de cada casillero cargado aparece el botón rojo **Eliminar** (con un cesto): vacía ese casillero para cargar otro archivo. Si ya había resultados, se borran, porque dependen de ese archivo. Cargar un PDF encima de otro también lo reemplaza.
 
+**Tema claro u oscuro.** En la banda azul de arriba, «Tema» tiene tres opciones:
+- **Auto** (de fábrica) sigue la configuración del sistema operativo o del navegador.
+- **Claro** y **Oscuro** la fijan.
+
+La elección se guarda en ese navegador (`localStorage`, clave `cmp.theme`) y se aplica antes de dibujar la página, sin parpadeo. Las cartas anotadas y los PDF y Word descargados quedan siempre sobre fondo blanco, como se publican.
+
 La página web (`web/index.html`) hace lo mismo en el navegador, sin enviar los archivos a ningún servidor. Después de tocar `src/engine.js`, copiá el motor dentro de la página:
 
 ```bash
