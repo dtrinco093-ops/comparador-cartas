@@ -187,6 +187,26 @@ const shots = process.argv[2];
       await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click();
       await p.waitForFunction(() => { const v = document.querySelector('#view'), h = [...v.querySelectorAll('.tabcap')].find(e => /^Tabla C/.test(e.textContent)); return h && v.scrollTop > 0 && Math.abs(h.offsetTop - v.scrollTop) < 120; }, null, { timeout: 15000 });
       await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click(); // deseleccionar
+      // filtro «Qué hay que corregir en»: Tabla deja solo lo de la tabla (lista y vista); Carta, solo lo de la carta
+      if (await p.isHidden('#whoBar')) throw new Error('falta el filtro Todo / Carta / Tabla con los tres archivos');
+      const nAll = await p.$$eval('#list tr.f', x => x.length);
+      await p.click('#whoBar [data-who=tabla]');
+      const tabTxt = await p.textContent('#list'), nTab = await p.$$eval('#list tr.f', x => x.length);
+      if (!tabTxt.includes('LANDA') || tabTxt.includes('CURSE') || nTab >= nAll) throw new Error('el filtro Tabla no dejó solo lo de la tabla');
+      if (await p.$('#view .cv canvas') && (await p.$$eval('#view .tabcap', x => x.length)) < 1) throw new Error('con el filtro Tabla falta la tabla en la vista');
+      await p.click('#whoBar [data-who=carta]');
+      const carTxt = await p.textContent('#list');
+      if (!carTxt.includes('CURSE') || carTxt.includes('Coordenadas (tabla)')) throw new Error('el filtro Carta no dejó solo lo de la carta');
+      if (shots) {
+        await p.click('#whoBar [data-who=tabla]');
+        await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-who-tabla.png') });
+        const dlw = p.waitForEvent('download', { timeout: 60000 }); await p.click('#dlPdf'); const dw = await dlw;
+        if (!/^registro-diferencias-tabla-/.test(dw.suggestedFilename())) throw new Error('el PDF filtrado tiene que decir «tabla» en el nombre: ' + dw.suggestedFilename());
+        await dw.saveAs(path.join(shots, dw.suggestedFilename()));
+      }
+      await p.click('#whoBar [data-who=all]');
+      if ((await p.$$eval('#list tr.f', x => x.length)) !== nAll) throw new Error('Todo no volvió a mostrar la lista completa');
+      console.log(`filtro qué corregir: todo ${nAll}, tabla ${nTab}`);
       console.log('vista del trío: tabla debajo de la carta, barra', jump.join(' | '));
     }
     if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rc.png'), fullPage: false }); }

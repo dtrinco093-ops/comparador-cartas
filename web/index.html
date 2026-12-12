@@ -146,6 +146,15 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 .view p{margin:8px 2px 0;font-size:13px;color:var(--mute)}
 .view p.tabcap{margin:14px 2px 6px;font-weight:600;color:var(--ink)}
 .view:has(.tabcap){max-height:calc(100vh - 24px);overflow:auto}
+.whoBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--aip);border-radius:4px;background:var(--card)}
+.whoBar>b{font:600 14px "IBM Plex Sans",sans-serif}
+.whoBar .wseg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.whoBar .wseg button{font:500 14px "IBM Plex Sans",sans-serif;min-height:38px;padding:4px 14px;border:0;border-inline-start:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;gap:7px;align-items:center}
+.whoBar .wseg button:first-child{border-inline-start:0}
+.whoBar .wseg button[aria-pressed=true]{background:var(--aip);color:#fff}
+.whoBar .wseg em{font:600 12px "IBM Plex Mono",monospace;font-style:normal}
+.whoBar p{margin:0;flex:1 1 260px;font-size:13px;color:var(--mute)}
+.who2{display:inline-block;margin-inline-start:6px;padding:0 5px;border:1px solid var(--line);border-radius:3px;font-size:11px;color:var(--mute);white-space:nowrap}
 .jump{position:sticky;top:-10px;z-index:2;display:flex;flex-wrap:wrap;gap:6px;margin:-10px -10px 8px;padding:10px 10px 8px;background:var(--card);border-bottom:1px solid var(--line)}
 .jump button{font:500 13px "IBM Plex Sans",sans-serif;min-height:34px;padding:4px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;gap:6px;align-items:center}
 .jump button:hover{border-color:var(--aip)}
@@ -256,6 +265,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     </div>
     <div class="sum" id="sum"></div>
     <div class="tabs" id="tabs"></div>
+    <div class="whoBar" id="whoBar" hidden></div>
     <div class="split">
       <div class="list" id="list"></div>
       <div class="view" id="view"></div>
@@ -2625,6 +2635,13 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   /* ---------- Carta, reporte y tabla juntos: el reporte desempata ----------
      - Carta vs tabla en distancia: si el reporte coincide con la tabla, el error está en la carta; si no, en la tabla.
      - La consistencia interna de distancia/curso se omite cuando el reporte ya controló esa celda (es la fuente). */
+  // Qué archivo hay que corregir: 'carta', 'tabla' o 'ambos' (carta vs tabla sin desempate del reporte, o «definir cuál vale»).
+  function whoOf(f) {
+    if (f.kind === 'Reporte vs tabla' || f.kind === 'Consistencia' || f.field === 'ARINC vs altitud mínima') return 'tabla';
+    if (f.kind === 'Carta vs tabla') return 'ambos';
+    if (/definir cuál vale/.test(f.note || '')) return 'ambos';
+    return 'carta';
+  }
   function arbitrate(fs) {
     const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^(Distancia \(NM\)|Curso verdadero \(°\))$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
     const out = [];
@@ -2632,9 +2649,9 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       if (f.kind === 'Consistencia' && rt.has(f.ref + '|' + f.field)) continue;
       if (f.kind === 'Carta vs tabla' && f.field === 'Distancia (NM)' && f.status !== 'OK') {
         const g = rt.get(f.ref + '|Distancia (NM)');
-        if (g) { const ok = g.status === 'OK'; out.push({ ...f, note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
+        if (g) { const ok = g.status === 'OK'; out.push({ ...f, who: ok ? 'carta' : 'tabla', note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
       }
-      out.push(f);
+      out.push({ ...f, who: whoOf(f) });
     }
     return out;
   }
@@ -2798,7 +2815,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -2814,7 +2831,7 @@ const TYPES = [['iac', 'Aproximación (IAC)'], ['sid', 'SID'], ['star', 'STAR'],
 const MODES = [['all', 'Todo: tablas y cartas'], ['tt', 'Tabla vs tabla'], ['cc', 'Carta vs carta'], ['ct', 'Carta vs tabla'], ['rc', 'Reporte vs carta vs tabla'], ['rt', 'Reporte vs tabla'], ['rr', 'Reporte vs reporte']];
 const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', ESPERADO: 'Esperado', OK: 'Coincide' };
 const stCls = s => 'st-' + s.split(' ')[0];
-const S = { type: 'sid', mode: 'all', docs: {}, names: {}, pairs: [], results: [], cur: 0, filt: { DIFERENCIA: true, 'NO ENCONTRADO': true, REVISAR: true, ESPERADO: false, OK: false }, sel: null, cache: new Map() };
+const S = { who: 'all', type: 'sid', mode: 'all', docs: {}, names: {}, pairs: [], results: [], cur: 0, filt: { DIFERENCIA: true, 'NO ENCONTRADO': true, REVISAR: true, ESPERADO: false, OK: false }, sel: null, cache: new Map() };
 let toastT;
 const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); };
 
@@ -3231,7 +3248,7 @@ $('go').addEventListener('click', async () => {
     }
   } catch (err) { console.error(err); toast('Error al comparar: ' + (err && err.message || err)); }
   $('busy').classList.remove('on');
-  S.results = R; S.cur = 0; S.sel = null; S.when = new Date();
+  S.results = R; S.cur = 0; S.sel = null; S.when = new Date(); S.who = 'all';
   $('res').classList.add('show'); renderResults(); renderRules(); drawProf();
   $('res').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 });
@@ -3335,22 +3352,38 @@ async function visualDiff(pa, pb, sa = 'A', sb = 'B') {
 }
 
 /* ---- resultados ---- */
+// Filtro «Qué hay que corregir» (carta, reporte y tabla juntos): f.who = carta | tabla | ambos (sin desempate)
+const WHO = { all: 'Todo', carta: 'Carta', tabla: 'Tabla' };
+const whoOk = f => S.who === 'all' || !f.who || f.who === S.who || f.who === 'ambos';
+const shown = f => S.filt[f.status] && whoOk(f);
+const forWho = r => S.who === 'all' ? r : { ...r, findings: r.findings.filter(whoOk) };
+function renderWho() {
+  const bar = $('whoBar'), trio = S.results.some(r => r.trio);
+  if (!trio) { bar.hidden = true; S.who = 'all'; return; }
+  const fs = S.results.filter(r => r.trio).flatMap(r => r.findings).filter(f => MARKED.includes(f.status));
+  const n = k => fs.filter(f => k === 'all' || f.who === k || f.who === 'ambos').length, amb = fs.filter(f => f.who === 'ambos').length;
+  bar.hidden = false;
+  bar.innerHTML = `<b>Qué hay que corregir en:</b><div class="wseg" role="group" aria-label="Qué hay que corregir en">${Object.keys(WHO).map(k => `<button type="button" data-who="${k}" aria-pressed="${S.who === k}">${WHO[k]} <em>${n(k)}</em></button>`).join('')}</div>` +
+    `<p>${S.who === 'all' ? 'Todo junto, para la checklist del procedimiento.' : `Solo lo que corrige quien hace la ${S.who}: la lista, los círculos, el PDF y el CSV siguen este filtro. La checklist usa siempre todo.`}${amb ? ` ${amb === 1 ? 'Una diferencia' : amb + ' diferencias'} carta–tabla que el reporte no puede desempatar ${amb === 1 ? 'aparece' : 'aparecen'} en los dos.` : ''}</p>`;
+}
+$('whoBar').addEventListener('click', e => { const b = e.target.closest('[data-who]'); if (!b) return; S.who = b.dataset.who; S.sel = null; renderResults(); });
 const counts = fs => { const c = { DIFERENCIA: 0, 'NO ENCONTRADO': 0, REVISAR: 0, ESPERADO: 0, OK: 0 }; fs.forEach(f => c[f.status]++); return c; };
 function renderResults() {
   const R = S.results;
   if (!R.length) { $('resTitle').textContent = 'Sin pares para comparar'; $('sum').innerHTML = ''; $('tabs').innerHTML = ''; $('list').innerHTML = ''; $('view').innerHTML = ''; return; }
-  const all = counts(R.flatMap(r => r.findings));
+  renderWho();
+  const all = counts(R.flatMap(r => r.findings.filter(whoOk)));
   const nBad = all.DIFERENCIA + all['NO ENCONTRADO'];
   $('resTitle').textContent = nBad ? `${nBad} ${nBad === 1 ? 'hallazgo' : 'hallazgos'} para corregir o justificar` : (all.REVISAR ? `Sin diferencias; ${all.REVISAR} ${all.REVISAR === 1 ? 'ítem' : 'ítems'} para revisar a ojo` : 'Todo coincide');
   $('sum').innerHTML = Object.keys(all).map(k => `<button type="button" data-s="${k}" aria-pressed="${S.filt[k]}" class="${stCls(k)}"><div class="n">${all[k]}</div><div class="k"><span class="dot"></span>${ST[k]}</div></button>`).join('');
-  $('tabs').innerHTML = R.map((r, i) => { const c = counts(r.findings), n = c.DIFERENCIA + c['NO ENCONTRADO']; return `<button type="button" data-i="${i}" aria-pressed="${i === S.cur}">${esc(r.title.split(' — ')[0])}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
+  $('tabs').innerHTML = R.map((r, i) => { const c = counts(r.findings.filter(whoOk)), n = c.DIFERENCIA + c['NO ENCONTRADO']; return `<button type="button" data-i="${i}" aria-pressed="${i === S.cur}">${esc(r.title.split(' — ')[0])}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
   renderList(); renderView(); renderChk();
 }
 function renderList() {
   const r = S.results[S.cur]; if (!r) return;
-  const fs = r.findings.filter(f => S.filt[f.status]);
+  const fs = r.findings.filter(shown);
   const hidden = r.findings.length - fs.length;
-  $('list').innerHTML = `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
+  $('list').innerHTML = `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}${r.trio && f.who && f.status !== 'OK' ? `<span class="who2">corrige: ${f.who === 'ambos' ? 'carta o tabla' : f.who}</span>` : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
     (fs.length ? '' : '<div class="empty" style="margin:12px">Nada con los filtros actuales.</div>') +
     (hidden ? `<p class="hint" style="padding:0 12px 12px">${hidden} ítems ocultos por filtro. Tocá los contadores de arriba para mostrarlos.</p>` : '');
 }
@@ -3362,9 +3395,9 @@ async function renderView() {
   let base, sc;
   if (r.vis) { base = r.vis.canvas; sc = r.vis.sc; } else { const o = await renderCanvas(r.img.side, r.img.num, W); base = o.c; sc = o.sc; }
   const c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
-  drawMarkers(c.getContext('2d'), base, sc, r.findings.filter(f => S.filt[f.status] && f.status !== 'OK'), S.sel);
+  drawMarkers(c.getContext('2d'), base, sc, r.findings.filter(f => shown(f) && f.status !== 'OK'), S.sel);
   v.innerHTML = ''; const box = document.createElement('div'); box.className = 'cv'; box.appendChild(c); v.appendChild(box);
-  box.dataset.jump = r.vis ? 'Carta A' : 'Carta'; box.dataset.ns = r.findings.filter(f => S.filt[f.status] && f.status !== 'OK' && f.pos).map(f => f.n).join(' ');
+  box.dataset.jump = r.vis ? 'Carta A' : 'Carta'; box.dataset.ns = r.findings.filter(f => shown(f) && f.status !== 'OK' && f.pos).map(f => f.n).join(' ');
   const p = document.createElement('p');
   if (r.vis) { p.innerHTML = `<span class="legend"><span><span class="dot" style="background:#d61462"></span> solo en A</span><span><span class="dot" style="background:#1460d6"></span> solo en B</span><span><span class="dot" style="background:#00a66e"></span> relleno o color distinto</span><span><span class="dot" style="background:#b9b9b9"></span> coincide</span></span>`; }
   else p.textContent = `${imgLabel(r)}. Los números marcan los hallazgos de la lista; tocá una fila para resaltarla.`;
@@ -3375,7 +3408,7 @@ async function renderView() {
   addJump(v);
   c.addEventListener('click', e => {
     const rc = c.getBoundingClientRect(), x = (e.clientX - rc.left) * c.width / rc.width / sc, y = (e.clientY - rc.top) * c.height / rc.height / sc;
-    let best = null; for (const f of r.findings) { if (!f.pos || !S.filt[f.status] || f.status === 'OK') continue; const d = Math.hypot(f.pos.x - x, f.pos.y - y); if (d < 25 && (!best || d < best.d)) best = { f, d }; }
+    let best = null; for (const f of r.findings) { if (!f.pos || !shown(f) || f.status === 'OK') continue; const d = Math.hypot(f.pos.x - x, f.pos.y - y); if (d < 25 && (!best || d < best.d)) best = { f, d }; }
     if (best) { S.sel = best.f.n; renderList(); renderView(); const row = document.querySelector(`tr[data-n="${best.f.n}"]`); if (row) row.scrollIntoView({ block: 'nearest' }); }
   });
 }
@@ -3411,7 +3444,7 @@ function goTo(v, el, smooth) {
   else el.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
 }
 async function appendSheets(v, r) {
-  const fs = r.findings.filter(f => S.filt[f.status] && f.status !== 'OK');
+  const fs = r.findings.filter(f => shown(f) && f.status !== 'OK');
   for (const g of sheetGroups(fs)) {
     const o = await renderCanvas(g.side, g.num, 1100), c = document.createElement('canvas'); c.width = o.c.width; c.height = o.c.height;
     drawMarkers(c.getContext('2d'), o.c, o.sc, g.fs, S.sel, atPos);
@@ -3426,7 +3459,7 @@ async function appendSheets(v, r) {
 }
 // tablas con las celdas marcadas debajo de la vista (tabla vs tabla: A arriba y B abajo, hoja por hoja)
 async function appendTables(v, r) {
-  const fs = r.findings.filter(f => S.filt[f.status] && f.status !== 'OK');
+  const fs = r.findings.filter(f => shown(f) && f.status !== 'OK');
   const groups = await tableShots(r, fs, S.sel);
   if (!groups.some(g => g.length)) { const p = document.createElement('p'); p.textContent = r.mode === 'tt' ? 'Ninguna celda de las tablas tiene hallazgos con los filtros actuales.' : 'La tabla no tiene celdas marcadas con los filtros actuales.'; v.appendChild(p); return; }
   for (const g of groups) for (const it of g) {
@@ -3500,9 +3533,9 @@ $('dlRetry').addEventListener('click', () => { $('dlBox').close(); if (dlLast) s
 $('dlPerm').addEventListener('click', async () => { const p = await api('permissions'); if (!p) { toast('Abrí el menú Permisos del artefacto y activá las descargas.'); return; } try { await p.manage(); } catch { toast('Abrí el menú Permisos del artefacto y activá las descargas.'); } });
 $('dlCopy').addEventListener('click', async () => { const t = $('dlTxt'); try { await navigator.clipboard.writeText(t.value); toast('Contenido copiado: pegalo en Excel o en un archivo de texto.'); } catch { t.focus(); t.select(); toast('Seleccioné el texto: copialo con Ctrl+C.'); } });
 const stamp = () => { const d = S.when || new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`; };
-function rowsFlat(includeOk) { const o = []; S.results.forEach(r => r.findings.forEach(f => { if (includeOk || f.status !== 'OK') o.push([r.title, f.n, f.ref, f.field, f.expected, f.found, ST[f.status], f.note || '', f.page ? (f.side || '') + ' p.' + f.page : '']); })); return o; }
+function rowsFlat(includeOk) { const o = []; S.results.forEach(r => r.findings.forEach(f => { if ((includeOk || f.status !== 'OK') && whoOk(f)) o.push([r.title, f.n, f.ref, f.field, f.expected, f.found, ST[f.status], f.note || '', f.page ? (f.side || '') + ' p.' + f.page : '']); })); return o; }
 function csv() { const H = ['Par', 'N', 'Item', 'Campo', 'Esperado', 'Encontrado', 'Estado', 'Observacion', 'Pagina']; return '﻿' + [H].concat(rowsFlat($('optOk').checked)).map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\r\n'); }
-$('dlCsv').addEventListener('click', () => saveFile(`registro-diferencias-${stamp()}.csv`, csv()));
+$('dlCsv').addEventListener('click', () => saveFile(`registro-diferencias${S.who === 'all' ? '' : '-' + S.who}-${stamp()}.csv`, csv()));
 // hojas con el sello SUSPENDIDA: no se comparan, solo se informan
 const suspended = () => ['A', 'B'].flatMap(sd => S.docs[sd] ? S.docs[sd].data.pages.filter(p => p.kind === 'suspended').map(p => ({ side: sd, p })) : []);
 const suspTxt = () => suspended().map(({ side, p }) => `${side}${S.docs[side].pdfs.length > 1 ? ' · ' + p.fname : ''} pág. ${p.pnum || p.num}${p.proc ? ' (' + p.proc + ')' : ''}`).join(', ');
@@ -3925,7 +3958,7 @@ $('chk').addEventListener('click', async e => {
     renderChkEnd(M); return;
   }
   const fb = e.target.closest('.chkFs [data-n]');
-  if (fb) { S.sel = +fb.dataset.n; const f = r.findings.find(x => x.n === S.sel); if (f) S.filt[f.status] = true; renderResults(); const row = document.querySelector(`tr[data-n="${S.sel}"]`); (row || $('view')).scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+  if (fb) { S.sel = +fb.dataset.n; const f = r.findings.find(x => x.n === S.sel); if (f) { S.filt[f.status] = true; if (!whoOk(f)) S.who = 'all'; } renderResults(); const row = document.querySelector(`tr[data-n="${S.sel}"]`); (row || $('view')).scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
   const dl = e.target.closest('#chkWord, #chkPdfB');
   if (dl) {
     const pdf = dl.id === 'chkPdfB', lab = dl.textContent; dl.disabled = true; dl.textContent = 'Generando…';
@@ -3954,7 +3987,7 @@ renderChkTpl();
 $('dlPdf').addEventListener('click', async () => {
   if (!window.jspdf) { toast('No se pudo cargar el generador de PDF.'); return; }
   const btn = $('dlPdf'); btn.disabled = true; btn.textContent = 'Generando…';
-  try { const blob = await buildPdf(); await saveFile(`registro-diferencias-${stamp()}.pdf`, blob); }
+  try { const blob = await buildPdf(); await saveFile(`registro-diferencias${S.who === 'all' ? '' : '-' + S.who}-${stamp()}.pdf`, blob); }
   catch (err) { console.error(err); toast('Error al generar el PDF: ' + (err && err.message || err)); }
   btn.disabled = false; btn.textContent = 'Descargar reporte PDF';
 });
@@ -3965,7 +3998,8 @@ async function buildPdf() {
   const pw = (d = doc) => d.internal.pageSize.getWidth(), ph = (d = doc) => d.internal.pageSize.getHeight();
   const maxW = () => pw() - 2 * M, BOTTOM = () => ph() - M;
   const newPage = land => doc.addPage('a4', land ? 'landscape' : 'portrait');
-  const all = counts(S.results.flatMap(r => r.findings)), includeOk = $('optOk').checked;
+  const RS = S.results.map(forWho); // con el filtro carta / tabla, el PDF lleva solo lo de ese archivo
+  const all = counts(RS.flatMap(r => r.findings)), includeOk = $('optOk').checked;
   // tabla de hallazgos; en hoja apaisada la columna Observación toma el ancho que sobra
   const table = (fs, y0, d = doc) => {
     const land = pw(d) > ph(d);
@@ -4044,7 +4078,7 @@ async function buildPdf() {
   doc.setFillColor(...BLUE); doc.rect(0, 0, PW, 34, 'F');
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(19); doc.text('Registro de diferencias', M, 15);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
-  doc.text(pdfSafe(`${typeName} · ${modeName} · ${(S.when || new Date()).toLocaleString('es-AR')}`), M, 23);
+  doc.text(pdfSafe(`${typeName} · ${modeName}${S.who === 'all' ? '' : ` · solo lo que hay que corregir en la ${S.who}`} · ${(S.when || new Date()).toLocaleString('es-AR')}`), M, 23);
   doc.text(pdfSafe(`Revisor: ${$('who').value || '—'}`), M, 29);
   doc.setTextColor(...INK);
   let y = 44;
@@ -4058,7 +4092,7 @@ async function buildPdf() {
   const bw = (PW - 2 * M) / 5;
   boxes.forEach(([l, n, c], i) => { const x = M + i * bw; doc.setFillColor(...c); doc.rect(x, y, bw - 3, 2, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(22); doc.setTextColor(...INK); doc.text(String(n), x, y + 11); doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.text(l, x, y + 16); });
   y += 24;
-  doc.autoTable({ startY: y, margin: { left: M, right: M }, head: [['Par comparado', 'Dif.', 'No enc.', 'Revisar', 'Esper.', 'OK']], body: S.results.map(r => { const c = counts(r.findings); return [pdfSafe(r.title), c.DIFERENCIA, c['NO ENCONTRADO'], c.REVISAR, c.ESPERADO, c.OK]; }),
+  doc.autoTable({ startY: y, margin: { left: M, right: M }, head: [['Par comparado', 'Dif.', 'No enc.', 'Revisar', 'Esper.', 'OK']], body: RS.map(r => { const c = counts(r.findings); return [pdfSafe(r.title), c.DIFERENCIA, c['NO ENCONTRADO'], c.REVISAR, c.ESPERADO, c.OK]; }),
     styles: { fontSize: 8.5, cellPadding: 1.6 }, headStyles: { fillColor: BLUE }, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } } });
   y = doc.lastAutoTable.finalY + 6;
   doc.setFontSize(8.5); doc.setTextColor(90);
@@ -4066,7 +4100,7 @@ async function buildPdf() {
   doc.setTextColor(...INK);
 
   const GCOL = { dif: [192, 23, 90], rev: [140, 108, 0] };
-  for (const r of S.results) {
+  for (const r of RS) {
     const land = !!r.tabs; // tabla vs tabla y carta vs tabla: hoja apaisada
     newPage(land); y = M + 2;
     doc.setFillColor(...BLUE); doc.rect(M, y - 4, 3, 9, 'F');

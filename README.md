@@ -251,6 +251,12 @@ Cada fila de la lista dice de qué comparación viene, y el registro en PDF tamb
 
 La checklist y la verificación independiente se arman con los hallazgos de las tres comparaciones, así que una sola corrida alcanza para la checklist del procedimiento completo.
 
+**Qué hay que corregir en: Todo · Carta · Tabla.** Arriba de la lista, para repartir las correcciones entre cartografía y quien hace la ARINC:
+- **Carta**: lo de reporte vs carta (incluida la hoja de texto) y las diferencias carta–tabla donde el reporte da la razón a la tabla.
+- **Tabla**: lo de reporte vs tabla, la consistencia interna y las diferencias carta–tabla donde el reporte da la razón a la carta (o a ninguna).
+- Las diferencias carta–tabla que el reporte no puede desempatar (fijos, cursos magnéticos, altitudes) aparecen en los dos. Cada fila dice «corrige: carta», «corrige: tabla» o «corrige: carta o tabla».
+- La lista, los círculos, los contadores, el PDF y el CSV siguen el filtro; el PDF y el CSV llevan «-carta» o «-tabla» en el nombre. La checklist y la verificación independiente usan siempre todo.
+
 ## Reporte de diseño vs tabla ARINC 424
 
 Modo **Reporte vs tabla**: A = reporte de diseño, B = tabla ARINC 424. Si están cargadas, la carta y la hoja de texto quedan guardadas sin usar. Se controla:

@@ -2338,6 +2338,13 @@
   /* ---------- Carta, reporte y tabla juntos: el reporte desempata ----------
      - Carta vs tabla en distancia: si el reporte coincide con la tabla, el error está en la carta; si no, en la tabla.
      - La consistencia interna de distancia/curso se omite cuando el reporte ya controló esa celda (es la fuente). */
+  // Qué archivo hay que corregir: 'carta', 'tabla' o 'ambos' (carta vs tabla sin desempate del reporte, o «definir cuál vale»).
+  function whoOf(f) {
+    if (f.kind === 'Reporte vs tabla' || f.kind === 'Consistencia' || f.field === 'ARINC vs altitud mínima') return 'tabla';
+    if (f.kind === 'Carta vs tabla') return 'ambos';
+    if (/definir cuál vale/.test(f.note || '')) return 'ambos';
+    return 'carta';
+  }
   function arbitrate(fs) {
     const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^(Distancia \(NM\)|Curso verdadero \(°\))$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
     const out = [];
@@ -2345,9 +2352,9 @@
       if (f.kind === 'Consistencia' && rt.has(f.ref + '|' + f.field)) continue;
       if (f.kind === 'Carta vs tabla' && f.field === 'Distancia (NM)' && f.status !== 'OK') {
         const g = rt.get(f.ref + '|Distancia (NM)');
-        if (g) { const ok = g.status === 'OK'; out.push({ ...f, note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
+        if (g) { const ok = g.status === 'OK'; out.push({ ...f, who: ok ? 'carta' : 'tabla', note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
       }
-      out.push(f);
+      out.push({ ...f, who: whoOf(f) });
     }
     return out;
   }
@@ -2511,7 +2518,7 @@
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

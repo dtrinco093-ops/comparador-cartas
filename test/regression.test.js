@@ -785,6 +785,12 @@ test('Reporte vs tabla: distancia y curso de la tabla con las coordenadas del re
   const okT = E.arbitrate(fsx('OK')), badT = E.arbitrate(fsx('DIFERENCIA'));
   assert.match(okT[0].note, /corregir la carta/); assert.match(badT[0].note, /revisar la tabla/);
   assert.strictEqual(okT.filter(f => f.kind === 'Consistencia').length, 1, 'la consistencia de la celda que ya controló el reporte se omite; las demás quedan');
+  // quién corrige cada hallazgo (filtro Carta / Tabla)
+  assert.strictEqual(okT[0].who, 'carta'); assert.strictEqual(badT[0].who, 'tabla');
+  assert.ok(okT.filter(f => f.kind !== 'Carta vs tabla').every(f => f.who === 'tabla'));
+  assert.strictEqual(E.whoOf({ kind: 'Reporte vs carta', field: 'Cota en la carta' }), 'carta');
+  assert.strictEqual(E.whoOf({ kind: 'Carta vs tabla', field: 'Fijo' }), 'ambos', 'sin desempate del reporte va a los dos');
+  assert.strictEqual(E.whoOf({ kind: 'Reporte vs carta', field: 'Altitud del fijo (ARINC)', note: 'El reporte marca la altitud para la carta y la ARINC 424 no la codifica: definir cuál vale' }), 'ambos');
 });
 
 test('checklist sin reporte o entre versiones: sin S automática y observaciones con los nombres de cada lado', () => {
