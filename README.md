@@ -1,5 +1,7 @@
 # Comparador de cartas y tablas AIP
 
+En la página el título es **COMPARADOR** (la variante interna `eana.html` dice **COMPARADOR EANA**).
+
 Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal como salen en PDF (exportadas de MicroStation):
 
 | Modo | Qué controla |
@@ -8,11 +10,9 @@ Compara cartas aeronáuticas y tablas de codificación de la AIP Argentina, tal 
 | Tabla vs tabla | Fila por fila: fijo, coordenadas, path terminator, fly-over, distancia, cursos, viraje, altitud, velocidad, especificación de navegación y RNP |
 | Carta vs carta | Rótulos cambiados, faltantes o desplazados, símbolos de puntos significativos (GEN 2.3) que faltan o cambian de tipo, más una superposición gráfica (magenta = solo en A, azul = solo en B, verde = relleno o color distinto) |
 | Márgenes | Encabezado, pie y textos de borde, campo por campo: publicación, página AIP, edición, fecha de vigencia, fecha de diseño, notas de cambio (es/en), criterio y área de diseño. Entre archivos (cartas y tablas) y dentro de cada archivo |
-| Carta vs tabla | Fijos, cursos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla |
 | Consistencia interna | Distancia y curso verdadero recalculados desde las coordenadas (Vincenty, WGS-84), fijos distintos con la misma coordenada (tramos de longitud cero) y separador decimal con coma ("30,6": se lee como 30.6 y se informa como formato a revisar). Cada transición se controla por separado: empieza con un IF o cuando la secuencia vuelve a empezar (las SID arrancan con un CF) |
 | Fijos entre tablas | Un mismo fijo debe tener las mismas coordenadas en todas las tablas de A y de B |
-| **Reporte vs carta** | El reporte de diseño (*Instrument Procedure Report* de SID, STAR o aproximación) contra la carta, su página de texto y su tabla. Ver abajo |
-| **Reporte vs tabla** | El reporte de diseño contra la tabla ARINC 424, sin carta: fijos, coordenadas, transiciones y tramos, esperas y altitudes. Ver abajo |
+| **Reporte - carta - tabla** | Lo que se cargue de un procedimiento: el reporte de diseño (*Instrument Procedure Report* de SID, STAR o aproximación), la carta (con su hoja de texto) y la tabla ARINC 424. Con dos cualesquiera se comparan esos dos; con los tres, las tres comparaciones en un solo resultado. Ver abajo |
 | Reporte vs reporte | Dos versiones del reporte de diseño, sección por sección |
 
 La herramienta **señala** diferencias, pero **no aprueba** datos: cada hallazgo lo revisa y decide quien firma.
@@ -37,16 +37,26 @@ npm run compare -- reporte.pdf carta.pdf+texto.pdf+tabla.pdf --out reporte
 
 **Cada archivo va solo a su casillero.** La página mira qué tiene cada PDF (reporte, carta, carta con su tabla, tabla ARINC 424 u hoja de texto) y lo ubica según el modo:
 
-| Modo | A | B | B · hoja de texto | C · ARINC 424 |
+| Modo | A | B | B · hoja de texto | C · tabla ARINC 424 |
 |---|---|---|---|---|
-| Reporte vs carta vs tabla | reporte | carta | hoja de texto | tabla |
-| Reporte vs tabla | reporte | tabla ARINC 424 | — | — |
-| Carta vs tabla | carta (y su hoja de texto) | tabla | — | — |
+| Reporte - carta - tabla | reporte | carta | hoja de texto | tabla |
 | Todo, Tabla vs tabla, Carta vs carta, Reporte vs reporte | lo que se soltó en A (referencia) | lo que se soltó en B (a controlar) | — | — |
 
-- Al cambiar de modo no hay que volver a cargar nada. Por ejemplo, de «Reporte vs carta vs tabla» a «Carta vs tabla», la carta pasa a A y la ARINC a B.
-- Lo que el modo no usa (el reporte en «Carta vs tabla») queda guardado y se avisa debajo de los casilleros. Al volver a un modo que lo usa, vuelve solo a su casillero.
-- Si en «Reporte vs carta vs tabla» o «Carta vs tabla» se suelta un PDF en el casillero equivocado (la carta en el del reporte), se mueve al que corresponde y se avisa.
+Al abrir la página el tipo es **STAR** (orden: STAR · IAC · SID · WAC) y el modo **Reporte - carta - tabla**, el primero de la lista.
+
+**Reporte - carta - tabla compara lo que esté cargado**, sin pedir los tres:
+
+| Cargado | Se compara |
+|---|---|
+| reporte + carta | reporte vs carta (y la hoja de texto, si está) |
+| reporte + tabla | reporte vs tabla ARINC 424 (ver «Reporte de diseño vs tabla ARINC 424») |
+| carta + tabla | carta vs tabla |
+| reporte + carta + tabla | las tres comparaciones en un solo resultado (ver «Carta, reporte y tabla juntos») |
+
+El emparejamiento lo dice en cada par: «Reporte + carta», «Reporte + tabla», «Carta + tabla» o «Reporte + carta + tabla». Este modo reemplaza a los viejos «Reporte vs tabla» y «Carta vs tabla».
+
+- Se pueden soltar todos los PDF juntos, en cualquier casillero: cada uno va solo al suyo y se avisa. Si se suelta la carta en el casillero del reporte, se mueve al que corresponde.
+- Al cambiar de modo no hay que volver a cargar nada. Lo que el modo no usa queda guardado y se avisa debajo de los casilleros; al volver a un modo que lo usa, vuelve solo a su casillero.
 - En los modos de dos versiones el contenido no dice cuál es la referencia, así que manda el casillero donde se soltó.
 - Cambiar de modo borra los resultados si cambió lo que hay en algún casillero.
 
@@ -131,7 +141,7 @@ Los hallazgos sin celda (por ejemplo, un fijo que aparece en la carta y no en la
 - Sin reporte de diseño, el encabezado (OACI, aeródromo y procedimiento) sale del título de la carta o de la tabla, por ejemplo «SAN FERNANDO (SADF)». Diseñador y verificador quedan para completar.
 - Cada hallazgo va al ítem que corresponde. La observación nombra los dos lados según la comparación: «tabla «054º», carta «055º»», «tabla A … tabla B …», «publicado … calculado …».
 - **Sin S automática** cuando no hay reporte o se comparan dos versiones (A vs B): que coincidan no prueba que el dato esté bien. En esos casos la herramienta marca solo N/U donde hay diferencias y el resto queda para el revisor.
-- El nombre del archivo sale de la carta o la tabla que se controla: la B en las comparaciones A vs B y la ARINC en «Reporte vs tabla».
+- El nombre del archivo sale de la carta o la tabla que se controla: la B en las comparaciones A vs B y la ARINC cuando se comparan reporte y tabla sin carta.
 
 
 Al comparar **Reporte vs carta** de una SID, STAR o IAC, la checklist de revisión (LRC) se completa sola con la plantilla del **procedimiento elegido** arriba (STAR = plantilla B, IAC = C, SID = D). Se descarga en Word con el botón «Descargar checklist … (Word)», al lado de «Descargar reporte PDF», y debajo de los resultados queda el panel para revisarla y modificarla antes de bajarla. Si el código del archivo de la carta (B20, C00, D20…) o el reporte son de otro procedimiento que el elegido, el panel lo avisa.
@@ -227,11 +237,11 @@ Resultado con el ejemplo SADF (STAR RNP RWY 05, reporte + carta + página de tex
 
 ## Carta, reporte y tabla juntos
 
-El modo se llama **Reporte vs carta vs tabla**. La tabla es opcional; si además de la carta hay una tabla, sea la ARINC 424 del casillero C o la tabla en el mismo PDF que la carta, el resultado junta las **tres comparaciones de a pares** en una sola lista, numerada de corrido:
+Con reporte y carta en **Reporte - carta - tabla**, si además hay una tabla, sea la ARINC 424 del casillero C o la tabla en el mismo PDF que la carta, el resultado junta las **tres comparaciones de a pares** en una sola lista, numerada de corrido:
 
 - **reporte vs carta**: lo de siempre. La ARINC sigue decidiendo qué altitudes y velocidades van en la carta.
-- **reporte vs tabla**: el control completo del modo «Reporte vs tabla» (tramos, esperas, altitudes), con la celda de la tabla marcada. «ARINC vs altitud mínima» no se repite, porque ya sale en reporte vs carta.
-- **carta vs tabla**: fijos, cursos, distancias y altitudes de la carta contra la tabla, igual que en el modo «Carta vs tabla».
+- **reporte vs tabla**: el control completo de la sección siguiente (tramos, esperas, altitudes), con la celda de la tabla marcada. «ARINC vs altitud mínima» no se repite, porque ya sale en reporte vs carta.
+- **carta vs tabla**: fijos, cursos, distancias y altitudes de la carta contra la tabla, igual que cuando se cargan solo carta y tabla.
 - Con «Consistencia interna» marcada, también la de la tabla.
 
 **El reporte desempata.** Cuando carta y tabla no coinciden en una distancia, se mira la distancia entre las coordenadas del reporte:
@@ -259,12 +269,12 @@ La checklist y la verificación independiente se arman con los hallazgos de las 
 
 ## Reporte de diseño vs tabla ARINC 424
 
-Modo **Reporte vs tabla**: A = reporte de diseño, B = tabla ARINC 424. Si están cargadas, la carta y la hoja de texto quedan guardadas sin usar. Se controla:
+En **Reporte - carta - tabla** con reporte y tabla y sin carta: A = reporte de diseño, C = tabla ARINC 424. Se controla:
 
 - **Fijos y coordenadas**: cada fijo de la tabla en el reporte y al revés (salvo radioayudas), y sus coordenadas al 0,01".
 - **Transiciones y tramos**:
   - A cada transición del reporte le corresponde la de la tabla que empieza (STAR) o termina (SID) en el fijo que le da nombre. Si ninguna, la que más fijos comparte.
-  - Cada tramo del reporte tiene que estar en esa transición, llegando al mismo fijo y con el mismo *path terminator*. Los tramos sin fijo de llegada (CA hasta una altitud) se buscan por tipo.
+  - Cada tramo del reporte tiene que estar en esa transición, llegando al mismo fijo y con el mismo *path terminator*. Los tramos sin fijo de llegada (CA hasta una altitud, con «N/A» en Fix Ident) se buscan por tipo; «N/A» no cuenta como fijo.
   - Los tramos de la tabla que el reporte no tiene salen **Revisar**. La primera fila (IF) no cuenta como tramo.
   - Una transición de la tabla que no está en el reporte sale **Revisar**.
 - **Esperas**: si la tabla tiene la fila HM/HA/HF del fijo, se comparan viraje, altitud, velocidad, distancia de alejamiento y rumbo. El rumbo se da por bueno si coincide con cualquiera de los dos del reporte. Si la tabla no codifica la espera, sale un solo aviso **Revisar** con todas, porque puede estar en otra tabla de esperas.
@@ -274,9 +284,9 @@ Modo **Reporte vs tabla**: A = reporte de diseño, B = tabla ARINC 424. Si está
 - **Distancia y curso verdadero de cada tramo**, calculados con las coordenadas **del reporte** (geodésica WGS-84), contra los de la tabla. Esto marca la celda aunque la tabla sea coherente consigo misma, por ejemplo si coordenada y distancia se copiaron mal juntas. En los tramos CF, una diferencia de curso sale Revisar.
 - Con «Consistencia interna» marcada, también la consistencia de la tabla: distancias y cursos verdaderos recalculados desde las coordenadas de la tabla, y coordenadas repetidas. No se repite en las celdas que ya controló el reporte.
 
-La vista y el PDF muestran la tabla con un círculo numerado en cada celda con hallazgo, una hoja por página. La **verificación independiente** se completa igual que en «Reporte vs carta vs tabla». La checklist cartográfica (LRC) no, porque no hay carta.
+La vista y el PDF muestran la tabla con un círculo numerado en cada celda con hallazgo, una hoja por página. La **verificación independiente** se completa igual que con la carta. La checklist cartográfica también se ofrece, pero sin carta los ítems de cartografía quedan para el revisor.
 
-Lo que el reporte no trae no se controla contra él: curso magnético (el reporte de SID/STAR no lo publica), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF. SID e IAC no tienen todavía una ARINC de muestra: el emparejamiento de transiciones para SID está pensado pero no probado con datos reales.
+Lo que el reporte no trae no se controla contra él: curso magnético (el reporte de SID/STAR no lo publica), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF, la SID RNP RWY 31 de SABE (4 transiciones con tramo CA inicial) y el ILS Z RWY 13 CAT II de SABE (frustrada y espera).
 
 ## Márgenes
 
@@ -378,6 +388,9 @@ npm run compare -- A.pdf B.pdf --sin-esperados
 - **Radioayudas de inicio.** Las radioayudas de 3 letras de la tabla (SNT, NIN, DIL) se aceptan como rótulo de fijo solo si figuran en la tabla y están solas, así que GND, APP y TWR no cuentan. Como suelen estar en un recuadro "fuera de escala", al costado de la línea, el tramo que llega a ellas se busca con un corredor 1,5 veces más ancho.
 - **Rótulos reservados.** Si un tramo sale de un fijo que no está rotulado, su rótulo queda reservado y no se usa como "valor equivocado" de otro tramo.
 - **Rótulo compartido.** Si el rótulo con el valor correcto está más cerca del tramo que uno con otro valor, sale **Revisar (rótulo compartido)** y no Diferencia.
+- **Tramo sin fijo (CA).** La fila con «N/A» en Fix Ident no es un fijo: su altitud se da por buena si figura en la carta (no hay rótulo de fijo al que arrimarse).
+- **Par curso/distancia corrido.** Si el rótulo del tramo quedó más lejos que el corredor (tramo corto o rótulo desplazado, como 044º / 5.0 de BE813 → BE814 en el ILS Z RWY 13), se acepta el par de rótulos con los dos valores de la tabla, mismo giro y uno junto al otro, hasta el doble del corredor.
+- **Nombres de países en curva.** «REPÚBLICA ARGENTINA» o «REP. ORIENTAL DEL URUGUAY» escritos sobre el límite salen letra por letra con otro ángulo; un pedazo de 5 letras («BLICA», «NTINA») no se toma como fijo. Tampoco «AIRES» (de BUENOS AIRES), ni «FAP» y «MAPT», que son la función del punto y no un identificador.
 - **Variación M−T.** No se controla que la diferencia entre el curso magnético y el verdadero sea la misma en todos los tramos: la variación depende del fijo y de la fecha de cálculo, y puede cambiar entre tramos sin que sea un error.
 
 ## Tolerancias por defecto
@@ -395,7 +408,7 @@ Salen de los datos reales: en las 34 tramos recalculables de los dos PDF, la dif
 - La simbología de puntos significativos tiene los límites detallados arriba (TACAN, VORTAC y COP fuera del catálogo; plantillas sin muestra real en Revisar).
 - La superposición gráfica corrige desplazamientos, pero no cambios de escala ni rotaciones.
 - En el SUP los textos verticales del margen se extraen sin espacios ("DISEÑOEANA-NAVEGACIÓN…"). Se comparan sin espacios, así que no da falsas diferencias, pero se muestran así.
-- Reporte de diseño: probado con la STAR SADF y las BE13 de SABE (SID, STAR, ILS Z CAT II). VOR y RNP de aproximación siguen sin un ejemplo real. Los mínimos, la DA/DH, el perfil y la pendiente de ascenso todavía no se comparan.
+- Reporte de diseño: probado con la STAR SADF, las BE13 de SABE (SID, STAR, ILS Z CAT II, este último también con su ARINC) y la SID RNP RWY 31 de SABE con carta y ARINC. VOR y RNP de aproximación siguen sin un ejemplo real. Los mínimos, la DA/DH, el perfil y la pendiente de ascenso todavía no se comparan.
 - No se controla la orientación de la pista ni el dibujo del círculo de 10 NM y de la flecha DEC MAG (solo sus rótulos): son dibujo vectorial.
 - Si el bloque de comunicaciones del reporte es una imagen, no se compara (no hay OCR).
 - La capa de color no detecta cambios de tono menores a 8/255 ni rasgos de menos de ~12 píxeles por celda de 20×20 a la escala de comparación (1000 px de ancho).

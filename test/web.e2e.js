@@ -54,7 +54,18 @@ const shots = process.argv[2];
   }
   // por defecto los reportes no traen los ítems que coinciden: lo elige el usuario
   if (await p.isChecked('#optOk')) throw new Error('el tilde «Incluir los ítems que coinciden» tiene que arrancar desmarcado');
+  // inicio: tipos STAR · IAC · SID · WAC (STAR elegido) y «Reporte - carta - tabla» primero y elegido
+  {
+    const ty = await p.$$eval('#types button', x => x.map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')));
+    if (ty.join(' ') !== 'STAR* IAC SID WAC') throw new Error('tipos al inicio: ' + ty.join(' '));
+    const md = await p.$$eval('#modes button', x => x.map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')));
+    if (md[0] !== 'Reporte - carta - tabla*' || md.some(m => /Reporte vs tabla|Carta vs tabla/.test(m))) throw new Error('modos al inicio: ' + md.join(' | '));
+    const h1 = await p.textContent('h1'), want = (process.env.PAGE || 'index.html') === 'eana.html' ? 'COMPARADOR EANA' : 'COMPARADOR';
+    if (h1 !== want || await p.title() !== want) throw new Error(`título: «${h1}» / «${await p.title()}», se esperaba «${want}»`);
+    console.log('inicio:', ty.join(' '), '|', md.join(' | '), '|', h1);
+  }
   await p.click('#types button[data-t=sid]');
+  await p.click('#modes button[data-m=all]');
   await p.setInputFiles('#fileA', path.join(root, 'samples', 'aip.pdf'));
   await p.waitForFunction(() => document.querySelector('#nameA').textContent.includes('pág'), null, { timeout: 60000 });
   await p.setInputFiles('#fileB', path.join(root, 'samples', 'sup.pdf'));
@@ -127,37 +138,37 @@ const shots = process.argv[2];
     await p.waitForFunction(() => document.querySelector('#nameB').textContent.includes('pág'), null, { timeout: 60000 });
     console.log(await p.textContent('#nameA'));
     console.log(await p.textContent('#nameB'));
-    // "Todo" ya incluye el par reporte → carta; se prueba el modo específico
-    const pairsAll = await p.textContent('#pairs');
-    if (!pairsAll.includes('Reporte vs carta')) throw new Error('el modo Todo no emparejó el reporte con la carta');
+    // «Reporte - carta - tabla» con reporte y carta: compara esos dos
+    const pairsRC = await p.textContent('#pairs');
+    if (!pairsRC.includes('Reporte + carta ·')) throw new Error('con reporte y carta tiene que emparejarlos: ' + pairsRC);
     await p.click('#modes button[data-m=cc]');
-    if (await p.isVisible('#slotC') || await p.isVisible('#slotT')) throw new Error('los casilleros de hoja de texto y ARINC 424 solo van en «Reporte vs carta vs tabla»');
+    if (await p.isVisible('#slotC') || await p.isVisible('#slotT')) throw new Error('los casilleros de hoja de texto y ARINC 424 solo van en «Reporte - carta - tabla»');
     await p.click('#modes button[data-m=rc]');
-    if (!(await p.isVisible('#slotC')) || !(await p.isVisible('#slotT'))) throw new Error('faltan los casilleros de hoja de texto y ARINC 424 en «Reporte vs carta vs tabla»');
+    if (!(await p.isVisible('#slotC')) || !(await p.isVisible('#slotT'))) throw new Error('faltan los casilleros de hoja de texto y ARINC 424 en «Reporte - carta - tabla»');
     // la hoja de texto y la ARINC se cargan aparte y no pisan la carta
     await p.setInputFiles('#fileT', sadf[2]);
-    await p.waitForFunction(() => document.querySelector('#nameT').textContent.includes('hoja'), null, { timeout: 60000 });
+    await p.waitForFunction(() => document.querySelector('#nameT').textContent.includes('sadf-texto'), null, { timeout: 60000 });
     console.log(await p.textContent('#nameT'));
     await p.setInputFiles('#fileC', sadf[3]);
     await p.waitForFunction(() => /1 tablas/.test(document.querySelector('#nameC').textContent), null, { timeout: 60000 });
     if (!(await p.textContent('#nameB')).includes('sadf-carta')) throw new Error('cargar la hoja de texto o la ARINC borró la carta');
     console.log(await p.textContent('#nameC'));
-    // al pasar a «Carta vs tabla» cada archivo va solo a su casillero: A = carta, B = ARINC; el reporte queda guardado sin usar
-    await p.click('#modes button[data-m=ct]');
     const slots = async () => Object.fromEntries(await Promise.all(['A', 'B', 'C', 'T'].map(async k => [k, (await p.textContent('#name' + k)).split(' · ')[0]])));
-    let sl = await slots();
-    console.log('carta vs tabla:', JSON.stringify(sl), '|', await p.textContent('#parked'));
-    if (!/sadf-carta\.pdf \+ sadf-texto\.pdf|sadf-carta\.pdf/.test(sl.A) || sl.B !== 'sadf-tabla.pdf') throw new Error('«Carta vs tabla» no ubicó la carta en A y la ARINC en B');
-    if (!(await p.textContent('#parked')).includes('sadf-reporte.pdf')) throw new Error('el reporte tendría que quedar guardado sin usar');
-    if (!(await p.$$eval('#pairs input:checked', x => x.length)) || await p.isDisabled('#go') || !(await p.textContent('#pairs')).includes('· B pág.')) throw new Error('«Carta vs tabla» no emparejó la carta con la ARINC');
+    if (!(await p.textContent('#pairs')).includes('Reporte + carta + tabla ·')) throw new Error('con los tres archivos el par tiene que decir «Reporte + carta + tabla»');
+    // sin el reporte, el mismo modo compara carta con tabla
+    await p.click('#delA');
+    if (!(await p.textContent('#pairs')).includes('Carta + tabla ·') || await p.isDisabled('#go')) throw new Error('sin reporte tiene que emparejar carta con tabla: ' + await p.textContent('#pairs'));
     await p.click('#go');
     await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
-    if (!/Carta vs tabla|hallazgo/i.test(await p.textContent('#res'))) throw new Error('«Carta vs tabla» no corrió con los archivos reubicados');
-    console.log('carta vs tabla con los archivos reubicados:', await p.textContent('#resTitle'));
-    // y al volver a «Reporte vs carta» todo vuelve a su lugar
-    await p.click('#modes button[data-m=rc]');
-    sl = await slots();
-    if (sl.A !== 'sadf-reporte.pdf' || sl.B !== 'sadf-carta.pdf' || sl.T !== 'sadf-texto.pdf' || sl.C !== 'sadf-tabla.pdf' || await p.isVisible('#parked')) throw new Error('al volver a «Reporte vs carta» los archivos no volvieron a su casillero: ' + JSON.stringify(sl));
+    await p.waitForSelector('#view .tabcap', { timeout: 30000 });
+    const ctCaps = await p.$$eval('#view .tabcap', x => x.map(e => e.textContent));
+    if (!(await p.$('#view .cv canvas')) || !ctCaps.some(c => /^Tabla C/.test(c))) throw new Error('carta + tabla no mostró la carta B y la tabla C: ' + ctCaps.join(' | '));
+    console.log('carta + tabla:', await p.textContent('#resTitle'), '|', ctCaps.join(' | '));
+    // vuelve el reporte: cada archivo en su casillero
+    await p.setInputFiles('#fileA', sadf[0]);
+    await p.waitForFunction(() => document.querySelector('#nameA').textContent.includes('reporte'), null, { timeout: 60000 });
+    let sl = await slots();
+    if (sl.A !== 'sadf-reporte.pdf' || sl.B !== 'sadf-carta.pdf' || sl.T !== 'sadf-texto.pdf' || sl.C !== 'sadf-tabla.pdf' || await p.isVisible('#parked')) throw new Error('los archivos no están en su casillero: ' + JSON.stringify(sl));
     // una carta soltada por error en el casillero del reporte va sola al de la carta
     await p.click('#delB');
     await p.setInputFiles('#fileA', sadf[1]);
@@ -179,7 +190,7 @@ const shots = process.argv[2];
     if (!(await p.textContent('#view')).includes('Hoja de texto')) throw new Error('falta el rótulo de la hoja de texto en la vista');
     // la tabla con sus círculos va debajo de la carta; la barra «Ir a» lleva a cada imagen y tocar una fila de la tabla lleva a su celda
     {
-      if (!(await p.textContent('#modes')).includes('Reporte vs carta vs tabla')) throw new Error('el modo tiene que llamarse «Reporte vs carta vs tabla»');
+      if (!(await p.textContent('#modes')).includes('Reporte - carta - tabla')) throw new Error('el modo tiene que llamarse «Reporte - carta - tabla»');
       const caps = await p.$$eval('#view .tabcap', x => x.map(e => e.textContent));
       if (!/^Tabla C/.test(caps[0] || '')) throw new Error('la tabla tiene que ir justo debajo de la carta: ' + caps.join(' | '));
       const jump = await p.$$eval('#view .jump button', x => x.map(e => e.textContent));
@@ -299,16 +310,16 @@ const shots = process.argv[2];
       }
       await p.click('#chk [data-chkw=lrc]');
       await p.waitForSelector('#chkCart', { timeout: 30000 });
-      // Reporte vs tabla: A = reporte, B = ARINC 424 (la carta y la hoja de texto quedan guardadas sin usar)
-      await p.click('#modes button[data-m=rt]');
-      const rtA = await p.textContent('#nameA'), rtB = await p.textContent('#nameB');
-      if (!rtA.startsWith('sadf-reporte.pdf') || !rtB.startsWith('sadf-tabla.pdf')) throw new Error(`«Reporte vs tabla» no ubicó reporte y ARINC: ${rtA} | ${rtB}`);
-      if (!/sadf-carta\.pdf/.test(await p.textContent('#parked'))) throw new Error('la carta tendría que quedar guardada sin usar');
+      // reporte y tabla, sin carta: el mismo modo compara reporte con tabla (A = reporte, C = ARINC 424)
+      await p.click('#delB'); if (await p.isVisible('#delT')) await p.click('#delT');
+      const rtA = await p.textContent('#nameA'), rtC = await p.textContent('#nameC');
+      if (!rtA.startsWith('sadf-reporte.pdf') || !rtC.startsWith('sadf-tabla.pdf')) throw new Error(`reporte + tabla no ubicó reporte y ARINC: ${rtA} | ${rtC}`);
+      if (!(await p.textContent('#pairs')).includes('Reporte + tabla ·')) throw new Error('sin carta tiene que emparejar reporte con tabla');
       await p.click('#go');
       await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
       const rtT = await p.textContent('#resTitle'), rtL = await p.textContent('#list');
       console.log('reporte vs tabla:', rtT);
-      if (!/LANDA/.test(rtL) || !/Coordenadas \(tabla\)/.test(rtL)) throw new Error('«Reporte vs tabla» no encontró la diferencia de coordenadas de LANDA');
+      if (!/LANDA/.test(rtL) || !/Coordenadas \(tabla\)/.test(rtL)) throw new Error('reporte + tabla no encontró la diferencia de coordenadas de LANDA');
       await p.waitForSelector('#view .cv canvas', { timeout: 30000 });
       if (shots) { await p.evaluate(() => document.querySelector('#res').scrollIntoView()); await p.screenshot({ path: path.join(shots, 'web-rt.png'), fullPage: false }); }
       await p.waitForSelector('#chk [data-chkw=vi]', { timeout: 30000 });

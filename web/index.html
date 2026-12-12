@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Comparador de cartas AIP</title>
+<title>COMPARADOR</title>
 <script>try{const t=localStorage.getItem('cmp.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{/* sin almacenamiento: sigue al sistema */}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -177,7 +177,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 <header class="band top">
   <div class="wrap">
     <div>
-      <h1>Comparador de cartas y tablas de codificación</h1>
+      <h1>COMPARADOR</h1>
       <p>Subí el PDF, elegí qué comparar y descargá el registro de diferencias. Los archivos se procesan en tu navegador: no se envían a ningún servidor.</p>
       <div class="theme" role="group" aria-label="Tema de la página">Tema
         <div><button type="button" data-theme-set="auto">Auto</button><button type="button" data-theme-set="light">Claro</button><button type="button" data-theme-set="dark">Oscuro</button></div>
@@ -210,7 +210,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <button type="button" class="del" id="delB"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
             <div class="slot" id="slotT" hidden><label class="drop" id="dropT"><strong id="labT">B · Hoja de texto (opcional)</strong><span id="nameT">Segunda hoja de la carta (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileT" multiple></label>
               <button type="button" class="del" id="delT"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
-            <div class="slot" id="slotC" hidden><label class="drop" id="dropC"><strong id="labC">C · ARINC 424 (opcional)</strong><span id="nameC">Tabla de codificación (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileC" multiple></label>
+            <div class="slot" id="slotC" hidden><label class="drop" id="dropC"><strong id="labC">C · Tabla ARINC 424</strong><span id="nameC">Tabla de codificación (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileC" multiple></label>
               <button type="button" class="del" id="delC"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
           </div>
           <p class="hint parked" id="parked" hidden></p>
@@ -228,7 +228,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
             </div>
             <div id="chkOpt">
             <h3 style="font-size:17px;margin:18px 0 4px">Plantillas de checklist (Word)</h3>
-            <p class="hint" style="margin-top:0">Para «Reporte vs carta vs tabla» de SID, STAR e IAC la página completa la checklist de revisión cartográfica. Cargá el Word genérico de cada una (se reconoce por el título); queda guardado en este navegador. <span id="chkTpls" class="chkTpls"></span></p>
+            <p class="hint" style="margin-top:0">Para «Reporte - carta - tabla» de SID, STAR e IAC la página completa la checklist de revisión cartográfica. Cargá el Word genérico de cada una (se reconoce por el título); queda guardado en este navegador. <span id="chkTpls" class="chkTpls"></span></p>
             <div class="acts"><label class="btn" style="display:inline-flex;align-items:center">Cargar plantilla (.docx)<input type="file" accept=".docx" data-chktpl hidden></label></div>
             </div>
             <h3 style="font-size:17px;margin:18px 0 4px">Cambios esperados</h3>
@@ -587,7 +587,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   function normRow(r) {
     const o = { ...r };
     o.seq = (r.seq || '').trim();
-    o.fix = tok(r.fix || '');
+    // tramo sin fijo (CA, VA, VM…): la tabla pone «N/A» en Fix Ident; no es un fijo
+    o.fix = tok(r.fix || ''); if (/^N\/?A$/i.test(o.fix)) o.fix = '';
     const c = parseCoord(r.coord || '');
     o.lat = c ? c.lat : null; o.lon = c ? c.lon : null;
     o.coordTxt = c ? c.txt : (r.coord || '').trim();
@@ -886,7 +887,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
   /* --- Carta vs tabla --- */
   const FIX_RE = /^(?:[A-Z]{5}|[A-Z]{2}\d{3}|RW\d{2}[LRC]?|FAP|MAPT)$/;
-  const STOP = new Set(['EMERG', 'AIRAC', 'ENERO', 'MARZO', 'ABRIL', 'JUNIO', 'JULIO', 'LOCAL', 'CHART', 'NOTAS', 'NOTES', 'CLIMB', 'RIGHT', 'TRACK', 'TURNO', 'SPEED', 'ABOVE', 'BELOW', 'ALTUR', 'LIGHT', 'ROUTE', 'VISTA', 'TODOS', 'HASTA', 'MAPTS', 'TOWER', 'GROUP', 'NORTE', 'MINIM', 'SALTA', 'TRAMO', 'LUJAN', 'RUMBO', 'HOLDS', 'DATUM', 'NOTAM', 'RADAR', 'DESDE', 'CAMPO', 'MEDIO', 'FINAL', 'ENTRY']);
+  const STOP = new Set(['AIRES', 'EMERG', 'AIRAC', 'ENERO', 'MARZO', 'ABRIL', 'JUNIO', 'JULIO', 'LOCAL', 'CHART', 'NOTAS', 'NOTES', 'CLIMB', 'RIGHT', 'TRACK', 'TURNO', 'SPEED', 'ABOVE', 'BELOW', 'ALTUR', 'LIGHT', 'ROUTE', 'VISTA', 'TODOS', 'HASTA', 'MAPTS', 'TOWER', 'GROUP', 'NORTE', 'MINIM', 'SALTA', 'TRAMO', 'LUJAN', 'RUMBO', 'HOLDS', 'DATUM', 'NOTAM', 'RADAR', 'DESDE', 'CAMPO', 'MEDIO', 'FINAL', 'ENTRY']);
   function segDist(px, py, ax, ay, bx, by) {
     const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
     if (L2 < 1) return { d: Math.hypot(px - ax, py - ay), t: 0 };
@@ -896,9 +897,13 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   }
   // navs: radioayudas de 3 letras de la tabla (VOR/NDB de inicio de una STAR). Solo se aceptan esas, como rótulo suelto:
   // un patrón genérico de 3 letras tomaría GND, APP, TWR, etc.
+  // nombres de países escritos en curva sobre el límite internacional: cada letra o sílaba va con otro ángulo y
+  // un pedazo («BLICA», «NTINA», «IENTA») parece un fijo de 5 letras
+  const BORDER_WORDS = ['REPUBLICA', 'ARGENTINA', 'ORIENTAL', 'URUGUAY', 'PARAGUAY', 'BRASIL', 'BOLIVIA', 'CHILE', 'FEDERATIVA', 'PLURINACIONAL'];
+  const borderPiece = r => { const a = Math.abs(((r.ang || 0) % 90 + 90) % 90); if (a < 5 || a > 85) return false; const w = r.t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); return BORDER_WORDS.some(b => b.includes(w)); };
   function chartLabels(pg, navs) {
     const runs = pg.runs;
-    const fixes = runs.filter(r => (FIX_RE.test(r.t) || (navs && navs.has(r.t) && r.s.trim() === r.t)) && !/\s/.test(r.s) && !/^FL\d{3}$/.test(r.t) && !STOP.has(r.t));
+    const fixes = runs.filter(r => (FIX_RE.test(r.t) || (navs && navs.has(r.t) && r.s.trim() === r.t)) && !/\s/.test(r.s) && !/^FL\d{3}$/.test(r.t) && !STOP.has(r.t) && !borderPiece(r));
     const crs = runs.filter(r => /^\d{3}º$/.test(r.t)).map(r => ({ ...r, v: r.t.slice(0, 3) }));
     const dist = runs.filter(r => /^\d{1,3}\.\d$/.test(r.t)).map(r => ({ ...r, v: r.t }));
     const alts = [];
@@ -909,7 +914,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
   function compareChartTable(pg, t, opt) {
     const out = [];
-    const tableFixes = new Set(t.rows.map(r => r.fix));
+    const tableFixes = new Set(t.rows.map(r => r.fix).filter(Boolean));
     const L = chartLabels(pg, new Set([...tableFixes].filter(f => /^[A-Z]{3}$/.test(f))));
     const occ = fx => L.fixes.filter(f => f.t === fx);
     const base0 = { proc: t.proc, kind: 'Carta vs tabla', page: pg.num, side: 'C' }, base = base0;
@@ -925,7 +930,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     // 2) Fijos de la carta que no están en la tabla
     const seen = new Set();
     for (const f of L.fixes) {
-      if (tableFixes.has(f.t) || seen.has(f.t)) continue; seen.add(f.t);
+      // FAP y MAPt son la función del punto (van junto al fijo que la cumple), no un identificador de la tabla
+      if (tableFixes.has(f.t) || seen.has(f.t) || f.t === 'FAP' || f.t === 'MAPT') continue; seen.add(f.t);
       const twin = [...tableFixes].filter(x => x.length === f.t.length && [...x].filter((ch, k) => ch !== f.t[k]).length === 1).sort((a, b) => occ(a).length - occ(b).length)[0]; // si hay varios candidatos, el que quedó sin rótulo
       if (twin) out.push(F({ ...base, _row: t.rows.find(x => x.fix === twin), _col: 'fix', ref: twin, field: 'Fijo', expected: twin, found: f.t, status: 'DIFERENCIA', note: 'Rótulo casi igual a un fijo de la tabla: posible error de tipeo', pos: f }));
       else out.push(F({ ...base, ref: f.t, field: 'Fijo', expected: '—', found: f.t, status: 'REVISAR', note: 'Rótulo con formato de fijo que no figura en la tabla de este procedimiento', pos: f }));
@@ -975,6 +981,18 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     pending.forEach((q, qi) => { for (const c of q.combos) for (const lab of q.labels) { if (lab.v !== q.val) continue; const d = q.near(lab, c); if (d != null) pairs.push({ qi, lab, d }); } });
     pairs.sort((x, y) => x.d - y.d);
     for (const pr of pairs) { if (got.has(pr.qi) || used.has(pr.lab)) continue; got.set(pr.qi, pr.lab); used.add(pr.lab); }
+    // 2.ª pasada: tramo corto o rótulo corrido del tramo. Se acepta el par curso/distancia del tramo (los dos valores iguales
+    // a la tabla, con el mismo giro y uno junto al otro) hasta el doble del corredor: dos valores juntos no son casualidad.
+    pending.forEach((q, qi) => {
+      if (got.has(qi) || q.field !== 'Curso magnético' || !q.combos.length || /^H[MAF]$/.test(q.row.pt)) return;
+      const di = pending.findIndex(x => x.row === q.row && x.field === 'Distancia (NM)'); if (di < 0 || got.has(di)) return;
+      const dq = pending[di];
+      let best = null;
+      for (const c of q.labels) { if (c.v !== q.val || used.has(c)) continue;
+        for (const d of dq.labels) { if (d.v !== dq.val || used.has(d) || Math.abs((c.ang || 0) - (d.ang || 0)) > 4 || Math.hypot(c.x - d.x, c.y - d.y) > 16) continue;
+          for (const cb of q.combos) { const sd = segDist((c.x + d.x) / 2, (c.y + d.y) / 2, cb[0].x, cb[0].y, cb[1].x, cb[1].y); if (sd.d < opt.corridor * 2 && sd.t > -0.6 && sd.t < 1.6 && (!best || sd.d < best.d)) best = { c, d, d: sd.d }; } } }
+      if (best) { got.set(qi, best.c); got.set(di, best.d); used.add(best.c); used.add(best.d); }
+    });
     // Tramos que salen de un fijo sin rótulo (inicio fuera de escala, solo en un texto): su rótulo no se puede ubicar,
     // pero tampoco puede ser "el valor equivocado" de otro tramo. Se reservan los rótulos libres con su valor.
     for (const q of pending) if (!q.combos.length) for (const lab of q.labels) if (lab.v === q.val) used.add(lab);
@@ -1020,6 +1038,13 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
           const sum = +thr + +rdh;
           out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: `THR ${thr}' + RDH ${rdh}' = ${sum}'`, status: sum === +v ? 'OK' : 'DIFERENCIA', note: sum === +v ? '' : 'La altitud del umbral en la tabla no coincide con elevación del umbral + RDH de la carta', pos: rdhL }));
         } else out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: '—', status: 'REVISAR', note: 'No se encontraron elevación del umbral y RDH para verificar', pos: null }));
+        continue;
+      }
+      // tramo sin fijo (CA hasta una altitud): no hay rótulo al que arrimarse; basta con que la altitud figure en la carta
+      if (!r.fix) {
+        const lab = L.alts.find(a => a.v === v), inTxt = !lab && new RegExp('\\b' + v + '(FT|\'|\\b)').test(pg.runs.map(x => x.s.toUpperCase()).join(' '));
+        out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: lab ? lab.s : inTxt ? v + ' (en texto)' : '—', status: lab || inTxt ? 'OK' : 'REVISAR',
+          note: lab || inTxt ? `Tramo ${r.pt || ''} sin fijo: el valor figura en la carta` : `Tramo ${r.pt || ''} sin fijo: no se encontró la altitud en la carta`, pos: lab || null }));
         continue;
       }
       const o = occ(r.fix);
@@ -2058,7 +2083,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
     for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
     const out = []; let i = 0, j = 0, da = [], db = [];
-    const flush = () => { if (da.length || db.length) out.push([da.join(' '), db.join(' ')]); da = []; db = []; };
+    // tercer elemento: las palabras de A que preceden al cambio (para decir dónde falta algo)
+    const flush = () => { if (da.length || db.length) out.push([da.join(' '), db.join(' '), A.slice(Math.max(0, i - da.length - 3), i - da.length).join(' ')]); da = []; db = []; };
     while (i < n && j < m) { if (A[i] === B[j]) { flush(); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) da.push(A[i++]); else db.push(B[j++]); }
     while (i < n) da.push(A[i++]); while (j < m) db.push(B[j++]);
     flush();
@@ -2458,9 +2484,18 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       const where = m.best ? (m.best.pg === pg ? 'carta' : pgName(m.best.pg)) : '';
       if (m.cov >= 0.999) { add({ ref: t.ref, field: 'Texto', expected: t.text, found: 'igual (' + where + ')', status: 'OK', pos: on(m.best), at: off(m.best) }); continue; }
       const src = m.cand.filter(c => c.used || c.r === m.best).sort((a, b) => a.from - b.from).map(c => c.r.s).filter((s, i, a) => a.indexOf(s) === i).join(' ');
-      const diff = src ? wordDiff(t.text, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
+      let diff = src ? wordDiff(t.text, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
+      // el párrafo de la carta suele ocupar el renglón mejor encontrado y los de al lado: comparar contra ese bloque
+      // dice qué falta y dónde («falta "MNM 2500 FT" después de "HASTA BE310"») mejor que contra rótulos sueltos de la carta
+      if (m.best && m.cov >= 0.5) {
+        const b0 = m.best, hh = (b0.h || 5) * 2.6;
+        const blk = allRuns.filter(r => r.pg === b0.pg && Math.abs((r.ang || 0) - (b0.ang || 0)) < 3 && Math.abs(r.y - b0.y) <= hh).sort((x, y) => x.y - y.y || x.x - y.x).map(r => r.s).join(' ');
+        const d2 = wordDiff(t.text, blk), miss = d2.filter(([a, b]) => a && !b), rep = d2.filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4);
+        if (miss.length + rep.length && miss.length + rep.length <= 4 && d2.filter(([a]) => a).length === miss.length + rep.length)
+          diff = rep.concat(miss.map(([a, , c]) => [a, '', c]));
+      }
       if (m.cov < 0.5) add({ ref: t.ref, field: 'Texto', expected: t.text, found: '—', status: 'NO ENCONTRADO', note: 'No se encontró este texto en la carta ni en las páginas de texto cargadas' });
-      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b]) => `«${b}» en vez de «${a}»`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}`, pos: on(m.best), at: off(m.best) });
+      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b, c]) => b ? `«${b}» en vez de «${a}»` : `falta «${a}»${c ? ` después de «${c}»` : ''}`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}`, pos: on(m.best), at: off(m.best) });
     }
     if (elsewhere.length) add({ ref: elsewhere[0].ref, field: 'Texto en otra página', expected: elsewhere.map(t => t.text).join(' / '), found: '—', status: 'REVISAR', note: `${elsewhere.length} párrafo(s) del reporte no están en la carta, y la carta remite a otra página («${nextRef.s.trim()}»). Cargá esa página junto con la carta para compararlos.`, pos: on(nextRef), at: off(nextRef) });
     if (R.designDate) {
@@ -2827,11 +2862,13 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 const E = window.CartaEngine;
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const TYPES = [['iac', 'Aproximación (IAC)'], ['sid', 'SID'], ['star', 'STAR'], ['wac', 'WAC']];
-const MODES = [['all', 'Todo: tablas y cartas'], ['tt', 'Tabla vs tabla'], ['cc', 'Carta vs carta'], ['ct', 'Carta vs tabla'], ['rc', 'Reporte vs carta vs tabla'], ['rt', 'Reporte vs tabla'], ['rr', 'Reporte vs reporte']];
+const TYPES = [['star', 'STAR'], ['iac', 'IAC'], ['sid', 'SID'], ['wac', 'WAC']];
+// «Reporte - carta - tabla» compara lo que se cargue del procedimiento (reporte–carta, reporte–tabla, carta–tabla o las tres):
+// reemplaza a los viejos «Reporte vs tabla» y «Carta vs tabla», que siguen existiendo como tipo de resultado (rt, ct)
+const MODES = [['rc', 'Reporte - carta - tabla'], ['all', 'Todo: tablas y cartas'], ['tt', 'Tabla vs tabla'], ['cc', 'Carta vs carta'], ['rr', 'Reporte vs reporte']];
 const ST = { DIFERENCIA: 'Diferencia', 'NO ENCONTRADO': 'No encontrado', REVISAR: 'Revisar', ESPERADO: 'Esperado', OK: 'Coincide' };
 const stCls = s => 'st-' + s.split(' ')[0];
-const S = { who: 'all', type: 'sid', mode: 'all', docs: {}, names: {}, pairs: [], results: [], cur: 0, filt: { DIFERENCIA: true, 'NO ENCONTRADO': true, REVISAR: true, ESPERADO: false, OK: false }, sel: null, cache: new Map() };
+const S = { who: 'all', type: 'star', mode: 'rc', docs: {}, names: {}, pairs: [], results: [], cur: 0, filt: { DIFERENCIA: true, 'NO ENCONTRADO': true, REVISAR: true, ESPERADO: false, OK: false }, sel: null, cache: new Map() };
 let toastT;
 const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); };
 
@@ -2854,15 +2891,14 @@ function drawProf() {
 function renderSeg() {
   $('types').innerHTML = TYPES.map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${S.type === k}">${l}</button>`).join('');
   $('modes').innerHTML = MODES.map(([k, l]) => `<button type="button" data-m="${k}" aria-pressed="${S.mode === k}" ${S.type === 'wac' && k !== 'cc' && k !== 'all' ? 'disabled' : ''}>${l}</button>`).join('');
-  const th = { iac: 'Cartas de aproximación con su tabla de codificación (ARINC).', sid: 'SID con su tabla de codificación. Probado con las SID de SASA (AIP AMDT 1/2027 y SUP A107/2025).', star: 'STAR con su tabla de codificación. Probado con la STAR RNP RWY 02 de SASA (SUP A107/2025).', wac: 'Las WAC no tienen tabla de codificación: solo se comparan dos versiones de la carta (texto y gráfico).' };
+  const th = { iac: 'Cartas de aproximación con su tabla de codificación (ARINC). Probado con el ILS Z RWY 13 CAT II de SABE (reporte, carta y tabla).', sid: 'SID con su tabla de codificación. Probado con las SID de SASA (AIP AMDT 1/2027 y SUP A107/2025) y la SID RNP RWY 31 de SABE (reporte, carta y tabla).', star: 'STAR con su tabla de codificación. Probado con la STAR RNP RWY 02 de SASA (SUP A107/2025).', wac: 'Las WAC no tienen tabla de codificación: solo se comparan dos versiones de la carta (texto y gráfico).' };
   $('typeHint').textContent = th[S.type]; $('typeHint').className = 'hint';
-  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'El reporte de diseño (Instrument Procedure Report) contra la carta: título, AD ELEV, TA, variación, MSA, fijos y altitudes marcadas en azul, esperas, altitud máxima de cada tramo, cotas de obstáculos, textos y notas. Si la carta tiene una segunda hoja de texto, cargala en su casillero; la ARINC 424 va en el suyo. Con la tabla cargada (en su casillero o en el mismo PDF que la carta) salen juntas las tres comparaciones: reporte–carta, reporte–tabla y carta–tabla, con los errores de la tabla marcados en sus celdas. La ARINC decide qué fijos llevan altitud y velocidad, y el reporte desempata cuando carta y tabla no coinciden.', rt: 'El reporte de diseño (Instrument Procedure Report) contra la tabla ARINC 424, sin carta: fijos y coordenadas, cada transición y sus tramos (tipo de tramo y fijo), las esperas (viraje, altitud, velocidad, distancia y rumbo), que ninguna restricción de altitud quede por debajo de la mínima del reporte y que la altitud que el reporte manda a la carta (azul) esté codificada.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
+  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'Cargá lo que tengas del procedimiento (reporte de diseño, carta con su hoja de texto, tabla ARINC 424) y se compara lo que esté: reporte con carta, reporte con tabla, carta con tabla, o las tres en un solo resultado. Se pueden soltar todos juntos: cada PDF va solo a su casillero.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
   $('modeHint').textContent = mh[S.mode];
-  const LA = { all: 'Archivo A · referencia (cartas, tablas o reportes)', ct: 'Archivo A · carta (y tabla)', tt: 'Archivo A · tabla de referencia', cc: 'Archivo A · carta de referencia', rc: 'A · Reporte de diseño', rt: 'A · Reporte de diseño', rr: 'Archivo A · reporte de referencia' };
-  const LB = { all: 'Archivo B · a controlar (cartas, tablas o reportes)', ct: 'Archivo B · tabla (opcional)', tt: 'Archivo B · tabla a controlar', cc: 'Archivo B · carta a controlar', rc: 'B · Carta', rt: 'B · Tabla ARINC 424', rr: 'Archivo B · reporte a controlar' };
+  const LA = { all: 'Archivo A · referencia (cartas, tablas o reportes)', ct: 'Archivo A · carta (y tabla)', tt: 'Archivo A · tabla de referencia', cc: 'Archivo A · carta de referencia', rc: 'A · Reporte de diseño', rr: 'Archivo A · reporte de referencia' };
+  const LB = { all: 'Archivo B · a controlar (cartas, tablas o reportes)', ct: 'Archivo B · tabla (opcional)', tt: 'Archivo B · tabla a controlar', cc: 'Archivo B · carta a controlar', rc: 'B · Carta', rr: 'Archivo B · reporte a controlar' };
   $('labA').textContent = LA[S.mode]; $('labB').textContent = LB[S.mode];
-  // casillero de la ARINC 424: solo en «Reporte vs carta vs tabla»
-  // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte vs carta vs tabla» (quedan 2 × 2)
+  // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte - carta - tabla» (quedan 2 × 2)
   $('slotT').hidden = $('slotC').hidden = S.mode !== 'rc';
   drawProf();
 }
@@ -2893,12 +2929,12 @@ function mergeDocs(list) {
 }
 /* Los PDF cargados forman un solo conjunto (S.files). Cada uno se clasifica por lo que tiene adentro (reporte, carta,
    carta con tabla, tabla ARINC, hoja de texto) y los casilleros se arman según el modo:
-   - «Reporte vs carta vs tabla»: A = reporte, B = carta, B · hoja de texto, C = ARINC 424.
-   - «Carta vs tabla»: A = carta (y su hoja de texto), B = tabla. El reporte queda guardado sin usar.
+   - «Reporte - carta - tabla»: A = reporte, B = carta, B · hoja de texto, C = ARINC 424. Cualquiera puede faltar:
+     se compara lo que haya (reporte–carta, reporte–tabla, carta–tabla o las tres).
    - Modos de dos versiones (Todo, Tabla vs tabla, Carta vs carta, Reporte vs reporte): cada PDF va al casillero donde se soltó (A = referencia, B = a controlar).
    Así, al pasar de un modo a otro, cada archivo va solo a su casillero y no hay que volver a cargarlo. */
 const ROLE_NAME = { report: 'reporte', chart: 'carta', mixed: 'carta con tabla', table: 'tabla ARINC 424', text: 'hoja de texto', other: 'PDF' };
-const ROLE_SLOTS = { rc: { report: 'A', chart: 'B', mixed: 'B', text: 'T', table: 'C' }, ct: { chart: 'A', mixed: 'A', text: 'A', table: 'B' }, rt: { report: 'A', table: 'B', mixed: 'B' } };
+const ROLE_SLOTS = { rc: { report: 'A', chart: 'B', mixed: 'B', text: 'T', table: 'C' } };
 const SLOT_NAME = { A: 'A', B: 'B', T: 'B · hoja de texto', C: 'C · ARINC 424' };
 S.files = [];
 function fileRole(d) {
@@ -2968,7 +3004,7 @@ async function loadFile(side, files) {
     // un reporte cambia el modo si el actual no usa reportes; dos reportes (A y B) son «Reporte vs reporte»
     const rep = add.some(f => f.role === 'report'), repA = S.files.some(f => f.role === 'report' && f.ver === 'A');
     if (rep && side === 'B' && repA && S.mode !== 'rr' && S.mode !== 'all') S.mode = 'rr';
-    else if (rep && !['rc', 'rt', 'rr', 'all'].includes(S.mode)) S.mode = 'rc';
+    else if (rep && !['rc', 'rr', 'all'].includes(S.mode)) S.mode = 'rc';
     // en los modos de un solo procedimiento (reporte, carta, tabla) todo es la misma versión
     if (ROLE_SLOTS[S.mode]) for (const f of add) f.ver = 'A';
     // lo nuevo reemplaza a lo que estaba en el mismo casillero (o, si no se usa en este modo, al archivo del mismo tipo)
@@ -3027,29 +3063,34 @@ function listCharts(sides) { const o = []; for (const s of sides) if (S.docs[s])
 function listTables(sides) { const o = []; for (const s of sides) if (S.docs[s]) for (const t of S.docs[s].data.tables.values()) o.push({ side: s, proc: t.proc, label: `${t.proc} · ${s} pág. ${t.pages.join(', ')}` }); return o; }
 function buildPairs() {
   const P = [];
-  if (S.mode === 'ct') {
-    const tabs = listTables(['A', 'B']), cs = listCharts(['A', 'B']), real = cs.filter(c => !c.text);
-    for (const c of real.length ? real : cs) {
-      const t = tabs.find(t => t.proc === c.proc && t.side === c.side) || tabs.find(t => t.proc === c.proc);
-      P.push({ on: !!t, left: c, opts: tabs, right: t || null });
-    }
-  } else if (S.mode === 'all') {
+  if (S.mode === 'all') {
     const tb = listTables(['B']), cb = listCharts(['B']);
     for (const t of listTables(['A'])) { const m = tb.find(x => x.proc === t.proc) || null; P.push({ kind: 'tt', on: !!m, left: t, opts: tb, right: m }); }
     for (const c of listCharts(['A'])) { const m = cb.find(x => x.proc === c.proc) || null; P.push({ kind: 'cc', on: !!m, left: c, opts: cb, right: m }); }
     for (const t of tb) if (!P.some(p => p.right === t)) P.push({ kind: 'tt', on: false, left: { ...t, label: t.label + ' (solo en B)' }, opts: [], right: null });
     for (const c of cb) if (!P.some(p => p.right === c)) P.push({ kind: 'cc', on: false, left: { ...c, label: c.label + ' (solo en B)' }, opts: [], right: null });
     reportPairs(P);
-  } else if (S.mode === 'rc' || S.mode === 'rr') {
+  } else if (S.mode === 'rr') {
     reportPairs(P);
-    if (S.mode === 'rr') for (let i = P.length - 1; i >= 0; i--) if (P[i].kind !== 'rr') P.splice(i, 1);
-    if (S.mode === 'rc') for (let i = P.length - 1; i >= 0; i--) if (P[i].kind !== 'rc') P.splice(i, 1);
-  } else if (S.mode === 'rt') {
-    // reporte (A) → tabla ARINC (B): mismo procedimiento, o misma base, o la única tabla cargada
-    const tb = listTables(['B']);
-    for (const r of listReports(['A'])) {
-      const m = tb.find(t => same(t.proc, r.proc)) || tb.find(t => same(baseProc(t.proc), r.base)) || (tb.length === 1 ? tb[0] : null);
-      P.push({ kind: 'rt', on: !!m, left: r, opts: tb, right: m });
+    for (let i = P.length - 1; i >= 0; i--) if (P[i].kind !== 'rr') P.splice(i, 1);
+  } else if (S.mode === 'rc') {
+    // se compara lo que esté cargado: con reporte y carta, reporte–carta (y la tabla, si está, entra en el mismo resultado);
+    // reporte sin carta, reporte–tabla; sin reporte, carta–tabla
+    const tb = listTables(['B', 'C']), cs0 = listCharts(['B']), real = cs0.filter(c => !c.text), cs = real.length ? real : cs0;
+    const reps = listReports(['A']);
+    if (reps.length && cs.length) {
+      reportPairs(P);
+      for (let i = P.length - 1; i >= 0; i--) if (P[i].kind !== 'rc') P.splice(i, 1);
+      for (const p of P) p.tag = tb.length ? 'Reporte + carta + tabla · ' : 'Reporte + carta · ';
+    } else if (reps.length) {
+      // reporte (A) → tabla ARINC (C): mismo procedimiento, o misma base, o la única tabla cargada
+      for (const r of reps) {
+        const m = tb.find(t => same(t.proc, r.proc)) || tb.find(t => same(baseProc(t.proc), r.base)) || (tb.length === 1 ? tb[0] : null);
+        if (tb.length) P.push({ kind: 'rt', tag: 'Reporte + tabla · ', on: !!m, left: r, opts: tb, right: m });
+      }
+    } else for (const c of cs) {
+      const t = tb.find(t => t.proc === c.proc && t.side === c.side) || tb.find(t => t.proc === c.proc) || tb.find(t => same(baseProc(t.proc), baseProc(c.proc))) || (tb.length === 1 ? tb[0] : null);
+      if (tb.length) P.push({ kind: 'ct', tag: 'Carta + tabla · ', on: !!t, left: c, opts: tb, right: t || null });
     }
   } else if (S.mode === 'tt') {
     const tb = listTables(['B']);
@@ -3064,10 +3105,10 @@ function renderPairs() {
   const el = $('pairs');
   if (!S.docs.A && !S.docs.B) { el.innerHTML = '<div class="empty">Cargá al menos un PDF para ver las cartas y tablas detectadas.</div>'; $('go').disabled = true; return; }
   if (!S.pairs.length) {
-    const need = S.mode === 'ct' ? 'No se detectaron cartas en los archivos.' : S.mode === 'tt' ? 'Cargá en A y en B los PDF que contienen las tablas de codificación.' : S.mode === 'rc' ? 'Cargá en A el reporte de diseño (PDF con texto) y en B la carta. No se detectó ningún reporte.' : S.mode === 'rt' ? 'Cargá el reporte de diseño y la tabla ARINC 424 (en cualquier casillero: cada uno va solo al suyo).' : S.mode === 'rr' ? 'Cargá un reporte de diseño en A y otro en B.' : 'Cargá en A y en B los PDF de las cartas a comparar.';
+    const need = S.mode === 'tt' ? 'Cargá en A y en B los PDF que contienen las tablas de codificación.' : S.mode === 'rc' ? 'Cargá al menos dos archivos del mismo procedimiento: reporte de diseño, carta o tabla ARINC 424 (en cualquier casillero: cada uno va solo al suyo).' : S.mode === 'rr' ? 'Cargá un reporte de diseño en A y otro en B.' : 'Cargá en A y en B los PDF de las cartas a comparar.';
     el.innerHTML = `<div class="empty">${need}</div>`; $('go').disabled = true; return;
   }
-  el.innerHTML = S.pairs.map((p, i) => `<div class="pair"><input type="checkbox" data-i="${i}" ${p.on ? 'checked' : ''} aria-label="Incluir"><div class="l">${p.kind ? ({ tt: 'Tabla · ', cc: 'Carta · ', rc: 'Reporte vs carta · ', rt: 'Reporte vs tabla · ', rr: 'Reporte · ' }[p.kind] || '') : ''}${esc(p.left.proc || 'Sin nombre')}<small>${esc(p.left.label)}</small></div>
+  el.innerHTML = S.pairs.map((p, i) => `<div class="pair"><input type="checkbox" data-i="${i}" ${p.on ? 'checked' : ''} aria-label="Incluir"><div class="l">${p.tag || (p.kind ? ({ tt: 'Tabla · ', cc: 'Carta · ', rc: 'Reporte vs carta · ', rt: 'Reporte vs tabla · ', ct: 'Carta vs tabla · ', rr: 'Reporte · ' }[p.kind] || '') : '')}${esc(p.left.proc || 'Sin nombre')}<small>${esc(p.left.label)}</small></div>
     <select data-i="${i}" aria-label="Contra"><option value="">— sin pareja —</option>${p.opts.map((o, k) => `<option value="${k}" ${p.right === o ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></div>`).join('');
   $('go').disabled = !S.pairs.some(p => p.on && p.right);
 }
@@ -4083,7 +4124,7 @@ async function buildPdf() {
   doc.setTextColor(...INK);
   let y = 44;
   doc.setFontSize(9.5);
-  const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name], ['B (hoja de texto)', S.results.some(r => r.mode === 'rc') && S.docs.T && S.docs.T.name], ['C (ARINC 424)', S.results.some(r => r.mode === 'rc') && S.docs.C && S.docs.C.name]].filter(f => f[1]);
+  const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name], ['B (hoja de texto)', S.mode === 'rc' && S.docs.T && S.docs.T.name], ['C (ARINC 424)', S.mode === 'rc' && S.docs.C && S.docs.C.name]].filter(f => f[1]);
   files.forEach(([k, n]) => { doc.text(pdfSafe(`Archivo ${k}: ${n}`), M, y); y += 5; });
   doc.text(pdfSafe(`Tolerancias: distancia ${opts().tolDist} NM · curso verdadero ${opts().tolCourse}°`), M, y); y += 5;
   if (suspended().length) { const l = doc.splitTextToSize(pdfSafe(`Hojas con sello SUSPENDIDA, no comparadas: ${suspTxt()}.`), PW - 2 * M); doc.text(l, M, y); y += l.length * 4.2; }

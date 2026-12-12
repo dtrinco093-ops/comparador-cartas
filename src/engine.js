@@ -290,7 +290,8 @@
   function normRow(r) {
     const o = { ...r };
     o.seq = (r.seq || '').trim();
-    o.fix = tok(r.fix || '');
+    // tramo sin fijo (CA, VA, VM…): la tabla pone «N/A» en Fix Ident; no es un fijo
+    o.fix = tok(r.fix || ''); if (/^N\/?A$/i.test(o.fix)) o.fix = '';
     const c = parseCoord(r.coord || '');
     o.lat = c ? c.lat : null; o.lon = c ? c.lon : null;
     o.coordTxt = c ? c.txt : (r.coord || '').trim();
@@ -589,7 +590,7 @@
 
   /* --- Carta vs tabla --- */
   const FIX_RE = /^(?:[A-Z]{5}|[A-Z]{2}\d{3}|RW\d{2}[LRC]?|FAP|MAPT)$/;
-  const STOP = new Set(['EMERG', 'AIRAC', 'ENERO', 'MARZO', 'ABRIL', 'JUNIO', 'JULIO', 'LOCAL', 'CHART', 'NOTAS', 'NOTES', 'CLIMB', 'RIGHT', 'TRACK', 'TURNO', 'SPEED', 'ABOVE', 'BELOW', 'ALTUR', 'LIGHT', 'ROUTE', 'VISTA', 'TODOS', 'HASTA', 'MAPTS', 'TOWER', 'GROUP', 'NORTE', 'MINIM', 'SALTA', 'TRAMO', 'LUJAN', 'RUMBO', 'HOLDS', 'DATUM', 'NOTAM', 'RADAR', 'DESDE', 'CAMPO', 'MEDIO', 'FINAL', 'ENTRY']);
+  const STOP = new Set(['AIRES', 'EMERG', 'AIRAC', 'ENERO', 'MARZO', 'ABRIL', 'JUNIO', 'JULIO', 'LOCAL', 'CHART', 'NOTAS', 'NOTES', 'CLIMB', 'RIGHT', 'TRACK', 'TURNO', 'SPEED', 'ABOVE', 'BELOW', 'ALTUR', 'LIGHT', 'ROUTE', 'VISTA', 'TODOS', 'HASTA', 'MAPTS', 'TOWER', 'GROUP', 'NORTE', 'MINIM', 'SALTA', 'TRAMO', 'LUJAN', 'RUMBO', 'HOLDS', 'DATUM', 'NOTAM', 'RADAR', 'DESDE', 'CAMPO', 'MEDIO', 'FINAL', 'ENTRY']);
   function segDist(px, py, ax, ay, bx, by) {
     const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
     if (L2 < 1) return { d: Math.hypot(px - ax, py - ay), t: 0 };
@@ -599,9 +600,13 @@
   }
   // navs: radioayudas de 3 letras de la tabla (VOR/NDB de inicio de una STAR). Solo se aceptan esas, como rótulo suelto:
   // un patrón genérico de 3 letras tomaría GND, APP, TWR, etc.
+  // nombres de países escritos en curva sobre el límite internacional: cada letra o sílaba va con otro ángulo y
+  // un pedazo («BLICA», «NTINA», «IENTA») parece un fijo de 5 letras
+  const BORDER_WORDS = ['REPUBLICA', 'ARGENTINA', 'ORIENTAL', 'URUGUAY', 'PARAGUAY', 'BRASIL', 'BOLIVIA', 'CHILE', 'FEDERATIVA', 'PLURINACIONAL'];
+  const borderPiece = r => { const a = Math.abs(((r.ang || 0) % 90 + 90) % 90); if (a < 5 || a > 85) return false; const w = r.t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); return BORDER_WORDS.some(b => b.includes(w)); };
   function chartLabels(pg, navs) {
     const runs = pg.runs;
-    const fixes = runs.filter(r => (FIX_RE.test(r.t) || (navs && navs.has(r.t) && r.s.trim() === r.t)) && !/\s/.test(r.s) && !/^FL\d{3}$/.test(r.t) && !STOP.has(r.t));
+    const fixes = runs.filter(r => (FIX_RE.test(r.t) || (navs && navs.has(r.t) && r.s.trim() === r.t)) && !/\s/.test(r.s) && !/^FL\d{3}$/.test(r.t) && !STOP.has(r.t) && !borderPiece(r));
     const crs = runs.filter(r => /^\d{3}º$/.test(r.t)).map(r => ({ ...r, v: r.t.slice(0, 3) }));
     const dist = runs.filter(r => /^\d{1,3}\.\d$/.test(r.t)).map(r => ({ ...r, v: r.t }));
     const alts = [];
@@ -612,7 +617,7 @@
 
   function compareChartTable(pg, t, opt) {
     const out = [];
-    const tableFixes = new Set(t.rows.map(r => r.fix));
+    const tableFixes = new Set(t.rows.map(r => r.fix).filter(Boolean));
     const L = chartLabels(pg, new Set([...tableFixes].filter(f => /^[A-Z]{3}$/.test(f))));
     const occ = fx => L.fixes.filter(f => f.t === fx);
     const base0 = { proc: t.proc, kind: 'Carta vs tabla', page: pg.num, side: 'C' }, base = base0;
@@ -628,7 +633,8 @@
     // 2) Fijos de la carta que no están en la tabla
     const seen = new Set();
     for (const f of L.fixes) {
-      if (tableFixes.has(f.t) || seen.has(f.t)) continue; seen.add(f.t);
+      // FAP y MAPt son la función del punto (van junto al fijo que la cumple), no un identificador de la tabla
+      if (tableFixes.has(f.t) || seen.has(f.t) || f.t === 'FAP' || f.t === 'MAPT') continue; seen.add(f.t);
       const twin = [...tableFixes].filter(x => x.length === f.t.length && [...x].filter((ch, k) => ch !== f.t[k]).length === 1).sort((a, b) => occ(a).length - occ(b).length)[0]; // si hay varios candidatos, el que quedó sin rótulo
       if (twin) out.push(F({ ...base, _row: t.rows.find(x => x.fix === twin), _col: 'fix', ref: twin, field: 'Fijo', expected: twin, found: f.t, status: 'DIFERENCIA', note: 'Rótulo casi igual a un fijo de la tabla: posible error de tipeo', pos: f }));
       else out.push(F({ ...base, ref: f.t, field: 'Fijo', expected: '—', found: f.t, status: 'REVISAR', note: 'Rótulo con formato de fijo que no figura en la tabla de este procedimiento', pos: f }));
@@ -678,6 +684,18 @@
     pending.forEach((q, qi) => { for (const c of q.combos) for (const lab of q.labels) { if (lab.v !== q.val) continue; const d = q.near(lab, c); if (d != null) pairs.push({ qi, lab, d }); } });
     pairs.sort((x, y) => x.d - y.d);
     for (const pr of pairs) { if (got.has(pr.qi) || used.has(pr.lab)) continue; got.set(pr.qi, pr.lab); used.add(pr.lab); }
+    // 2.ª pasada: tramo corto o rótulo corrido del tramo. Se acepta el par curso/distancia del tramo (los dos valores iguales
+    // a la tabla, con el mismo giro y uno junto al otro) hasta el doble del corredor: dos valores juntos no son casualidad.
+    pending.forEach((q, qi) => {
+      if (got.has(qi) || q.field !== 'Curso magnético' || !q.combos.length || /^H[MAF]$/.test(q.row.pt)) return;
+      const di = pending.findIndex(x => x.row === q.row && x.field === 'Distancia (NM)'); if (di < 0 || got.has(di)) return;
+      const dq = pending[di];
+      let best = null;
+      for (const c of q.labels) { if (c.v !== q.val || used.has(c)) continue;
+        for (const d of dq.labels) { if (d.v !== dq.val || used.has(d) || Math.abs((c.ang || 0) - (d.ang || 0)) > 4 || Math.hypot(c.x - d.x, c.y - d.y) > 16) continue;
+          for (const cb of q.combos) { const sd = segDist((c.x + d.x) / 2, (c.y + d.y) / 2, cb[0].x, cb[0].y, cb[1].x, cb[1].y); if (sd.d < opt.corridor * 2 && sd.t > -0.6 && sd.t < 1.6 && (!best || sd.d < best.d)) best = { c, d, d: sd.d }; } } }
+      if (best) { got.set(qi, best.c); got.set(di, best.d); used.add(best.c); used.add(best.d); }
+    });
     // Tramos que salen de un fijo sin rótulo (inicio fuera de escala, solo en un texto): su rótulo no se puede ubicar,
     // pero tampoco puede ser "el valor equivocado" de otro tramo. Se reservan los rótulos libres con su valor.
     for (const q of pending) if (!q.combos.length) for (const lab of q.labels) if (lab.v === q.val) used.add(lab);
@@ -723,6 +741,13 @@
           const sum = +thr + +rdh;
           out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: `THR ${thr}' + RDH ${rdh}' = ${sum}'`, status: sum === +v ? 'OK' : 'DIFERENCIA', note: sum === +v ? '' : 'La altitud del umbral en la tabla no coincide con elevación del umbral + RDH de la carta', pos: rdhL }));
         } else out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud de umbral', expected: r.alt, found: '—', status: 'REVISAR', note: 'No se encontraron elevación del umbral y RDH para verificar', pos: null }));
+        continue;
+      }
+      // tramo sin fijo (CA hasta una altitud): no hay rótulo al que arrimarse; basta con que la altitud figure en la carta
+      if (!r.fix) {
+        const lab = L.alts.find(a => a.v === v), inTxt = !lab && new RegExp('\\b' + v + '(FT|\'|\\b)').test(pg.runs.map(x => x.s.toUpperCase()).join(' '));
+        out.push(F({ ...base, _row: r, _col: 'alt', ref, seq: r.seq, field: 'Altitud', expected: r.alt, found: lab ? lab.s : inTxt ? v + ' (en texto)' : '—', status: lab || inTxt ? 'OK' : 'REVISAR',
+          note: lab || inTxt ? `Tramo ${r.pt || ''} sin fijo: el valor figura en la carta` : `Tramo ${r.pt || ''} sin fijo: no se encontró la altitud en la carta`, pos: lab || null }));
         continue;
       }
       const o = occ(r.fix);
@@ -1761,7 +1786,8 @@
     const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
     for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
     const out = []; let i = 0, j = 0, da = [], db = [];
-    const flush = () => { if (da.length || db.length) out.push([da.join(' '), db.join(' ')]); da = []; db = []; };
+    // tercer elemento: las palabras de A que preceden al cambio (para decir dónde falta algo)
+    const flush = () => { if (da.length || db.length) out.push([da.join(' '), db.join(' '), A.slice(Math.max(0, i - da.length - 3), i - da.length).join(' ')]); da = []; db = []; };
     while (i < n && j < m) { if (A[i] === B[j]) { flush(); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) da.push(A[i++]); else db.push(B[j++]); }
     while (i < n) da.push(A[i++]); while (j < m) db.push(B[j++]);
     flush();
@@ -2161,9 +2187,18 @@
       const where = m.best ? (m.best.pg === pg ? 'carta' : pgName(m.best.pg)) : '';
       if (m.cov >= 0.999) { add({ ref: t.ref, field: 'Texto', expected: t.text, found: 'igual (' + where + ')', status: 'OK', pos: on(m.best), at: off(m.best) }); continue; }
       const src = m.cand.filter(c => c.used || c.r === m.best).sort((a, b) => a.from - b.from).map(c => c.r.s).filter((s, i, a) => a.indexOf(s) === i).join(' ');
-      const diff = src ? wordDiff(t.text, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
+      let diff = src ? wordDiff(t.text, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
+      // el párrafo de la carta suele ocupar el renglón mejor encontrado y los de al lado: comparar contra ese bloque
+      // dice qué falta y dónde («falta "MNM 2500 FT" después de "HASTA BE310"») mejor que contra rótulos sueltos de la carta
+      if (m.best && m.cov >= 0.5) {
+        const b0 = m.best, hh = (b0.h || 5) * 2.6;
+        const blk = allRuns.filter(r => r.pg === b0.pg && Math.abs((r.ang || 0) - (b0.ang || 0)) < 3 && Math.abs(r.y - b0.y) <= hh).sort((x, y) => x.y - y.y || x.x - y.x).map(r => r.s).join(' ');
+        const d2 = wordDiff(t.text, blk), miss = d2.filter(([a, b]) => a && !b), rep = d2.filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4);
+        if (miss.length + rep.length && miss.length + rep.length <= 4 && d2.filter(([a]) => a).length === miss.length + rep.length)
+          diff = rep.concat(miss.map(([a, , c]) => [a, '', c]));
+      }
       if (m.cov < 0.5) add({ ref: t.ref, field: 'Texto', expected: t.text, found: '—', status: 'NO ENCONTRADO', note: 'No se encontró este texto en la carta ni en las páginas de texto cargadas' });
-      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b]) => `«${b}» en vez de «${a}»`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}`, pos: on(m.best), at: off(m.best) });
+      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b, c]) => b ? `«${b}» en vez de «${a}»` : `falta «${a}»${c ? ` después de «${c}»` : ''}`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}`, pos: on(m.best), at: off(m.best) });
     }
     if (elsewhere.length) add({ ref: elsewhere[0].ref, field: 'Texto en otra página', expected: elsewhere.map(t => t.text).join(' / '), found: '—', status: 'REVISAR', note: `${elsewhere.length} párrafo(s) del reporte no están en la carta, y la carta remite a otra página («${nextRef.s.trim()}»). Cargá esa página junto con la carta para compararlos.`, pos: on(nextRef), at: off(nextRef) });
     if (R.designDate) {

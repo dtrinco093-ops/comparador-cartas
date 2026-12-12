@@ -42,7 +42,8 @@ const FONTS = 'https://fonts.googleapis.com/css2?family=Encode+Sans:wght@500;600
 const swap = (h, a, b) => { if (!h.includes(a)) throw new Error('build eana: no encuentro ' + a.slice(0, 40)); return h.replace(a, b); };
 let eana = html;
 eana = eana.replace(/<link href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"/, `<link href="${FONTS}"`);
-eana = swap(eana, '<title>Comparador de cartas AIP</title>', '<title>Comparador de cartas AIP · EANA</title>');
+eana = swap(eana, '<title>COMPARADOR</title>', '<title>COMPARADOR EANA</title>');
+eana = swap(eana, '<h1>COMPARADOR</h1>', '<h1>COMPARADOR EANA</h1>');
 eana = swap(eana, '</style>', tema + '\n</style>');
 eana = swap(eana, '<header class="band top">', `<div class="inst"><div class="wrap">${logo}<div class="area">Información aeronáutica<small>Herramienta interna de control · no aprueba datos</small></div></div></div>\n<header class="band top">`);
 // las plantillas de checklist ya vienen en html (index.html)

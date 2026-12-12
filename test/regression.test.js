@@ -804,3 +804,39 @@ test('checklist sin reporte o entre versiones: sin S automática y observaciones
   assert.strictEqual(b.items[1].st, 'N'); assert.match(b.items[1].obs[0], /tabla «054º», carta «055º»/); assert.match(b.items[1].acts[0], /según la tabla/);
   assert.strictEqual(b.items[2].st, 'N'); assert.match(b.items[2].obs[0], /tabla A «S 1», tabla B «S 2»/);
 });
+
+// Corre las tres comparaciones como la página en «Reporte - carta - tabla» (sin consistencia interna)
+async function trio(rep, carta, tabla) {
+  const o = { ...E.DEFAULTS }, R = [...(await readPdf(S(rep))).reports.values()][0];
+  const D = carta ? await readPdf(S(carta)) : null, tabs = [...(await readPdf(S(tabla))).tables.values()];
+  const chart = D && D.pages.find(p => p.kind === 'chart' && !p.textSheet);
+  if (!chart) return tabs.flatMap(t => E.compareReportTable(R, t, { ...o, full: true, side: 'C' }));
+  let fs_ = E.compareReportChart(R, { pages: [chart].concat(D.pages.filter(x => x !== chart)), tables: tabs }, o).filter(f => f.kind !== 'Reporte vs tabla');
+  for (const t of tabs) fs_.push(...E.compareReportTable(R, t, { ...o, full: true, side: 'C' }).filter(f => f.field !== 'ARINC vs altitud mínima'), ...E.compareChartTable(chart, t, o));
+  return E.arbitrate(fs_);
+}
+const notOk = fs => fs.filter(f => f.status && f.status !== 'OK').map(f => `${f.status} ${f.kind} | ${f.ref} | ${f.field}`);
+
+test('SID RNP RWY 31 (SABE): tramo CA con «N/A», nombres de país en curva y texto al que le falta la altitud', { skip: !['be31-sid-reporte.pdf', 'be31-sid-carta.pdf', 'be31-sid-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const fs_ = await trio('be31-sid-reporte.pdf', 'be31-sid-carta.pdf', 'be31-sid-tabla.pdf');
+  // solo lo real: la carta (español) no dice «MNM 2500 ft» después de BE310, el reporte da TF para BE311 → NEPIS y la tabla DF;
+  // el bloque de comunicaciones del reporte es una imagen
+  assert.deepStrictEqual(notOk(fs_).sort(), [
+    'DIFERENCIA Reporte vs carta | 13. Departure Procedure or SID text | Texto',
+    'DIFERENCIA Reporte vs tabla | NEPIS · BE311 → NEPIS | Path terminator',
+    'REVISAR Reporte vs carta | Comunicaciones | Bloque de comunicaciones'].sort());
+  assert.match(fs_.find(f => f.field === 'Texto' && f.status === 'DIFERENCIA').found, /^falta «MNM 2500 FT» después de «HASTA BE ?310»$/);
+  // el tramo CA inicial (Fix Ident «N/A») está en las 4 transiciones y su altitud (+700) en la carta
+  assert.strictEqual(fs_.filter(f => f.field === 'Path terminator' && f.expected === 'CA' && f.status === 'OK').length, 4);
+  assert.ok(!fs_.some(f => f.ref === 'N/A' || /^(BLICA|NTINA|IENTA)$/.test(f.ref)));
+  assert.ok(fs_.some(f => f.kind === 'Carta vs tabla' && f.field === 'Altitud' && f.expected === '+700' && f.status === 'OK'));
+});
+
+test('ILS Z RWY 13 CAT II (SABE): reporte vs tabla sin diferencias y par curso/distancia corrido de la frustrada', { skip: !['be13-iac-reporte.pdf', 'be13-iac-carta.pdf', 'be13-iac-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  assert.deepStrictEqual(notOk(await trio('be13-iac-reporte.pdf', null, 'be13-iac-tabla.pdf')), []);
+  const fs_ = await trio('be13-iac-reporte.pdf', 'be13-iac-carta.pdf', 'be13-iac-tabla.pdf');
+  // 044º / 5.0 de BE813 → BE814 está unos 30 pt al costado del tramo: se acepta el par con los dos valores
+  for (const fld of ['Curso magnético', 'Distancia (NM)']) assert.strictEqual(fs_.find(f => f.kind === 'Carta vs tabla' && f.ref === 'BE813 → BE814' && f.field === fld).status, 'OK', fld);
+  assert.ok(!fs_.some(f => /^(AIRES|FAP)$/.test(f.ref)), 'AIRES (de BUENOS AIRES) y FAP no son fijos');
+  assert.ok(!fs_.some(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO'), notOk(fs_).join(' / '));
+});
