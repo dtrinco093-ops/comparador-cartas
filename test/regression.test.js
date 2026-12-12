@@ -840,3 +840,33 @@ test('ILS Z RWY 13 CAT II (SABE): reporte vs tabla sin diferencias y par curso/d
   assert.ok(!fs_.some(f => /^(AIRES|FAP)$/.test(f.ref)), 'AIRES (de BUENOS AIRES) y FAP no son fijos');
   assert.ok(!fs_.some(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO'), notOk(fs_).join(' / '));
 });
+
+// dónde está, en el reporte, el dato de referencia de cada hallazgo (para mostrarlo junto a la carta y la tabla)
+const repText = (R, b) => R.lines.filter(l => l.page === b.num).flatMap(l => l.items).filter(i => i.y >= b.y && i.y <= b.y + b.h + 2 && i.x >= b.x - 1 && i.x <= b.x + b.w).map(i => i.s.trim()).join(' ');
+test('reporte: cada hallazgo se ubica en el renglón del reporte que tiene su dato', { skip: !['be31-sid-reporte.pdf', 'be31-sid-carta.pdf', 'be31-sid-tabla.pdf', 'sadf-reporte.pdf', 'sadf-carta.pdf', 'sadf-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  // SID: el TF de BE311 → NEPIS sale de la cabecera del tramo #4 (no de la #3, que también nombra NEPIS y BE311)
+  let R = [...(await readPdf(S('be31-sid-reporte.pdf'))).reports.values()][0], F = E.locateInReport(R, await trio('be31-sid-reporte.pdf', 'be31-sid-carta.pdf', 'be31-sid-tabla.pdf'));
+  const pt = F.find(f => f.field === 'Path terminator' && f.status === 'DIFERENCIA');
+  assert.strictEqual(pt.rep.length, 1); assert.match(repText(R, pt.rep[0]), /NEPIS - TF #4 \(BE311 - NEPIS\)/);
+  // el bloque de comunicaciones es una imagen: se marca el título de la sección
+  const cm = F.find(f => f.field === 'Bloque de comunicaciones');
+  assert.ok(cm.rep[0].sec); assert.match(repText(R, cm.rep[0]), /Communication/);
+  // texto al que le falta «MNM 2500 FT»: el renglón del texto del reporte que lo dice
+  assert.match(repText(R, F.find(f => f.field === 'Texto' && f.status === 'DIFERENCIA').rep[0]), /HASTA BE ?310 MNM 2500/i);
+  // STAR SADF: cota redondeada (369,72 → 370'), coordenadas (el renglón del fijo), espera (un recuadro por fijo, en la sección Holding)
+  R = [...(await readPdf(S('sadf-reporte.pdf'))).reports.values()][0]; F = E.locateInReport(R, await trio('sadf-reporte.pdf', 'sadf-carta.pdf', 'sadf-tabla.pdf'));
+  assert.match(repText(R, F.find(f => f.ref === "Obstáculo 370'").rep[0]), /^369,72 ft MSL$/);
+  const co = F.find(f => f.ref === 'LANDA' && f.field === 'Coordenadas (tabla)');
+  assert.match(repText(R, co.rep[0]), /^LANDA .*S 33º54'29,00" W 058º34'31,00"$/);
+  const es = F.find(f => f.field === 'Espera en la tabla');
+  assert.deepStrictEqual(es.rep.map(b => repText(R, b)), ['LANDA', 'TENIL', 'SNT']);
+  assert.ok(es.rep.every(b => b.num === 7), 'las esperas están en la página 7 (19. Holding), no en la tabla de fijos');
+  // tramo calculado desde las coordenadas del reporte: el renglón de cada fijo
+  const lg = F.find(f => f.ref === 'VURID → ORUPA' && f.field === 'Distancia (NM)');
+  assert.deepStrictEqual(lg.rep.map(b => repText(R, b).split(' ')[0]), ['VURID', 'ORUPA']);
+  // controles de cartografía (escala, grilla) no tienen dato en el reporte
+  assert.ok(!F.find(f => f.ref === 'Escala').rep);
+  // cobertura: todo hallazgo «Reporte vs …» que no es de cartografía queda ubicado
+  const sinUbicar = F.filter(f => /^Reporte/.test(f.kind) && !f.rep && !/^(Escala|Grilla|DEC MAG|Unidades|Círculo 10 NM|Georreferencia)$/.test(f.ref));
+  assert.deepStrictEqual(sinUbicar.map(f => `${f.ref} | ${f.field}`), []);
+});

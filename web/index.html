@@ -161,7 +161,24 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 @media(max-width:600px){.zoom .zhint{display:none}.zoom .zbar{gap:4px;padding:6px 8px}.zoom .zbar b{flex-basis:100%;font-size:14px}.zoom .zbar button{min-width:40px;padding:0 8px}.zoom #zPct{min-width:44px;font-size:12px}}
 .view p{margin:8px 2px 0;font-size:13px;color:var(--mute)}
 .view p.tabcap{margin:14px 2px 6px;font-weight:600;color:var(--ink)}
-.view:has(.tabcap){max-height:calc(100vh - 24px);overflow:auto}
+.view:has(.tabcap),.view:has(.det){max-height:calc(100vh - 24px);overflow:auto}
+/* detalle del hallazgo elegido: recortes ampliados del reporte, la carta y la tabla en el lugar del dato */
+.det{margin:0 0 14px;border:1px solid var(--line);border-top:4px solid var(--dc,var(--aip));border-radius:6px;background:var(--bg);padding:10px 10px 12px}
+.det .dh{display:flex;align-items:flex-start;gap:10px;margin-bottom:8px}
+.det .dh .num{flex:none;display:inline-grid;place-items:center;min-width:30px;height:30px;padding:0 6px;border-radius:15px;background:var(--dc,var(--aip));color:#fff;font:700 15px Archivo,"IBM Plex Sans",sans-serif}
+.det .dh div{flex:1;min-width:0;line-height:1.35}
+.det .dh b{display:block;font-size:15px;color:var(--ink)}
+.det .dh span{font-size:13px;color:var(--mute)}
+.det .dx{flex:none;min-width:40px;min-height:40px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink);font:600 16px "IBM Plex Sans",sans-serif;cursor:pointer}
+.det .dx:focus-visible{outline:2px solid var(--aip);outline-offset:2px}
+.det .dg{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.det .dt{margin:0;min-width:0;display:flex;flex-direction:column;gap:4px}
+.det .dt .cap{display:flex;justify-content:space-between;gap:8px;align-items:baseline;font-size:12px;color:var(--mute);margin:0}
+.det .dt .cap b{font:600 11px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
+.det .dt .val{margin:0;font:500 13px "IBM Plex Mono",monospace;color:var(--ink);overflow-wrap:anywhere}
+.det .dt .cv{border:1px solid var(--line)}
+.det .dt canvas{max-height:300px;object-fit:contain;background:#fff}
+.det .dn{margin:8px 2px 0;font-size:13px;color:var(--mute)}
 .whoBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--aip);border-radius:4px;background:var(--card)}
 .whoBar>b{font:600 14px "IBM Plex Sans",sans-serif}
 .whoBar .wseg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
@@ -1784,7 +1801,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     for (const l of lines) {
       const hs = l.items.filter(it => /^\d{1,2}[a-z]?\.\s*[A-Za-z]/.test(it.s.trim()) && (!it.rgb || isWhite(it.rgb)));
       if (hs.length) {
-        cur = hs.map((h, k) => { const m = h.s.trim().match(/^(\d{1,2}[a-z]?)\.\s*(.*)$/); return { num: m[1], title: m[2].trim(), page: l.page, y: l.y, x0: k ? h.x : -1e9, x1: k + 1 < hs.length ? hs[k + 1].x : 1e9, lines: [] }; });
+        cur = hs.map((h, k) => { const m = h.s.trim().match(/^(\d{1,2}[a-z]?)\.\s*(.*)$/); return { num: m[1], title: m[2].trim(), page: l.page, y: l.y, head: h, x0: k ? h.x : -1e9, x1: k + 1 < hs.length ? hs[k + 1].x : 1e9, lines: [] }; });
         S.push(...cur);
         continue;
       }
@@ -2798,7 +2815,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     if (/^Variación magnética/.test(d)) return { keys: ['variation'] };
     if (r === 'Comunicaciones') return { keys: ['comm'] };
     if (r === 'MSA') return { keys: ['msa'] };
-    if (/^Espera\b/.test(r)) return { keys: ['holding'] };
+    if (/^Esperas?\b/.test(r)) return { keys: ['holding'] };
     if (d === 'Cota en la carta') return { keys: ['obst'] };
     if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
     if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
@@ -2813,6 +2830,81 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     if (r === 'Unidades') return { keys: ['units'] };
     if (r === 'Círculo 10 NM') return { keys: ['ring'] };
     return null;
+  }
+  /* ---------- Dónde está, en el reporte, el dato de referencia de cada hallazgo ----------
+     Para mostrar el reporte junto a la carta y la tabla: f.rep = [{ num, x, y, w, h }] (página del reporte y recuadro, en pt).
+     Se busca en la sección del reporte que corresponde al hallazgo (la misma que usa la checklist) el renglón con el fijo
+     y el valor; los tramos calculados desde coordenadas marcan el renglón de cada fijo. Si no aparece el valor, se marca el
+     título de la sección. Los hallazgos que no salen del reporte (carta vs tabla) se ubican solo si el renglón es inequívoco. */
+  const REP_SEC = { procId: ['procId'], adName: ['adName'], icao: ['icao'], adElev: ['adElev'], comm: ['comm'], rdhta: ['rdhta', 'variation'], variation: ['variation'], fixes: ['fixes'], thr: ['thr', 'der'], msa: ['msa'], obst: ['obst', 'obstCont'], holding: ['holding'], remarks: ['remarks'], legs: ['obstCont', 'segments', 'fixes'], notes: ['text'], missed: ['text'] };
+  const repToks = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().match(/[A-Z0-9]+/g) || [];
+  const repNums = s => (String(s || '').replace(/(\d),(\d)/g, '$1.$2').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  const itemBox = (it, page) => ({ num: page, x: it.x, y: it.y - it.h * 0.82, w: Math.max(it.len || 0, it.h), h: it.h * 1.05 });
+  function locateInReport(R, fs) {
+    if (!R || !R.lines) return fs;
+    const known = new Set(R.fixes.map(f => f.ident).concat(R.holdings ? R.holdings.map(h => h.fix).filter(Boolean) : []));
+    const L = R.lines.map(l => ({ l, its: l.items.map(it => ({ it, t: repToks(it.s), n: repNums(it.s) })) }));
+    const inSec = (secs) => { const set = new Set(secs.flatMap(s => s.lines)); return L.filter(x => set.has(x.l) || secs.some(s => s.lines.some(sl => sl.page === x.l.page && sl.y === x.l.y))); };
+    const secsOf = keys => keys.flatMap(k => k === 'segments' ? R.sections.filter(s => /^Segments/i.test(s.title)) : SEC[k] ? secAll(R, k) : []);
+    for (const f of fs) {
+      if (f.kind === 'Consistencia' || f.kind === 'Carta vs carta' || f.kind === 'Tabla vs tabla') continue;
+      const fromRep = /^Reporte/.test(f.kind || '');
+      const src = chkSource(f) || {};
+      let secs = src.num ? R.sections.filter(s => parseInt(s.num, 10) === src.num) : secsOf((src.keys || []).flatMap(k => REP_SEC[k] || []));
+      const head = `${f.ref || ''} ${f.field || ''}`, exp = String(f.expected || '').replace(/\((coord\.|calc\.)[^)]*\)/g, '');
+      let ids = [...new Set(repToks(head).filter(t => known.has(t)))];
+      if (!ids.length && fromRep) ids = [...new Set(repToks(exp).filter(t => known.has(t)))].slice(0, 4);
+      const isText = !!src.num || /^Texto|text/i.test(f.ref || '');
+      // valores del hallazgo: con decimales o de dos cifras o más (un «1» suelto coincide con cualquier cosa)
+      const valsRaw = isText ? [] : (exp.replace(/(\d),(\d)/g, '$1.$2').match(/\d+(?:\.\d+)?/g) || []).filter(t => t.length >= 2);
+      const vals = valsRaw.map(Number), dec = new Map(valsRaw.map(t => [Number(t), (t.split('.')[1] || '').length]));
+      // tramo «A → B»: el renglón que nombra A y B en ese orden (las cabeceras de tramo del reporte: «X - TF #4 (A - B)»)
+      const leg = (head.match(/([A-Z][A-Z0-9]{1,5})\s*→\s*([A-Z][A-Z0-9]{1,5})/) || []).slice(1);
+      const words = isText ? new Set(repToks(exp).filter(t => t.length >= 3)) : new Set(exp.length <= 60 ? repToks(exp).filter(t => /^[A-Z]{2,}\d*$/.test(t) && !/^(FT|NM|KT|MSL)$/.test(t) && !known.has(t)) : []);
+      // texto: las palabras entre «» que también están en el reporte («falta «X»», «Y» en vez de «X») señalan el renglón
+      const key = new Set(isText ? [...(String(f.found || '') + ' ' + String(f.note || '')).matchAll(/«([^»]+)»/g)].flatMap(m => repToks(m[1])).filter(t => words.has(t)) : []);
+      const hitIt = (x, id) => x.t.includes(id);
+      // un entero del hallazgo (cota, altitud redondeada) coincide con el decimal del reporte que redondea a él
+      const numEq = (n, v) => Math.abs(n - v) < 0.006 || (Number.isInteger(v) && !Number.isInteger(n) && (Math.round(n) === v || Math.ceil(n) === v)) || (dec.get(v) === 1 && Math.abs(n - v) <= 0.05 + 1e-9);
+      const valHit = x => vals.some(v => x.n.some(n => numEq(n, v))) || x.t.some(t => words.has(t));
+      const keyHit = x => x.t.some(t => key.has(t));
+      const score = ln => {
+        const idH = ids.filter(id => ln.its.some(x => hitIt(x, id))).length;
+        if (isText) { const tk = new Set(ln.its.flatMap(x => x.t)), vH = [...tk].filter(t => words.has(t)).length, kH = [...tk].filter(t => key.has(t)).length; return { idH, vH, s: vH + kH * 4 }; }
+        const vH = ln.its.filter(valHit).length, tk = leg.length ? ln.its.flatMap(x => x.t) : [];
+        const inOrder = leg.length && tk.some((t, i) => t === leg[0] && tk[i + 1] === leg[1]);
+        return { idH, vH, s: idH * 3 + Math.min(vH, 8) * 2 + (inOrder ? 5 : 0) };
+      };
+      const boxOf = (ln, pick) => { const its = ln.its.filter(pick); const use = its.length ? its : ln.its; const bs = use.map(x => itemBox(x.it, ln.l.page)); const x0 = Math.min(...bs.map(b => b.x)), y0 = Math.min(...bs.map(b => b.y)); return { num: ln.l.page, x: x0, y: y0, w: Math.max(...bs.map(b => b.x + b.w)) - x0, h: Math.max(...bs.map(b => b.y + b.h)) - y0 }; };
+      const pool = secs.length ? inSec(secs) : [];
+      const best = (cands, ok) => { let b = null; for (const ln of cands) { const sc = score(ln); if (ok(sc) && (!b || sc.s > b.sc.s)) b = { ln, sc }; } return b; };
+      let out = [];
+      const perFix = /coord\. del reporte/.test(String(f.expected || '')) || /^Coordenadas/.test(f.field || '');
+      if (!perFix) {
+        const need = isText ? sc => sc.vH >= Math.min(3, words.size) : sc => (ids.length ? sc.idH === ids.length : true) && (sc.vH > 0 || (ids.length && !vals.length && !words.size));
+        const b = best(pool, need) || (fromRep && ids.length && !pool.length ? best(L, sc => sc.idH === ids.length && sc.vH > 0) : null);
+        if (b) out = [boxOf(b.ln, isText ? (b.ln.its.some(keyHit) ? keyHit : () => true) : x => ids.some(id => hitIt(x, id)) || valHit(x))];
+        // el fijo y el valor en renglones distintos del mismo bloque (espera: «Notes: … RUMBO 224º / 044º» arriba del ident)
+        else if (ids.length === 1 && !isText) {
+          const I = pool.filter(ln => ln.its.some(x => hitIt(x, ids[0]))), V = pool.filter(ln => ln.its.some(valHit));
+          // el valor va en el renglón del fijo o arriba (las notas encabezan el bloque); abajo empieza el bloque siguiente
+          let pr = null; for (const i of I) for (const v of V) { const dy = i.l.y - v.l.y, d = Math.abs(dy); if (i.l.page === v.l.page && dy >= -15 && dy <= 100 && (!pr || d < pr.d)) pr = { i, v, d }; }
+          if (pr) out = [boxOf(pr.i, x => hitIt(x, ids[0])), boxOf(pr.v, valHit)];
+        }
+      }
+      if (!out.length && ids.length && (perFix || fromRep)) {
+        const fx = inSec(secsOf(['fixes']));
+        // un renglón por fijo (el del extremo de cada tramo), en la tabla de fijos del reporte
+        for (const id of ids.slice(-3)) {
+          const has = ln => ln.its.some(x => hitIt(x, id)), c = best(pool.some(has) && !perFix ? pool.filter(has) : (fx.length ? fx : pool).filter(has), () => true);
+          if (c) out.push(boxOf(c.ln, x => hitIt(x, id) || valHit(x)));
+        }
+      }
+      // sin el valor: el título de la sección (el dato es una imagen, o la sección lo dice con otras palabras)
+      if (!out.length && fromRep && secs.length && secs[0].head) out = [{ ...itemBox(secs[0].head, secs[0].page), sec: true }];
+      if (out.length) f.rep = out;
+    }
+    return fs;
   }
   /* Verificación independiente (VI, diseñador/verificador): solo el apartado 2 «Reporte y ARINC 424».
      El ítem 2.n sigue la sección n del reporte de diseño; se ubica primero por el texto del ítem. */
@@ -2871,7 +2963,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -3259,12 +3351,14 @@ $('go').addEventListener('click', async () => {
           for (const f of fs) if (f.kind && f.kind !== 'Consistencia') f.via = f.kind.toLowerCase();
           res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side}, carta ${sd} y ${tc.length ? 'ARINC 424 C' : 'tabla ' + sd}: las tres comparaciones`;
         }
+        E.locateInReport(R, fs); res.rep = { side: p.left.side }; // dónde está el dato de referencia en el reporte
       } else if (mode === 'rt') {
         const R = S.docs[p.left.side].data.reports.get(p.left.key), t = getTable(p.right.side, p.right.proc);
         fs = E.compareReportTable(R, t, { ...o, full: true, side: p.right.side });
         if ($('optCons').checked) fs = E.arbitrate(fs.concat(E.checkTable(t, { ...o, side: p.right.side })));
         res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side} vs tabla ARINC 424 ${p.right.side}`;
         res.tabs = { T: { side: p.right.side, t } };
+        E.locateInReport(R, fs); res.rep = { side: p.left.side };
       } else if (mode === 'rr') {
         const a = S.docs[p.left.side].data.reports.get(p.left.key), b = S.docs[p.right.side].data.reports.get(p.right.key);
         fs = E.compareReports(a, b);
@@ -3341,6 +3435,21 @@ function tableMarks(r, key, fs) {
   }
   return out;
 }
+// marca alrededor de un recuadro (px): elipse; en un renglón largo y bajo, rectángulo redondeado con el número a la derecha
+// (una elipse chata pisa los renglones vecinos). Devuelve dónde va el número.
+function markAround(ctx, cx, cy, w, h, R, col, lw, Wmax, i) {
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
+  if (w > 5 * h) {
+    const px = R * 0.5, py = R * 0.35, x0 = cx - w / 2 - px, y0 = cy - h / 2 - py, ww = w + 2 * px, hh = h + 2 * py;
+    if (ctx.roundRect) ctx.roundRect(x0, y0, ww, hh, hh / 2); else ctx.rect(x0, y0, ww, hh);
+    ctx.stroke();
+    const rx = x0 + ww + R * 1.15 + i * R * 2.2;
+    return rx <= Wmax - R ? [rx, cy] : [Math.min(Wmax - R, x0 + ww - R * 0.3 + i * R * 2.2), Math.max(R, y0 - R * 0.6)];
+  }
+  const rx = w / 2 + R * 0.9, ry = h / 2 + R * 0.75;
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, 7); ctx.stroke();
+  return [Math.min(Wmax - R, cx + rx * 0.72 + R * 0.75 + i * R * 2.2), Math.max(R, cy - ry * 0.72 - R * 0.6)];
+}
 async function tableShot(side, t, num, marks, sel = null, width = 1600) {
   const pg = getPage(side, num), o = await renderCanvas(side, num, width, width === 1600), sc = o.sc;
   const a = (t.areas && t.areas[num]) || { x: 0, y: 0, w: pg.W, h: pg.H }, P = 12;
@@ -3369,11 +3478,9 @@ async function tableShot(side, t, num, marks, sel = null, width = 1600) {
   const R = Math.max(10, c.width / 95), per = new Map();
   for (const m of marks) {
     const b = m.box, cx = (b.x + b.w / 2) * sc - X0, cy = mapY((b.y + b.h / 2) * sc);
-    const rx = b.w * sc / 2 + R * 0.9, ry = b.h * sc / 2 + R * 0.75;
-    ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, 7); ctx.strokeStyle = COL[m.status]; ctx.lineWidth = m.n === sel ? R / 1.6 : R / 3.2; ctx.stroke();
-    // número del hallazgo arriba a la derecha del círculo; si la celda tiene varios, se corren a la derecha
+    // número del hallazgo arriba a la derecha de la marca (a la derecha, en un renglón largo); si hay varios, se corren
     const k = Math.round(cx) + ':' + Math.round(cy), i = per.get(k) || 0; per.set(k, i + 1);
-    const lx = Math.min(c.width - R, cx + rx * 0.72 + R * 0.75 + i * R * 2.2), ly = Math.max(R, cy - ry * 0.72 - R * 0.6);
+    const [lx, ly] = markAround(ctx, cx, cy, b.w * sc, b.h * sc, R, COL[m.status], m.n === sel ? R / 1.6 : R / 3.2, c.width, i);
     ctx.beginPath(); ctx.arc(lx, ly, R, 0, 7); ctx.fillStyle = COL[m.status]; ctx.fill();
     ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.round(R * 1.1)}px Archivo, Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(m.n), lx, ly + 1);
   }
@@ -3451,7 +3558,7 @@ function renderList() {
 }
 async function renderView() {
   const r = S.results[S.cur], v = $('view');
-  if (r && r.tabs && !r.img) { v.innerHTML = ''; await appendTables(v, r); addJump(v); return; }
+  if (r && r.tabs && !r.img) { v.innerHTML = ''; await appendTables(v, r); await appendReport(v, r); await prependDetail(v, r); addJump(v); return; }
   if (!r || !r.img) { v.innerHTML = `<p>${r && r.mode === 'tt' ? 'Comparación de tablas: no hay carta para mostrar. Los números de página están en el reporte.' : r && r.mode === 'rr' ? 'Comparación de reportes: no hay carta para mostrar.' : ''}</p>`; return; }
   const W = 1100;
   let base, sc;
@@ -3472,7 +3579,9 @@ async function renderView() {
   v.appendChild(p);
   // carta, reporte y tabla: la tabla va justo debajo de la carta (antes de la hoja de texto, que puede ser larga)
   if (r.tabs) await appendTables(v, r);
+  await appendReport(v, r);
   await appendSheets(v, r);
+  await prependDetail(v, r);
   addJump(v);
   c.addEventListener('click', e => {
     const rc = c.getBoundingClientRect(), x = (e.clientX - rc.left) * c.width / rc.width / sc, y = (e.clientY - rc.top) * c.height / rc.height / sc;
@@ -3506,7 +3615,9 @@ function addJump(v) {
     nav.addEventListener('click', e => { const b = e.target.closest('button'); if (b) goTo(v, as[+b.dataset.k], true); });
     v.prepend(nav);
   }
-  if (S.sel != null && at(S.sel)) goTo(v, at(S.sel), false);
+  // con una fila elegida, la vista abre en el detalle (los recortes ampliados); si no hay detalle, en la imagen con su círculo
+  const det = v.querySelector('.det');
+  if (det) goTo(v, det, false); else if (S.sel != null && at(S.sel)) goTo(v, at(S.sel), false);
 }
 function goTo(v, el, smooth) {
   const nav = v.querySelector('.jump'), top = el.offsetTop - (nav ? nav.offsetHeight : 0) - 4;
@@ -3546,6 +3657,110 @@ async function appendTables(v, r) {
   }
   const p = document.createElement('p'); p.textContent = 'Cada círculo encierra la celda del hallazgo con el mismo número de la lista. Tocá la tabla para ampliarla.'; v.appendChild(p);
 }
+/* ---- reporte de diseño en la vista: cada página con hallazgos, con el dato de referencia encerrado y numerado ----
+   f.rep (del motor) = recuadros en pt de la página del reporte; se dibujan igual que las celdas de la tabla. */
+const FULLPAGE = {}; // tableShot sin área de tabla: la hoja completa
+function repMarks(r, fs) {
+  const out = new Map(); if (!r.rep || !S.docs[r.rep.side]) return out;
+  for (const f of fs) for (const b of (f.rep || [])) { if (!out.has(b.num)) out.set(b.num, []); out.get(b.num).push({ n: f.n, status: f.status, box: b }); }
+  return new Map([...out].sort((a, b) => a[0] - b[0]));
+}
+const repLabel = (r, num) => { const sd = r.rep.side, pg = getPage(sd, num), d = S.docs[sd]; return `Reporte ${sd}${pg && d.pdfs.length > 1 ? ' · ' + pg.fname : ''} · pág. ${pg ? pg.pnum : num}`; };
+const nearMark = (marks, x, y, tol = 30) => { let b = null; for (const m of marks) { const d = Math.hypot(m.box.x + m.box.w / 2 - x, m.box.y + m.box.h / 2 - y); if (d < Math.max(tol, m.box.w / 2) && (!b || d < b.d)) b = { m, d }; } return b && b.m; };
+async function appendReport(v, r) {
+  const M = repMarks(r, r.findings.filter(f => shown(f) && f.status !== 'OK'));
+  if (!M.size) return;
+  for (const [num, marks] of M) {
+    const lab = repLabel(r, num), pg = getPage(r.rep.side, num), c = await tableShot(r.rep.side, FULLPAGE, num, marks, S.sel);
+    const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = lab; h.dataset.jump = M.size > 1 ? `Reporte p. ${pg ? pg.pnum : num}` : 'Reporte'; h.dataset.ns = [...new Set(marks.map(m => m.n))].join(' '); v.appendChild(h);
+    const box = document.createElement('div'); box.className = 'cv'; box.appendChild(c); v.appendChild(box);
+    zoomable(box, lab, () => tableShot(r.rep.side, FULLPAGE, num, marks, S.sel, ZW));
+    c.addEventListener('click', e => {
+      const rc = c.getBoundingClientRect(), fx = (e.clientX - rc.left) / rc.width, fy = (e.clientY - rc.top) / rc.height;
+      const m = pg && nearMark(marks, fx * pg.W, fy * pg.H); if (m) pickFromImage(m.n);
+      openZoom(box, fx, fy);
+    });
+  }
+  const p = document.createElement('p'); p.textContent = 'En el reporte, cada recuadro numerado encierra el dato de referencia del hallazgo con el mismo número.'; v.appendChild(p);
+}
+/* ---- detalle del hallazgo elegido en la lista: recortes ampliados de cada archivo en el lugar del dato ----
+   Se recorta de la hoja ya dibujada a 1600 px (la misma que usan las tablas) y se marca solo ese hallazgo.
+   Tocar un recorte abre el visor en esa hoja completa, en ese punto; ‹ › pasan entre los recortes. */
+const DOCS_OF = { 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'] };
+// solo el área pedida de la hoja, dibujada directo del PDF con k px por pt (nítida aunque se vea grande)
+async function renderCrop(side, num, x, y, w, h, k) {
+  const pg = getPage(side, num), page = await S.docs[side].pdfs[pg ? pg.src : 0].getPage(pg ? pg.pnum : num);
+  const rotation = pg && pg.turn ? ((page.rotate || 0) + pg.turn) % 360 : undefined;
+  const vp = page.getViewport({ scale: k, rotation, offsetX: -x * k, offsetY: -y * k });
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  return c;
+}
+async function cropTile(r, t) {
+  const b = t.box, cx = b ? b.x + b.w / 2 : t.pt.x, cy = b ? b.y + b.h / 2 : t.pt.y;
+  let c, k, X, Y, Wf, Hf;
+  if (t.vis) {
+    // carta vs carta: la superposición ya calculada (no se puede volver a dibujar del PDF)
+    const src = r.vis.canvas; k = r.vis.sc; Wf = src.width / k; Hf = src.height / k;
+  } else { const pg = getPage(t.side, t.num); Wf = pg ? pg.W : 600; Hf = pg ? pg.H : 800; }
+  const w = Math.min(Wf, Math.max(t.min[0], (b ? b.w : 0) + 2 * t.pad[0])), h = Math.min(Hf, Math.max(t.min[1], (b ? b.h : 0) + 2 * t.pad[1]));
+  X = Math.max(0, Math.min(Wf - w, cx - w / 2)); Y = Math.max(0, Math.min(Hf - h, cy - h / 2));
+  if (t.vis) { c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(r.vis.canvas, X * k, Y * k, w * k, h * k, 0, 0, c.width, c.height); }
+  else { k = Math.min(4, 1600 / w); c = await renderCrop(t.side, t.num, X, Y, w, h, k); }
+  const ctx = c.getContext('2d'), W = c.width, R = Math.max(12, W / 44), col = COL[t.f.status], x = (cx - X) * k, y = (cy - Y) * k;
+  const [lx, ly] = markAround(ctx, x, y, b ? b.w * k : R * 1.6, b ? b.h * k : R * 1.6, R, col, R / 3.2, W, 0);
+  ctx.beginPath(); ctx.arc(lx, ly, R, 0, 7); ctx.fillStyle = col; ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = `700 ${Math.round(R * 1.1)}px Archivo, Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(t.f.n), lx, ly + 1);
+  return { c, fx: cx / Wf, fy: cy / Hf };
+}
+async function prependDetail(v, r) {
+  const f = S.sel != null && r.findings.find(x => x.n === S.sel && shown(x)); if (!f) return;
+  const docs = DOCS_OF[f.kind] || [], val = d => docs[0] === d ? f.expected : docs[1] === d ? f.found : null;
+  const fsAll = r.findings.filter(x => shown(x) && x.status !== 'OK'), T = [];
+  if (r.rep && f.rep) {
+    const RM = repMarks(r, fsAll);
+    for (const b of f.rep.slice(0, 3)) T.push({ f, doc: 'reporte', label: repLabel(r, b.num), side: r.rep.side, num: b.num, box: b, pad: [36, 22], min: [210, 60], hi: () => tableShot(r.rep.side, FULLPAGE, b.num, RM.get(b.num) || [{ n: f.n, status: f.status, box: b }], S.sel, ZW) });
+  }
+  // carta vs carta: un recorte de cada carta, nítido desde su PDF (la superposición se ve en la hoja completa al ampliar)
+  if (r.vis && f.pos && r.right && S.docs.B) {
+    const numB = f.pageB || r.right.num, ptB = f.posB || f.pos;
+    T.push({ f, doc: 'carta A', label: 'Carta A · ' + imgLabel(r), side: 'A', num: r.img.num, pt: f.pos, pad: [80, 48], min: [160, 96],
+      hi: async () => { const h = document.createElement('canvas'); h.width = r.vis.canvas.width; h.height = r.vis.canvas.height; drawMarkers(h.getContext('2d'), r.vis.canvas, r.vis.sc, fsAll, S.sel); return h; } });
+    T.push({ f, doc: 'carta B', label: `Carta B · B pág. ${(getPage('B', numB) || {}).pnum || numB}`, side: 'B', num: numB, pt: ptB, pad: [80, 48], min: [160, 96],
+      hi: async () => { const o = await renderCanvas('B', numB, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height; drawMarkers(h.getContext('2d'), o.c, o.sc, [f], S.sel, () => ptB); return h; } });
+  } else if (r.img && f.pos) T.push({ f, doc: 'carta', label: 'Carta · ' + imgLabel(r), side: r.img.side, num: r.img.num, pt: f.pos, pad: [80, 48], min: [160, 96],
+    hi: async () => { if (r.vis) { const h = document.createElement('canvas'); h.width = r.vis.canvas.width; h.height = r.vis.canvas.height; drawMarkers(h.getContext('2d'), r.vis.canvas, r.vis.sc, fsAll, S.sel); return h; } const o = await renderCanvas(r.img.side, r.img.num, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height; drawMarkers(h.getContext('2d'), o.c, o.sc, fsAll, S.sel); return h; } });
+  if (f.at && f.at.side && S.docs[f.at.side]) { const g = { side: f.at.side, num: f.at.num }; T.push({ f, doc: 'carta', label: 'Hoja de texto · ' + sheetLabel(g), side: g.side, num: g.num, pt: f.at, pad: [100, 34], min: [200, 68],
+    hi: async () => { const o = await renderCanvas(g.side, g.num, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height; drawMarkers(h.getContext('2d'), o.c, o.sc, fsAll.filter(x => x.at && x.at.side === g.side && x.at.num === g.num), S.sel, atPos); return h; } }); }
+  if (r.tabs) for (const c of (f.cells || []).slice(0, 2)) {
+    const key = r.tabs.T ? 'T' : c.tab, tb = r.tabs[key]; if (!c.box || !tb || !S.docs[tb.side]) continue;
+    const marks = (tableMarks(r, key, fsAll).get(c.page)) || [{ n: f.n, status: f.status, box: c.box }];
+    T.push({ f, doc: r.tabs.T ? 'tabla' : 'tabla ' + key, label: tabLabel(tb.side, c.page), side: tb.side, num: c.page, box: c.box, pad: [90, 26], min: [220, 60], hi: () => tableShot(tb.side, FULLPAGE, c.page, marks, S.sel, ZW) });
+  }
+  const sec = document.createElement('section'); sec.className = 'det'; sec.style.setProperty('--dc', COL[f.status]); sec.setAttribute('aria-label', `Detalle del hallazgo ${f.n}`);
+  sec.innerHTML = `<div class="dh"><span class="num">${f.n}</span><div><b>${esc(f.ref)}</b><span>${esc(f.field)} · ${esc(ST[f.status])}</span></div><button type="button" class="dx" aria-label="Cerrar el detalle">✕</button></div><div class="dg"></div>`;
+  sec.querySelector('.dx').addEventListener('click', () => { S.sel = null; renderList(); renderView(); });
+  const grid = sec.querySelector('.dg');
+  for (const t of T) {
+    const o = await cropTile(r, t), fig = document.createElement('figure'); fig.className = 'dt';
+    const v1 = val(t.doc);
+    fig.innerHTML = `<p class="cap"><b>${esc(t.doc)}</b><span>${esc(t.label.replace(/^(Reporte|Carta|Tabla)( [A-Z])? · /, ''))}</span></p>`;
+    const box = document.createElement('div'); box.className = 'cv'; box.appendChild(o.c); fig.appendChild(box);
+    if (v1 != null && v1 !== '') { const q = document.createElement('p'); q.className = 'val'; q.textContent = String(v1); fig.appendChild(q); }
+    zoomable(box, `N° ${f.n} · ${t.label}`, t.hi);
+    o.c.addEventListener('click', () => openZoom(box, o.fx, o.fy));
+    grid.appendChild(fig);
+  }
+  const miss = [];
+  if (r.rep && !f.rep && docs.includes('reporte')) miss.push('no ubiqué el dato en el reporte');
+  if (r.img && !f.pos && !f.at && docs.some(d => /^carta/.test(d))) miss.push('no tiene posición en la carta');
+  if (r.tabs && !(f.cells || []).some(c => c.box) && docs.some(d => /^tabla/.test(d))) miss.push('no tiene celda en la tabla');
+  const n = document.createElement('p'); n.className = 'dn';
+  n.textContent = !T.length ? 'Este hallazgo no tiene un lugar en los archivos (es un control general de la hoja). Mirá la nota en la lista.' : `Tocá un recorte para verlo en la hoja completa.${miss.length ? ' Este hallazgo ' + miss.join('; ') + '.' : ''}`;
+  sec.appendChild(n);
+  v.prepend(sec);
+}
 /* ---- visor para ampliar una imagen de la vista (carta, tabla, hoja de texto) ----
    Cada imagen guarda cómo rehacerse en alta resolución (box._hi): el visor la dibuja de nuevo a ZW px de ancho, con los
    círculos, y abre centrado en el punto tocado. Rueda o pellizco acercan, arrastrar mueve, ‹ › recorren las imágenes de la vista. */
@@ -3564,7 +3779,8 @@ function pickFromImage(n) {
   const row = document.querySelector(`tr[data-n="${n}"]`); if (row) row.scrollIntoView({ block: 'nearest' });
 }
 async function openZoom(box, fx, fy, fit) {
-  Z.items = [...$('view').querySelectorAll('.cv')].filter(b => b._hi); Z.i = Math.max(0, Z.items.indexOf(box));
+  const det = box.closest('.det');
+  Z.items = [...(det || $('view')).querySelectorAll('.cv')].filter(b => b._hi && (det || !b.closest('.det'))); Z.i = Math.max(0, Z.items.indexOf(box));
   if (!Z.items.length) return;
   if ($('zoom').hidden) Z.back = document.activeElement;
   $('zoom').hidden = false; document.documentElement.style.overflow = 'hidden';
@@ -4275,6 +4491,16 @@ async function buildPdf() {
   doc.setTextColor(...INK);
 
   const GCOL = { dif: [192, 23, 90], rev: [140, 108, 0] };
+  // páginas del reporte de diseño con el dato de referencia de cada hallazgo encerrado (una hoja vertical por página)
+  const reportPdf = async (r, gfs, label, col) => {
+    for (const [num, marks] of repMarks(r, gfs)) {
+      const c = await tableShot(r.rep.side, FULLPAGE, num, marks, null, 1400);
+      newPage(false); y = head(`${label} · reporte: ${new Set(marks.map(m => m.n)).size}`, col, M + 2);
+      const cap2 = capOf(`${repLabel(r, num)}. Cada recuadro encierra el dato de referencia del hallazgo; los números corresponden a la columna N° de la tabla.`);
+      y = stack([{ c, label: null }], y, BOTTOM() - y - cap2.h - 4) + 3;
+      caption(cap2.l, y); y += cap2.h;
+    }
+  };
   for (const r of RS) {
     const land = !!r.tabs; // tabla vs tabla y carta vs tabla: hoja apaisada
     newPage(land); y = M + 2;
@@ -4295,6 +4521,7 @@ async function buildPdf() {
         caption(cap.l, y); y += cap.h - 2;
       }
       y = findingsBelow(listed, y, `Hallazgos: ${listed.length}`);
+      if (r.rep) await reportPdf(r, r.findings.filter(f => MARKED.includes(f.status)), 'Hallazgos', GCOL.dif);
       continue;
     }
     if (r.img) {
@@ -4341,6 +4568,7 @@ async function buildPdf() {
           }
           y = findingsBelow(gfs, y);
           await sheetsPdf();
+          await reportPdf(r, gfs, L.label, GCOL[L.key]);
           continue;
         }
         // carta sola (vertical): imagen y, debajo, su tabla si entra; si no, en la hoja siguiente
@@ -4352,6 +4580,7 @@ async function buildPdf() {
         if (below) table(gfs, y + cap.h - 1); else { newPage(false); table(gfs, M); }
         y = doc.lastAutoTable.finalY + 6;
         await sheetsPdf();
+        await reportPdf(r, gfs, L.label, GCOL[L.key]);
       }
     }
     if (!r.img) { if (listed.length) table(listed, y); else none(y); }

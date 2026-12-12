@@ -1466,7 +1466,7 @@
     for (const l of lines) {
       const hs = l.items.filter(it => /^\d{1,2}[a-z]?\.\s*[A-Za-z]/.test(it.s.trim()) && (!it.rgb || isWhite(it.rgb)));
       if (hs.length) {
-        cur = hs.map((h, k) => { const m = h.s.trim().match(/^(\d{1,2}[a-z]?)\.\s*(.*)$/); return { num: m[1], title: m[2].trim(), page: l.page, y: l.y, x0: k ? h.x : -1e9, x1: k + 1 < hs.length ? hs[k + 1].x : 1e9, lines: [] }; });
+        cur = hs.map((h, k) => { const m = h.s.trim().match(/^(\d{1,2}[a-z]?)\.\s*(.*)$/); return { num: m[1], title: m[2].trim(), page: l.page, y: l.y, head: h, x0: k ? h.x : -1e9, x1: k + 1 < hs.length ? hs[k + 1].x : 1e9, lines: [] }; });
         S.push(...cur);
         continue;
       }
@@ -2480,7 +2480,7 @@
     if (/^Variación magnética/.test(d)) return { keys: ['variation'] };
     if (r === 'Comunicaciones') return { keys: ['comm'] };
     if (r === 'MSA') return { keys: ['msa'] };
-    if (/^Espera\b/.test(r)) return { keys: ['holding'] };
+    if (/^Esperas?\b/.test(r)) return { keys: ['holding'] };
     if (d === 'Cota en la carta') return { keys: ['obst'] };
     if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
     if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
@@ -2495,6 +2495,81 @@
     if (r === 'Unidades') return { keys: ['units'] };
     if (r === 'Círculo 10 NM') return { keys: ['ring'] };
     return null;
+  }
+  /* ---------- Dónde está, en el reporte, el dato de referencia de cada hallazgo ----------
+     Para mostrar el reporte junto a la carta y la tabla: f.rep = [{ num, x, y, w, h }] (página del reporte y recuadro, en pt).
+     Se busca en la sección del reporte que corresponde al hallazgo (la misma que usa la checklist) el renglón con el fijo
+     y el valor; los tramos calculados desde coordenadas marcan el renglón de cada fijo. Si no aparece el valor, se marca el
+     título de la sección. Los hallazgos que no salen del reporte (carta vs tabla) se ubican solo si el renglón es inequívoco. */
+  const REP_SEC = { procId: ['procId'], adName: ['adName'], icao: ['icao'], adElev: ['adElev'], comm: ['comm'], rdhta: ['rdhta', 'variation'], variation: ['variation'], fixes: ['fixes'], thr: ['thr', 'der'], msa: ['msa'], obst: ['obst', 'obstCont'], holding: ['holding'], remarks: ['remarks'], legs: ['obstCont', 'segments', 'fixes'], notes: ['text'], missed: ['text'] };
+  const repToks = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().match(/[A-Z0-9]+/g) || [];
+  const repNums = s => (String(s || '').replace(/(\d),(\d)/g, '$1.$2').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  const itemBox = (it, page) => ({ num: page, x: it.x, y: it.y - it.h * 0.82, w: Math.max(it.len || 0, it.h), h: it.h * 1.05 });
+  function locateInReport(R, fs) {
+    if (!R || !R.lines) return fs;
+    const known = new Set(R.fixes.map(f => f.ident).concat(R.holdings ? R.holdings.map(h => h.fix).filter(Boolean) : []));
+    const L = R.lines.map(l => ({ l, its: l.items.map(it => ({ it, t: repToks(it.s), n: repNums(it.s) })) }));
+    const inSec = (secs) => { const set = new Set(secs.flatMap(s => s.lines)); return L.filter(x => set.has(x.l) || secs.some(s => s.lines.some(sl => sl.page === x.l.page && sl.y === x.l.y))); };
+    const secsOf = keys => keys.flatMap(k => k === 'segments' ? R.sections.filter(s => /^Segments/i.test(s.title)) : SEC[k] ? secAll(R, k) : []);
+    for (const f of fs) {
+      if (f.kind === 'Consistencia' || f.kind === 'Carta vs carta' || f.kind === 'Tabla vs tabla') continue;
+      const fromRep = /^Reporte/.test(f.kind || '');
+      const src = chkSource(f) || {};
+      let secs = src.num ? R.sections.filter(s => parseInt(s.num, 10) === src.num) : secsOf((src.keys || []).flatMap(k => REP_SEC[k] || []));
+      const head = `${f.ref || ''} ${f.field || ''}`, exp = String(f.expected || '').replace(/\((coord\.|calc\.)[^)]*\)/g, '');
+      let ids = [...new Set(repToks(head).filter(t => known.has(t)))];
+      if (!ids.length && fromRep) ids = [...new Set(repToks(exp).filter(t => known.has(t)))].slice(0, 4);
+      const isText = !!src.num || /^Texto|text/i.test(f.ref || '');
+      // valores del hallazgo: con decimales o de dos cifras o más (un «1» suelto coincide con cualquier cosa)
+      const valsRaw = isText ? [] : (exp.replace(/(\d),(\d)/g, '$1.$2').match(/\d+(?:\.\d+)?/g) || []).filter(t => t.length >= 2);
+      const vals = valsRaw.map(Number), dec = new Map(valsRaw.map(t => [Number(t), (t.split('.')[1] || '').length]));
+      // tramo «A → B»: el renglón que nombra A y B en ese orden (las cabeceras de tramo del reporte: «X - TF #4 (A - B)»)
+      const leg = (head.match(/([A-Z][A-Z0-9]{1,5})\s*→\s*([A-Z][A-Z0-9]{1,5})/) || []).slice(1);
+      const words = isText ? new Set(repToks(exp).filter(t => t.length >= 3)) : new Set(exp.length <= 60 ? repToks(exp).filter(t => /^[A-Z]{2,}\d*$/.test(t) && !/^(FT|NM|KT|MSL)$/.test(t) && !known.has(t)) : []);
+      // texto: las palabras entre «» que también están en el reporte («falta «X»», «Y» en vez de «X») señalan el renglón
+      const key = new Set(isText ? [...(String(f.found || '') + ' ' + String(f.note || '')).matchAll(/«([^»]+)»/g)].flatMap(m => repToks(m[1])).filter(t => words.has(t)) : []);
+      const hitIt = (x, id) => x.t.includes(id);
+      // un entero del hallazgo (cota, altitud redondeada) coincide con el decimal del reporte que redondea a él
+      const numEq = (n, v) => Math.abs(n - v) < 0.006 || (Number.isInteger(v) && !Number.isInteger(n) && (Math.round(n) === v || Math.ceil(n) === v)) || (dec.get(v) === 1 && Math.abs(n - v) <= 0.05 + 1e-9);
+      const valHit = x => vals.some(v => x.n.some(n => numEq(n, v))) || x.t.some(t => words.has(t));
+      const keyHit = x => x.t.some(t => key.has(t));
+      const score = ln => {
+        const idH = ids.filter(id => ln.its.some(x => hitIt(x, id))).length;
+        if (isText) { const tk = new Set(ln.its.flatMap(x => x.t)), vH = [...tk].filter(t => words.has(t)).length, kH = [...tk].filter(t => key.has(t)).length; return { idH, vH, s: vH + kH * 4 }; }
+        const vH = ln.its.filter(valHit).length, tk = leg.length ? ln.its.flatMap(x => x.t) : [];
+        const inOrder = leg.length && tk.some((t, i) => t === leg[0] && tk[i + 1] === leg[1]);
+        return { idH, vH, s: idH * 3 + Math.min(vH, 8) * 2 + (inOrder ? 5 : 0) };
+      };
+      const boxOf = (ln, pick) => { const its = ln.its.filter(pick); const use = its.length ? its : ln.its; const bs = use.map(x => itemBox(x.it, ln.l.page)); const x0 = Math.min(...bs.map(b => b.x)), y0 = Math.min(...bs.map(b => b.y)); return { num: ln.l.page, x: x0, y: y0, w: Math.max(...bs.map(b => b.x + b.w)) - x0, h: Math.max(...bs.map(b => b.y + b.h)) - y0 }; };
+      const pool = secs.length ? inSec(secs) : [];
+      const best = (cands, ok) => { let b = null; for (const ln of cands) { const sc = score(ln); if (ok(sc) && (!b || sc.s > b.sc.s)) b = { ln, sc }; } return b; };
+      let out = [];
+      const perFix = /coord\. del reporte/.test(String(f.expected || '')) || /^Coordenadas/.test(f.field || '');
+      if (!perFix) {
+        const need = isText ? sc => sc.vH >= Math.min(3, words.size) : sc => (ids.length ? sc.idH === ids.length : true) && (sc.vH > 0 || (ids.length && !vals.length && !words.size));
+        const b = best(pool, need) || (fromRep && ids.length && !pool.length ? best(L, sc => sc.idH === ids.length && sc.vH > 0) : null);
+        if (b) out = [boxOf(b.ln, isText ? (b.ln.its.some(keyHit) ? keyHit : () => true) : x => ids.some(id => hitIt(x, id)) || valHit(x))];
+        // el fijo y el valor en renglones distintos del mismo bloque (espera: «Notes: … RUMBO 224º / 044º» arriba del ident)
+        else if (ids.length === 1 && !isText) {
+          const I = pool.filter(ln => ln.its.some(x => hitIt(x, ids[0]))), V = pool.filter(ln => ln.its.some(valHit));
+          // el valor va en el renglón del fijo o arriba (las notas encabezan el bloque); abajo empieza el bloque siguiente
+          let pr = null; for (const i of I) for (const v of V) { const dy = i.l.y - v.l.y, d = Math.abs(dy); if (i.l.page === v.l.page && dy >= -15 && dy <= 100 && (!pr || d < pr.d)) pr = { i, v, d }; }
+          if (pr) out = [boxOf(pr.i, x => hitIt(x, ids[0])), boxOf(pr.v, valHit)];
+        }
+      }
+      if (!out.length && ids.length && (perFix || fromRep)) {
+        const fx = inSec(secsOf(['fixes']));
+        // un renglón por fijo (el del extremo de cada tramo), en la tabla de fijos del reporte
+        for (const id of ids.slice(-3)) {
+          const has = ln => ln.its.some(x => hitIt(x, id)), c = best(pool.some(has) && !perFix ? pool.filter(has) : (fx.length ? fx : pool).filter(has), () => true);
+          if (c) out.push(boxOf(c.ln, x => hitIt(x, id) || valHit(x)));
+        }
+      }
+      // sin el valor: el título de la sección (el dato es una imagen, o la sección lo dice con otras palabras)
+      if (!out.length && fromRep && secs.length && secs[0].head) out = [{ ...itemBox(secs[0].head, secs[0].page), sec: true }];
+      if (out.length) f.rep = out;
+    }
+    return fs;
   }
   /* Verificación independiente (VI, diseñador/verificador): solo el apartado 2 «Reporte y ARINC 424».
      El ítem 2.n sigue la sección n del reporte de diseño; se ubica primero por el texto del ítem. */
@@ -2553,7 +2628,7 @@
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

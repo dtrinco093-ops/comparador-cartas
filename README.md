@@ -74,7 +74,23 @@ La elección se guarda en ese navegador (`localStorage`, clave `cmp.theme`) y se
 - Se mueve arrastrando; en el celular, pellizco para acercar.
 - **‹ ›** (o las flechas del teclado) pasan a la carta, la tabla o la hoja siguiente. **Esc** o **✕** cierran y devuelven el foco a donde estaba.
 - Si tocaste un círculo numerado, ese hallazgo queda elegido en la lista y resaltado en la imagen ampliada.
-- En **Carta vs carta** la superposición se amplía tal como se calculó (no se vuelve a dibujar), así que acercar mucho la pixela.
+- En **Carta vs carta** la superposición se amplía tal como se calculó (no se vuelve a dibujar), así que acercar mucho la pixela. Para ver nítidas las dos cartas en un punto, usá el detalle del hallazgo.
+
+**Detalle de un hallazgo.** Tocá una fila de la lista y arriba de la vista aparece el detalle: un recorte ampliado de cada archivo en el lugar del dato, con su número.
+- **Reporte**: el renglón del reporte de diseño que tiene el valor de referencia (ver «El reporte en la vista» abajo).
+- **Carta** (o la hoja de texto): la zona del círculo.
+- **Tabla**: la celda.
+- En **Carta vs carta**, un recorte de la carta A y otro de la carta B, en el mismo lugar.
+- Debajo de cada recorte va el valor que tiene ese archivo (esperado o encontrado).
+
+Los recortes se dibujan directo del PDF a 4 px por punto, así que el texto se lee nítido. Tocar un recorte abre el visor en esa hoja completa, en ese punto; ahí **‹ ›** pasan solo entre los recortes del hallazgo. **✕** o volver a tocar la fila cierra el detalle. Si al hallazgo le falta un lugar (por ejemplo, el dato no aparece en el reporte), el detalle lo dice.
+
+**El reporte en la vista.** Cuando hay reporte de diseño (Reporte - carta - tabla), la vista muestra, después de la carta y la tabla, cada página del reporte que tiene datos de hallazgos, con el dato encerrado y el mismo número. Esas páginas también están en la barra «Ir a» y en el PDF del registro, a continuación de la carta y la tabla de cada capa. El motor (`locateInReport`) ubica el dato así:
+- Busca en la sección del reporte que corresponde al hallazgo, la misma que usa la checklist: fijos, umbrales, MSA, obstáculos, esperas, textos…
+- Dentro de la sección, elige el renglón con el fijo y el valor. Los decimales del reporte valen para el entero redondeado (369,72 ft → 370'). En un tramo «A → B» se prefiere el renglón que nombra A y B en ese orden.
+- Los cursos y distancias calculados desde coordenadas marcan el renglón de cada fijo. Las esperas se marcan en la sección Holding.
+- Si el valor no aparece (por ejemplo, el bloque de comunicaciones pegado como imagen), marca el título de la sección.
+- Los controles propios de la carta (escala, grilla, DEC MAG, unidades) no tienen dato en el reporte. Los de carta vs tabla se ubican solo si el renglón es inequívoco.
 
 La página web (`web/index.html`) hace lo mismo en el navegador, sin enviar los archivos a ningún servidor. Después de tocar `src/engine.js`, copiá el motor dentro de la página:
 

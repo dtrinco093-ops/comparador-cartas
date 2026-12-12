@@ -196,7 +196,20 @@ const shots = process.argv[2];
       const jump = await p.$$eval('#view .jump button', x => x.map(e => e.textContent));
       if (jump.length < 3 || !jump.some(j => /^Tabla C/.test(j))) throw new Error('falta la barra para saltar a carta, tabla y hoja de texto: ' + jump.join(' | '));
       await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click();
-      await p.waitForFunction(() => { const v = document.querySelector('#view'), h = [...v.querySelectorAll('.tabcap')].find(e => /^Tabla C/.test(e.textContent)); return h && v.scrollTop > 0 && Math.abs(h.offsetTop - v.scrollTop) < 120; }, null, { timeout: 15000 });
+      // tocar la fila abre arriba de la vista el detalle: recortes ampliados del reporte y de la tabla en el lugar del dato, nítidos
+      await p.waitForSelector('#view .det .dt canvas', { timeout: 30000 });
+      const det = await p.$$eval('#view .det .dt', x => x.map(e => ({ doc: e.querySelector('.cap b').textContent, w: e.querySelector('canvas').width, cw: e.querySelector('canvas').getBoundingClientRect().width })));
+      if (!det.some(d => d.doc === 'reporte') || !det.some(d => d.doc === 'tabla')) throw new Error('el detalle de una coordenada de la tabla tiene que mostrar el reporte y la tabla: ' + JSON.stringify(det));
+      if (det.some(d => d.w < 1.5 * d.cw)) throw new Error('los recortes del detalle no están dibujados en alta resolución: ' + JSON.stringify(det));
+      if (await p.evaluate(() => { const v = document.querySelector('#view'), d = v.querySelector('.det'); return d.getBoundingClientRect().top - v.getBoundingClientRect().top > 140; })) throw new Error('la vista no abrió en el detalle');
+      // el reporte también aparece en la vista, con su dato encerrado, y en la barra «Ir a»
+      if (!(await p.$$eval('#view .tabcap', x => x.some(e => /^Reporte A/.test(e.textContent))))) throw new Error('falta la página del reporte en la vista');
+      if (!(await p.$$eval('#view .jump button', x => x.some(e => /^Reporte/.test(e.textContent))))) throw new Error('falta el reporte en la barra «Ir a»');
+      // tocar un recorte abre el visor en esa hoja completa; ‹ › pasan solo entre los recortes del hallazgo
+      await p.locator('#view .det .dt canvas').first().click();
+      await p.waitForFunction(() => !document.querySelector('#zoom').hidden && document.querySelector('#zStage canvas') && /^N° \d+ · Reporte/.test(document.querySelector('#zTitle').textContent), null, { timeout: 30000 });
+      if (!/de 2$/.test((await p.textContent('#zTitle')).trim())) throw new Error('desde el detalle, el visor tiene que recorrer solo sus recortes: ' + await p.textContent('#zTitle'));
+      await p.keyboard.press('Escape');
       await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click(); // deseleccionar
       // tocar la carta abre el visor ampliado en alta resolución; + acerca, › pasa a la tabla, Esc cierra y devuelve el foco
       {
