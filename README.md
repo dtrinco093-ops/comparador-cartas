@@ -68,6 +68,14 @@ En la página web, cada casillero acepta varios PDF a la vez. Debajo de cada cas
 
 La elección se guarda en ese navegador (`localStorage`, clave `cmp.theme`) y se aplica antes de dibujar la página, sin parpadeo. Las cartas anotadas y los PDF y Word descargados quedan siempre sobre fondo blanco, como se publican.
 
+**Ampliar una imagen.** En los resultados, tocá la carta, la tabla o la hoja de texto (o el botón **Ampliar** que aparece arriba a la derecha) y se abre un visor a pantalla completa:
+- La imagen se vuelve a dibujar a 2600 px de ancho, no es la miniatura estirada. Abre acercada en el punto que tocaste.
+- **+**, **−** y la rueda del mouse acercan y alejan (hasta 8× el tamaño ajustado). **Ajustar** vuelve a ver la imagen entera. Doble clic alterna entre las dos cosas.
+- Se mueve arrastrando; en el celular, pellizco para acercar.
+- **‹ ›** (o las flechas del teclado) pasan a la carta, la tabla o la hoja siguiente. **Esc** o **✕** cierran y devuelven el foco a donde estaba.
+- Si tocaste un círculo numerado, ese hallazgo queda elegido en la lista y resaltado en la imagen ampliada.
+- En **Carta vs carta** la superposición se amplía tal como se calculó (no se vuelve a dibujar), así que acercar mucho la pixela.
+
 La página web (`web/index.html`) hace lo mismo en el navegador, sin enviar los archivos a ningún servidor. Después de tocar `src/engine.js`, copiá el motor dentro de la página:
 
 ```bash

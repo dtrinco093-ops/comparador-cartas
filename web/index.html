@@ -142,7 +142,23 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 @media(max-width:760px){.chkRow{grid-template-columns:30px minmax(0,1fr)}.chkRow .chkSt{grid-column:2}.chkRow .chkTxt,.chkRow textarea{grid-column:1/-1}}
 .view{position:sticky;top:12px;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px}
 .view .cv{position:relative;width:100%;overflow:hidden;border-radius:3px;background:#fff}
-.view canvas{display:block;width:100%;height:auto}
+.view canvas{display:block;width:100%;height:auto;cursor:zoom-in}
+.view .cv .zbtn{position:absolute;top:8px;right:8px;display:flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border:1px solid #c9d2da;border-radius:4px;background:rgba(255,255,255,.94);color:#111922;font:600 13px "IBM Plex Sans",sans-serif;cursor:pointer;opacity:0;transition:opacity .15s}
+.view .cv:hover .zbtn,.view .cv .zbtn:focus-visible{opacity:1}
+.zoom{position:fixed;inset:0;z-index:80;display:flex;flex-direction:column;background:#0a1016;color:#e4e9ee}
+.zoom[hidden]{display:none}
+.zoom .zbar{position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid #26333f;background:#0a1016}
+.zoom .zbar b{flex:1 1 200px;min-width:0;font:600 15px "IBM Plex Sans",sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.zoom .zbar button{min-width:44px;min-height:44px;padding:0 12px;border:1px solid #3a4a59;border-radius:4px;background:#16212c;color:#fff;font:600 16px "IBM Plex Sans",sans-serif;cursor:pointer}
+.zoom .zbar button:hover{background:#22313f}.zoom .zbar button:focus-visible{outline:3px solid #f2d000;outline-offset:1px}
+.zoom .zbar button[hidden]{display:none}
+.zoom #zPct{min-width:58px;text-align:center;font:500 13px "IBM Plex Mono",monospace}
+.zoom .zst{position:relative;flex:1;overflow:hidden;touch-action:none;cursor:grab}
+.zoom .zst.drag{cursor:grabbing}
+.zoom .zst canvas{position:absolute;left:0;top:0;transform-origin:0 0;background:#fff;box-shadow:0 0 0 1px #26333f,0 8px 30px rgba(0,0,0,.5)}
+.zoom .zst .zload{position:absolute;inset:0;display:grid;place-items:center;font:500 14px "IBM Plex Sans",sans-serif;color:#93a1ad}
+.zoom .zhint{margin:0;padding:6px 12px 10px;font:13px "IBM Plex Sans",sans-serif;color:#93a1ad}
+@media(max-width:600px){.zoom .zhint{display:none}.zoom .zbar{gap:4px;padding:6px 8px}.zoom .zbar b{flex-basis:100%;font-size:14px}.zoom .zbar button{min-width:40px;padding:0 8px}.zoom #zPct{min-width:44px;font-size:12px}}
 .view p{margin:8px 2px 0;font-size:13px;color:var(--mute)}
 .view p.tabcap{margin:14px 2px 6px;font-weight:600;color:var(--ink)}
 .view:has(.tabcap){max-height:calc(100vh - 24px);overflow:auto}
@@ -275,6 +291,11 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 </section>
 
 <footer class="band"><div class="wrap">Prototipo. Probado con cartas IAC, SID y STAR y sus tablas de codificación de la AIP Argentina (formato MicroStation, incluidas tablas apaisadas). Detección medida con errores inyectados: ver el repositorio. Las cartas escaneadas (imagen) no se pueden leer: necesitan PDF con texto.</div></footer>
+<div class="zoom" id="zoom" hidden role="dialog" aria-modal="true" aria-labelledby="zTitle">
+  <div class="zbar"><b id="zTitle"></b><button type="button" id="zPrev" aria-label="Imagen anterior">‹</button><button type="button" id="zNext" aria-label="Imagen siguiente">›</button><button type="button" id="zOut" aria-label="Alejar">−</button><span id="zPct" aria-live="polite"></span><button type="button" id="zIn" aria-label="Acercar">+</button><button type="button" id="zFit">Ajustar</button><button type="button" id="zClose" aria-label="Cerrar">✕</button></div>
+  <div class="zst" id="zStage"></div>
+  <p class="zhint">Rueda del mouse o pellizco para acercar · arrastrá para moverte · doble clic acerca · ‹ › cambian de imagen · Esc cierra</p>
+</div>
 <div class="toast" id="toast" role="status"></div>
 <dialog id="dlBox" aria-labelledby="dlTit">
   <h3 id="dlTit">No se pudo descargar</h3>
@@ -3295,9 +3316,9 @@ $('go').addEventListener('click', async () => {
 });
 
 /* ---- render de páginas ---- */
-async function renderCanvas(side, num, width) {
+async function renderCanvas(side, num, width, cache = true) {
   const key = `${side}:${num}:${width}`;
-  if (S.cache.has(key)) return S.cache.get(key);
+  if (cache && S.cache.has(key)) return S.cache.get(key);
   const pg = S.docs[side].data.pages[num - 1], page = await S.docs[side].pdfs[pg ? pg.src : 0].getPage(pg ? pg.pnum : num);
   // misma orientación con la que se leyó el texto (cartas horizontales guardadas «acostadas»)
   const rotation = pg && pg.turn ? ((page.rotate || 0) + pg.turn) % 360 : undefined;
@@ -3305,7 +3326,7 @@ async function renderCanvas(side, num, width) {
   const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
   const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
-  const out = { c, sc }; S.cache.set(key, out); return out;
+  const out = { c, sc }; if (cache) S.cache.set(key, out); return out;
 }
 
 /* ---- tablas con círculos: la página de la tabla recortada a su área, con un círculo numerado en cada celda con hallazgo ---- */
@@ -3320,8 +3341,8 @@ function tableMarks(r, key, fs) {
   }
   return out;
 }
-async function tableShot(side, t, num, marks, sel = null) {
-  const pg = getPage(side, num), o = await renderCanvas(side, num, 1600), sc = o.sc;
+async function tableShot(side, t, num, marks, sel = null, width = 1600) {
+  const pg = getPage(side, num), o = await renderCanvas(side, num, width, width === 1600), sc = o.sc;
   const a = (t.areas && t.areas[num]) || { x: 0, y: 0, w: pg.W, h: pg.H }, P = 12;
   // Franjas de la hoja a mostrar: el área de la tabla y, si hay marcas en el encabezado o el pie,
   // el renglón de cada una; las franjas separadas por más de 40 pt se muestran juntas con una línea punteada en el medio.
@@ -3364,7 +3385,7 @@ async function tableShots(r, fs, sel = null) {
   const out = [];
   if (r.tabs.T) {
     const tb = r.tabs.T, M = tableMarks(r, 'T', fs);
-    for (const num of tb.t.pages) if (M.has(num)) out.push({ c: await tableShot(tb.side, tb.t, num, M.get(num), sel), label: tabLabel(tb.side, num), num, ns: M.get(num).map(m => m.n) });
+    for (const num of tb.t.pages) if (M.has(num)) out.push({ c: await tableShot(tb.side, tb.t, num, M.get(num), sel), hi: () => tableShot(tb.side, tb.t, num, M.get(num), S.sel, ZW), label: tabLabel(tb.side, num), num, ns: M.get(num).map(m => m.n) });
     return [out];
   }
   const MA = tableMarks(r, 'A', fs), MB = tableMarks(r, 'B', fs), PA = r.tabs.A.t.pages, PB = r.tabs.B.t.pages, groups = [];
@@ -3372,9 +3393,9 @@ async function tableShots(r, fs, sel = null) {
     const a = PA[i], b = PB[i];
     if (!(MA.has(a) || MB.has(b))) continue;
     const g = [];
-    if (a != null) g.push({ c: await tableShot('A', r.tabs.A.t, a, MA.get(a) || [], sel), label: tabLabel('A', a), ns: (MA.get(a) || []).map(m => m.n) });
+    if (a != null) g.push({ c: await tableShot('A', r.tabs.A.t, a, MA.get(a) || [], sel), hi: () => tableShot('A', r.tabs.A.t, a, MA.get(a) || [], S.sel, ZW), label: tabLabel('A', a), ns: (MA.get(a) || []).map(m => m.n) });
     else g.push({ c: null, label: 'Tabla A: no tiene esta hoja' });
-    if (b != null) g.push({ c: await tableShot('B', r.tabs.B.t, b, MB.get(b) || [], sel), label: tabLabel('B', b), ns: (MB.get(b) || []).map(m => m.n) });
+    if (b != null) g.push({ c: await tableShot('B', r.tabs.B.t, b, MB.get(b) || [], sel), hi: () => tableShot('B', r.tabs.B.t, b, MB.get(b) || [], S.sel, ZW), label: tabLabel('B', b), ns: (MB.get(b) || []).map(m => m.n) });
     else g.push({ c: null, label: 'Tabla B: no tiene esta hoja' });
     groups.push(g);
   }
@@ -3438,10 +3459,16 @@ async function renderView() {
   const c = document.createElement('canvas'); c.width = base.width; c.height = base.height;
   drawMarkers(c.getContext('2d'), base, sc, r.findings.filter(f => shown(f) && f.status !== 'OK'), S.sel);
   v.innerHTML = ''; const box = document.createElement('div'); box.className = 'cv'; box.appendChild(c); v.appendChild(box);
+  // en el visor la carta se dibuja de nuevo más grande (la superposición de carta vs carta se amplía tal cual)
+  zoomable(box, r.vis ? 'Carta A · superposición con B' : 'Carta · ' + imgLabel(r), async () => {
+    if (r.vis) { const h = document.createElement('canvas'); h.width = c.width; h.height = c.height; h.getContext('2d').drawImage(c, 0, 0); return h; }
+    const o = await renderCanvas(r.img.side, r.img.num, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height;
+    drawMarkers(h.getContext('2d'), o.c, o.sc, r.findings.filter(f => shown(f) && f.status !== 'OK'), S.sel); return h;
+  });
   box.dataset.jump = r.vis ? 'Carta A' : 'Carta'; box.dataset.ns = r.findings.filter(f => shown(f) && f.status !== 'OK' && f.pos).map(f => f.n).join(' ');
   const p = document.createElement('p');
   if (r.vis) { p.innerHTML = `<span class="legend"><span><span class="dot" style="background:#d61462"></span> solo en A</span><span><span class="dot" style="background:#1460d6"></span> solo en B</span><span><span class="dot" style="background:#00a66e"></span> relleno o color distinto</span><span><span class="dot" style="background:#b9b9b9"></span> coincide</span></span>`; }
-  else p.textContent = `${imgLabel(r)}. Los números marcan los hallazgos de la lista; tocá una fila para resaltarla.`;
+  else p.textContent = `${imgLabel(r)}. Los números marcan los hallazgos de la lista; tocá una fila para resaltarla. Tocá la imagen para ampliarla.`;
   v.appendChild(p);
   // carta, reporte y tabla: la tabla va justo debajo de la carta (antes de la hoja de texto, que puede ser larga)
   if (r.tabs) await appendTables(v, r);
@@ -3450,7 +3477,9 @@ async function renderView() {
   c.addEventListener('click', e => {
     const rc = c.getBoundingClientRect(), x = (e.clientX - rc.left) * c.width / rc.width / sc, y = (e.clientY - rc.top) * c.height / rc.height / sc;
     let best = null; for (const f of r.findings) { if (!f.pos || !shown(f) || f.status === 'OK') continue; const d = Math.hypot(f.pos.x - x, f.pos.y - y); if (d < 25 && (!best || d < best.d)) best = { f, d }; }
-    if (best) { S.sel = best.f.n; renderList(); renderView(); const row = document.querySelector(`tr[data-n="${best.f.n}"]`); if (row) row.scrollIntoView({ block: 'nearest' }); }
+    // tocar un círculo lo selecciona (en la lista y, al cerrar el visor, en la vista); tocar la imagen la amplía
+    if (best) pickFromImage(best.f.n);
+    openZoom(box, (e.clientX - rc.left) / rc.width, (e.clientY - rc.top) / rc.height);
   });
 }
 // hojas de texto con hallazgos (en su propio PDF o junto a la carta): círculo y número, igual que en la carta
@@ -3491,10 +3520,15 @@ async function appendSheets(v, r) {
     drawMarkers(c.getContext('2d'), o.c, o.sc, g.fs, S.sel, atPos);
     const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = `Hoja de texto · ${sheetLabel(g)}`; h.dataset.jump = 'Hoja de texto'; h.dataset.ns = g.fs.map(f => f.n).join(' '); v.appendChild(h);
     const box = document.createElement('div'); box.className = 'cv sheet'; box.appendChild(c); v.appendChild(box);
+    zoomable(box, `Hoja de texto · ${sheetLabel(g)}`, async () => {
+      const o2 = await renderCanvas(g.side, g.num, ZW, false), h = document.createElement('canvas'); h.width = o2.c.width; h.height = o2.c.height;
+      drawMarkers(h.getContext('2d'), o2.c, o2.sc, g.fs, S.sel, atPos); return h;
+    });
     c.addEventListener('click', e => {
       const rc = c.getBoundingClientRect(), x = (e.clientX - rc.left) * c.width / rc.width / o.sc, y = (e.clientY - rc.top) * c.height / rc.height / o.sc;
       let best = null; for (const f of g.fs) { const d = Math.hypot(f.at.x - x, f.at.y - y); if (d < 25 && (!best || d < best.d)) best = { f, d }; }
-      if (best) { S.sel = best.f.n; renderList(); renderView(); const row = document.querySelector(`tr[data-n="${best.f.n}"]`); if (row) row.scrollIntoView({ block: 'nearest' }); }
+      if (best) pickFromImage(best.f.n);
+      openZoom(box, (e.clientX - rc.left) / rc.width, (e.clientY - rc.top) / rc.height);
     });
   }
 }
@@ -3505,9 +3539,109 @@ async function appendTables(v, r) {
   if (!groups.some(g => g.length)) { const p = document.createElement('p'); p.textContent = r.mode === 'tt' ? 'Ninguna celda de las tablas tiene hallazgos con los filtros actuales.' : 'La tabla no tiene celdas marcadas con los filtros actuales.'; v.appendChild(p); return; }
   for (const g of groups) for (const it of g) {
     const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = it.label; if (it.c) { h.dataset.jump = it.label; h.dataset.ns = (it.ns || []).join(' '); } v.appendChild(h);
-    if (it.c) { const box = document.createElement('div'); box.className = 'cv'; box.appendChild(it.c); v.appendChild(box); }
+    if (it.c) {
+      const box = document.createElement('div'); box.className = 'cv'; box.appendChild(it.c); v.appendChild(box);
+      if (it.hi) { zoomable(box, it.label, it.hi); it.c.addEventListener('click', e => { const rc = it.c.getBoundingClientRect(); openZoom(box, (e.clientX - rc.left) / rc.width, (e.clientY - rc.top) / rc.height); }); }
+    }
   }
-  const p = document.createElement('p'); p.textContent = 'Cada círculo encierra la celda del hallazgo con el mismo número de la lista.'; v.appendChild(p);
+  const p = document.createElement('p'); p.textContent = 'Cada círculo encierra la celda del hallazgo con el mismo número de la lista. Tocá la tabla para ampliarla.'; v.appendChild(p);
+}
+/* ---- visor para ampliar una imagen de la vista (carta, tabla, hoja de texto) ----
+   Cada imagen guarda cómo rehacerse en alta resolución (box._hi): el visor la dibuja de nuevo a ZW px de ancho, con los
+   círculos, y abre centrado en el punto tocado. Rueda o pellizco acercan, arrastrar mueve, ‹ › recorren las imágenes de la vista. */
+const ZW = 2600;
+const Z = { items: [], i: 0, s: 1, fit: 1, x: 0, y: 0, c: null, ptrs: new Map(), back: null, dirty: false, tok: 0 };
+function zoomable(box, label, hi) {
+  box._hi = hi; box._label = label;
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'zbtn'; b.setAttribute('aria-label', 'Ampliar: ' + label);
+  b.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12Zm0-2a8 8 0 0 1 6.3 12.9l5.4 5.4-1.4 1.4-5.4-5.4A8 8 0 1 1 10 2Zm-1 4h2v3h3v2h-3v3H9v-3H6V9h3V6Z" fill="currentColor"/></svg>Ampliar';
+  b.addEventListener('click', e => { e.stopPropagation(); openZoom(box, 0.5, 0.5, true); });
+  box.appendChild(b);
+}
+// un círculo tocado en la imagen queda elegido en la lista; la vista se redibuja al cerrar el visor
+function pickFromImage(n) {
+  S.sel = n; Z.dirty = true; renderList();
+  const row = document.querySelector(`tr[data-n="${n}"]`); if (row) row.scrollIntoView({ block: 'nearest' });
+}
+async function openZoom(box, fx, fy, fit) {
+  Z.items = [...$('view').querySelectorAll('.cv')].filter(b => b._hi); Z.i = Math.max(0, Z.items.indexOf(box));
+  if (!Z.items.length) return;
+  if ($('zoom').hidden) Z.back = document.activeElement;
+  $('zoom').hidden = false; document.documentElement.style.overflow = 'hidden';
+  $('zClose').focus();
+  await zoomShow(fx, fy, fit);
+}
+async function zoomShow(fx = 0.5, fy = 0.5, fit = false) {
+  const box = Z.items[Z.i], st = $('zStage'), tok = ++Z.tok; if (!box) return;
+  $('zTitle').textContent = box._label + (Z.items.length > 1 ? `  ·  ${Z.i + 1} de ${Z.items.length}` : '');
+  $('zPrev').hidden = $('zNext').hidden = Z.items.length < 2;
+  const thumb = box.querySelector('canvas').getBoundingClientRect().width;
+  st.innerHTML = '<div class="zload">Preparando la imagen…</div>'; Z.c = null;
+  let c; try { c = await box._hi(); } catch (err) { console.error(err); st.innerHTML = '<div class="zload">No se pudo ampliar la imagen.</div>'; return; }
+  if (tok !== Z.tok || $('zoom').hidden) return; // se cerró o se pidió otra imagen mientras se dibujaba
+  st.innerHTML = ''; st.appendChild(c); Z.c = c;
+  const W = st.clientWidth, H = st.clientHeight; Z.fit = Math.min(W / c.width, H / c.height);
+  // abre al doble y medio del tamaño que tenía en la vista (o ajustada, desde el botón «Ampliar» o al cambiar de imagen)
+  Z.s = fit ? Z.fit : Math.min(zMax(), Math.max(Z.fit * 1.5, thumb * 2.5 / c.width));
+  Z.x = W / 2 - fx * c.width * Z.s; Z.y = H / 2 - fy * c.height * Z.s; zApply();
+}
+const zMax = () => Math.max(Z.fit * 2, 2.5);
+function zApply() {
+  const c = Z.c, st = $('zStage'); if (!c) return;
+  const W = st.clientWidth, H = st.clientHeight, w = c.width * Z.s, h = c.height * Z.s;
+  Z.x = w <= W ? (W - w) / 2 : Math.min(0, Math.max(W - w, Z.x));
+  Z.y = h <= H ? (H - h) / 2 : Math.min(0, Math.max(H - h, Z.y));
+  c.style.transform = `translate(${Z.x}px,${Z.y}px) scale(${Z.s})`;
+  $('zPct').textContent = Math.round(Z.s / Z.fit * 100) + ' %';
+}
+function zoomAt(f, cx, cy) {
+  if (!Z.c) return;
+  const st = $('zStage'); if (cx == null) { cx = st.clientWidth / 2; cy = st.clientHeight / 2; }
+  const ns = Math.min(zMax(), Math.max(Z.fit, Z.s * f));
+  Z.x = cx - (cx - Z.x) * ns / Z.s; Z.y = cy - (cy - Z.y) * ns / Z.s; Z.s = ns; zApply();
+}
+function closeZoom() {
+  if ($('zoom').hidden) return;
+  Z.tok++; $('zoom').hidden = true; $('zStage').innerHTML = ''; Z.c = null; Z.ptrs.clear(); document.documentElement.style.overflow = '';
+  if (Z.dirty) { Z.dirty = false; renderView(); }
+  if (Z.back && document.contains(Z.back)) Z.back.focus();
+}
+const zGo = d => { Z.i = (Z.i + d + Z.items.length) % Z.items.length; zoomShow(0.5, 0.5, true); };
+$('zClose').addEventListener('click', closeZoom);
+$('zIn').addEventListener('click', () => zoomAt(1.5));
+$('zOut').addEventListener('click', () => zoomAt(1 / 1.5));
+$('zFit').addEventListener('click', () => { Z.s = Z.fit; zApply(); });
+$('zPrev').addEventListener('click', () => zGo(-1));
+$('zNext').addEventListener('click', () => zGo(1));
+{
+  const st = $('zStage'), pt = e => { const r = st.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  let pinch = null;
+  st.addEventListener('wheel', e => { e.preventDefault(); const p = pt(e); zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0018)), p.x, p.y); }, { passive: false });
+  st.addEventListener('pointerdown', e => { st.setPointerCapture(e.pointerId); Z.ptrs.set(e.pointerId, pt(e)); st.classList.add('drag'); pinch = null; });
+  st.addEventListener('pointermove', e => {
+    if (!Z.ptrs.has(e.pointerId)) return;
+    const prev = Z.ptrs.get(e.pointerId), p = pt(e); Z.ptrs.set(e.pointerId, p);
+    if (Z.ptrs.size === 1) { Z.x += p.x - prev.x; Z.y += p.y - prev.y; zApply(); return; }
+    const [a, b] = [...Z.ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (pinch) { Z.x += m.x - pinch.m.x; Z.y += m.y - pinch.m.y; zoomAt(d / pinch.d, m.x, m.y); }
+    pinch = { d, m };
+  });
+  const up = e => { Z.ptrs.delete(e.pointerId); pinch = null; if (!Z.ptrs.size) st.classList.remove('drag'); };
+  st.addEventListener('pointerup', up); st.addEventListener('pointercancel', up);
+  st.addEventListener('dblclick', e => { const p = pt(e); if (Z.s > Z.fit * 1.6) { Z.s = Z.fit; zApply(); } else zoomAt(2.5, p.x, p.y); });
+  document.addEventListener('keydown', e => {
+    if ($('zoom').hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeZoom(); }
+    else if (e.key === '+' || e.key === '=') zoomAt(1.5);
+    else if (e.key === '-' || e.key === '_') zoomAt(1 / 1.5);
+    else if (e.key === '0') { Z.s = Z.fit; zApply(); }
+    else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && Z.items.length > 1 && !e.target.closest('.zst')) zGo(e.key === 'ArrowLeft' ? -1 : 1);
+    else if (e.key === 'Tab') { // el foco no sale del visor
+      const bs = [...$('zoom').querySelectorAll('button:not([hidden])')], i = bs.indexOf(document.activeElement);
+      e.preventDefault(); bs[(i + (e.shiftKey ? -1 : 1) + bs.length) % bs.length].focus();
+    }
+  });
+  addEventListener('resize', () => { if ($('zoom').hidden || !Z.c) return; const W = st.clientWidth, H = st.clientHeight, f0 = Z.fit; Z.fit = Math.min(W / Z.c.width, H / Z.c.height); Z.s = Math.max(Z.fit, Z.s * Z.fit / f0); zApply(); });
 }
 const COL = { DIFERENCIA: '#c0175a', 'NO ENCONTRADO': '#c2410c', REVISAR: '#a88400', ESPERADO: '#2f5d9a', OK: '#5f6f7c' };
 function drawMarkers(ctx, base, sc, fs, sel, posOf) {

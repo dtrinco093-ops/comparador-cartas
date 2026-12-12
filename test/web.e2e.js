@@ -198,6 +198,22 @@ const shots = process.argv[2];
       await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click();
       await p.waitForFunction(() => { const v = document.querySelector('#view'), h = [...v.querySelectorAll('.tabcap')].find(e => /^Tabla C/.test(e.textContent)); return h && v.scrollTop > 0 && Math.abs(h.offsetTop - v.scrollTop) < 120; }, null, { timeout: 15000 });
       await p.locator('#list tr.f', { hasText: 'Coordenadas (tabla)' }).first().click(); // deseleccionar
+      // tocar la carta abre el visor ampliado en alta resolución; + acerca, › pasa a la tabla, Esc cierra y devuelve el foco
+      {
+        const thumb = await p.$eval('#view .cv canvas', c => c.getBoundingClientRect().width);
+        await p.locator('#view .cv canvas').first().click({ position: { x: thumb / 2, y: 150 } });
+        await p.waitForFunction(() => !document.querySelector('#zoom').hidden && document.querySelector('#zStage canvas'), null, { timeout: 30000 });
+        const z = await p.evaluate(() => ({ w: document.querySelector('#zStage canvas').width, t: document.querySelector('#zTitle').textContent, pct: parseInt(document.querySelector('#zPct').textContent), f: document.activeElement.id }));
+        if (z.w < 2 * thumb || !/^Carta/.test(z.t) || z.f !== 'zClose') throw new Error('el visor no abrió la carta ampliada: ' + JSON.stringify(z));
+        await p.click('#zIn'); if (parseInt(await p.textContent('#zPct')) <= z.pct) throw new Error('el botón + no acercó');
+        await p.click('#zFit'); if ((await p.textContent('#zPct')) !== '100 %') throw new Error('Ajustar no volvió al 100 %');
+        await p.click('#zNext'); await p.waitForFunction(() => /^Tabla C/.test(document.querySelector('#zTitle').textContent) && document.querySelector('#zStage canvas'), null, { timeout: 30000 });
+        await p.keyboard.press('Escape'); if (!(await p.isHidden('#zoom'))) throw new Error('Esc no cerró el visor');
+        // el botón «Ampliar» (teclado) abre la tabla
+        await p.evaluate(() => [...document.querySelectorAll('#view .cv')].find(b => /Tabla C/.test(b._label || ''))?.querySelector('.zbtn').click());
+        await p.waitForFunction(() => !document.querySelector('#zoom').hidden && /^Tabla C/.test(document.querySelector('#zTitle').textContent));
+        await p.click('#zClose'); if (!(await p.isHidden('#zoom'))) throw new Error('✕ no cerró el visor');
+      }
       // filtro «Qué hay que corregir en»: Tabla deja solo lo de la tabla (lista y vista); Carta, solo lo de la carta
       if (await p.isHidden('#whoBar')) throw new Error('falta el filtro Todo / Carta / Tabla con los tres archivos');
       const nAll = await p.$$eval('#list tr.f', x => x.length);
