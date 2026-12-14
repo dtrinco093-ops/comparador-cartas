@@ -214,7 +214,7 @@ La hoja de texto de la carta (descripción, falla de comunicaciones) tiene el r�
 | Minimum Sector Altitude | Círculo MSA | Radio, referencia (ARP o ident.) y altitud de cada sector |
 | NAVAID, Fix and Waypoint | Rótulos de fijos | Que esté el fijo. La altitud mínima: si está **en azul** tiene que estar debajo del fijo; si no está en azul solo se compara cuando la carta muestra una. Coordenadas y frecuencia cuando la carta las tiene (redondeo: 5 o más hacia arriba) |
 | Holding | Espera | MHA, velocidad máxima, alejamiento (NM o MIN), WD y los dos rumbos |
-| Controlling Obstacles | Cotas | Cada obstáculo que no es DTM tiene que tener su cota en la carta, en su posición, redondeada (0,5 o más hacia arriba) |
+| Controlling Obstacles | Cotas | Cada obstáculo que no es DTM tiene que tener su cota en la carta, en su posición. Redondeo: 0,5 o más hacia arriba (93,50 → 94', como en la SID RNP RWY 31). El obstáculo más alto de la carta (Highest Point / Chart Highest Obst.) va siempre hacia arriba (802,17 → 803') |
 | Controlling Obstacles (altitud mínima) | **Altitud del tramo** | Para cada tramo, la mayor "Minimum Altitude" de sus obstáculos. Los tramos salen de "Controlling Obstacles (Cont.)" (p.ej. `LANDA - TF #2 (LANDA - DF423)`). Si la cantidad de filas coincide con la de tramos se asignan en orden; si no, por cercanía respetando el orden. En los tramos HM se controla contra la MHA de la espera |
 | Remarks (Highest Point, cambios, fecha de diseño) | Cota máxima, margen | Igual |
 | Textos (STAR/SID text, notas, frustrada) | Notas de la carta y página de texto | Se cubre el texto sin espacios ni signos con los textos de la carta: no importa dónde corta la línea. Una diferencia se muestra palabra por palabra (p.ej. «CURSE» en vez de «COURSE») |
@@ -262,7 +262,7 @@ Resultado con la NDB RWY 31: 78 controles. Las diferencias reales son 4:
 
 - La tabla Holding del reporte da MHA 5000 ft para EVLES. La carta, el mínimo del fijo y el texto de la frustrada dicen 3000.
 - 28. Segments da para UVLIN → BE006 el mismo curso que para POTNI → BE006 (315,18º). Las coordenadas dan unos 221º, y en la carta ese tramo es un arco DME 35.5.
-- La cota del obstáculo 164 (802,17 ft) figura en la carta como 803'. La carta redondea de forma normal: el obstáculo de 433,07 ft figura como 433'.
+- La cota del obstáculo 164 (802,17 ft) figura en la carta como 803'. En este reporte el más alto es el 4641 (872,80 ft → 873'), así que el 164 lleva el redondeo común: 802'. En las otras cartas de SABE el 164 sí es el más alto, y ahí 803' es correcto.
 - En el texto de la frustrada, la carta dice «CON» donde el reporte dice «EN».
 
 Resultado con las BE13 (SID D20, STAR B20, IAC ILS Z RWY 13 CAT II C00): ninguna diferencia. Quedan para revisar a ojo el bloque de comunicaciones (imagen en el reporte), las cotas 715' (SID), 278' (IAC), 171' y 172' (STAR), que no están en la carta, y el procedimiento de falla de comunicaciones de la STAR, que va en la página siguiente.

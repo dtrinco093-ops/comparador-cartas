@@ -2561,7 +2561,9 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       // el mismo obstáculo en varios tramos (final y frustrada): una sola vez
       const key = ob.coord.txt, k2 = ob.obst ? 'o:' + String(ob.obst).replace(/\s+/g, '') + ':' + ob.elev : null;
       if (seen.has(key) || (k2 && seen.has(k2))) continue; seen.add(key); if (k2) seen.add(k2);
-      const exp = roundUp5(ob.elev), p = T(ob.coord);
+      // el obstáculo más alto de la carta se redondea siempre hacia arriba (802,17 → 803'); el resto, 0,5 o más hacia arriba
+      const top = R.highest && R.highest.elev != null && Math.abs(ob.elev - R.highest.elev) < 0.015;
+      const exp = top ? (R.highest.label != null ? R.highest.label : Math.ceil(ob.elev)) : roundUp5(ob.elev), p = T(ob.coord), rule = top ? 'obstáculo más alto de la carta: siempre hacia arriba' : 'redondeo: 0,5 o más hacia arriba' + (R.highest && R.highest.label != null ? ` (no es el más alto de la carta, que es ${R.highest.label}')` : '');
       if (G && !inPage(p)) continue;
       const labs = runs.filter(r => /^\d{2,5}'$/.test(r.t));
       // las cotas cercanas que son de otro obstáculo del reporte (561' junto al 278') no son una cota «equivocada» de este
@@ -2575,7 +2577,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: r.s + ` (a ${(Math.hypot(r.x - p.x, r.y - p.y) / (G.ptPerNM || 1)).toFixed(1)} NM de la posición del reporte)`, status: 'REVISAR', note: note + ' · el valor coincide; verificar la ubicación de la cota', pos: on(r) });
       }
       // DIFERENCIA solo si la cota cercana parece la misma con otro valor (redondeo, dígito); si es muy distinta es otra cota
-      else if (at.length && Math.abs(+at[0].t.replace("'", '') - exp) <= Math.max(20, exp * 0.1)) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: at[0].s, status: 'DIFERENCIA', note: note + ' · redondeo: 0,5 o más hacia arriba', pos: on(at[0]) });
+      else if (at.length && Math.abs(+at[0].t.replace("'", '') - exp) <= Math.max(20, exp * 0.1)) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: at[0].s, status: 'DIFERENCIA', note: note + ' · ' + rule, pos: on(at[0]) });
       else if (at.length) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: '—', status: 'REVISAR', note: note + ` · no hay cota ${exp}' en esa posición; cerca hay ${at.map(r => r.s).join(', ')}, que no corresponde${at.length > 1 ? 'n' : ''} a este obstáculo`, pos: on(at[0]) });
       else {
         // sin georreferencia: una cota a 1 ft que no es de otro obstáculo del reporte puede ser esta con otro redondeo (802,17 → 803')

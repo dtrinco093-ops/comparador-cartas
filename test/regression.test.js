@@ -899,6 +899,13 @@ test('NDB RWY 31 (SABE): esperas con datos dentro del óvalo, fijos rotulados po
   // obstáculo 164 una sola vez (está en dos segmentos) y 802,17 ft → 802' (433,07 → 433' muestra que la carta redondea normal)
   assert.strictEqual(F.filter(f => f.ref === "Obstáculo 802'").length, 1);
   assert.strictEqual(st("Obstáculo 433'", 'Cota en la carta'), 'OK');
+  // el más alto de la carta (aquí 4641, 872,80 ft → 873') va siempre hacia arriba; si 164 fuera el más alto, 803' sería correcto
+  assert.match(F.find(f => f.ref === "Obstáculo 802'").note, /no es el más alto de la carta, que es 873'/);
+  const R2 = { ...R, highest: { ...R.highest, elev: 802.17, label: null } };
+  const F2 = E.compareReportChart(R2, { pages: [chart], tables: [] }, { ...E.DEFAULTS });
+  const o164 = F2.find(f => f.ref === "Obstáculo 803'");
+  assert.strictEqual(o164 && o164.status, 'OK');
+  assert.ok(!F2.some(f => f.ref === "Obstáculo 802'"));
   // todo lo que no es OK, cerrado
   assert.deepStrictEqual(notOk(F).sort(), [
     'DIFERENCIA Reporte vs carta | 15. Missed Approach Instruction | Texto',
