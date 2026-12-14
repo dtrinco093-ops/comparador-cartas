@@ -925,3 +925,25 @@ test('NDB RWY 31 (SABE): esperas con datos dentro del óvalo, fijos rotulados po
   const sinUbicar = F.filter(f => !f.rep && !/^(Escala|Grilla|DEC MAG|Unidades|Círculo 10 NM|Georreferencia)$/.test(f.ref));
   assert.deepStrictEqual(sinUbicar.map(f => `${f.ref} | ${f.field}`), []);
 });
+
+test('ILS X RWY 13 (SABE): tramos del umbral sin rótulo y perfil (distancia al umbral y curso)', { skip: !['be13x-iac-reporte.pdf', 'be13x-iac-carta.pdf', 'be13x-iac-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const fs_ = await trio('be13x-iac-reporte.pdf', 'be13x-iac-carta.pdf', 'be13x-iac-tabla.pdf');
+  // solo quedan el bloque de comunicaciones (imagen) y el obstáculo 410,1 ft, que esta carta no muestra
+  assert.deepStrictEqual(notOk(fs_).sort(), [
+    "REVISAR Reporte vs carta | Obstáculo 410' | Cota en la carta",
+    'REVISAR Reporte vs carta | Comunicaciones | Bloque de comunicaciones'].sort());
+  const ok = (ref, field) => assert.strictEqual((fs_.find(f => f.kind === 'Carta vs tabla' && f.ref === ref && f.field === field) || {}).status, 'OK', ref + ' ' + field);
+  // RW13 no tiene rótulo: se ubica con la grilla y las coordenadas de la tabla, y sus tramos toman los rótulos de la planta
+  for (const ref of ['PAKEG → RW13', 'RW13 → BE813', 'BE813 → BE814']) { ok(ref, 'Curso magnético'); ok(ref, 'Distancia (NM)'); }
+  // perfil: fila «TO THR 13 (NM)» y cursos dibujados
+  ok('LOLOD → RW13 (perfil)', 'Distancia al umbral (perfil)'); ok('PAKEG → RW13 (perfil)', 'Distancia al umbral (perfil)');
+  ok('LOLOD → PAKEG (perfil)', 'Curso en el perfil'); ok('PAKEG → RW13 (perfil)', 'Curso en el perfil');
+  // un valor del perfil cambiado se detecta
+  const D = await readPdf(S('be13x-iac-carta.pdf')), chart = D.pages.find(p => p.kind === 'chart'), t = [...(await readPdf(S('be13x-iac-tabla.pdf'))).tables.values()][0];
+  const row = chart.runs.find(r => /^TOTHR13/.test(r.t)), cell = chart.runs.find(r => r.t === '5.1' && Math.abs(r.y - row.y) < 2.5);
+  const crs = chart.runs.filter(r => r.t === '134º' && r.y > 400 && r.y < row.y).sort((a, b) => b.x - a.x)[0];
+  const pg2 = { ...chart, runs: chart.runs.map(r => r === cell ? { ...r, s: '5.2', t: '5.2' } : r === crs ? { ...r, s: '135º', t: '135º' } : r) };
+  const F2 = E.compareChartTable(pg2, t, E.DEFAULTS);
+  assert.strictEqual(F2.find(f => f.ref === 'PAKEG → RW13 (perfil)' && f.field === 'Distancia al umbral (perfil)').status, 'DIFERENCIA');
+  assert.strictEqual(F2.find(f => f.ref === 'PAKEG → RW13 (perfil)' && f.field === 'Curso en el perfil').status, 'DIFERENCIA');
+});

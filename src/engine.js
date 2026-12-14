@@ -621,14 +621,27 @@
     const L = chartLabels(pg, new Set([...tableFixes].filter(f => /^[A-Z]{3}$/.test(f))));
     const occ = fx => L.fixes.filter(f => f.t === fx);
     const base0 = { proc: t.proc, kind: 'Carta vs tabla', page: pg.num, side: 'C' }, base = base0;
+    // Umbral sin rótulo de fijo (RW13 en las cartas ILS): se ubica con la georreferencia de la carta (grilla o fijos rotulados)
+    // y las coordenadas de la tabla, para que los tramos que llegan o salen de él tomen sus rótulos de curso y distancia
+    const thrPos = new Map();
+    const unl = [...tableFixes].filter(fx => /^RW\d/.test(fx) && !occ(fx).length);
+    if (unl.length) {
+      const tf = [...new Map(t.rows.filter(r => r.fix && r.coord).map(r => [r.fix, { ident: r.fix, coord: parseCoord(r.coord) }])).values()].filter(f => f.coord);
+      const G = tf.length >= 3 ? georef(pg, tf) : null;
+      if (G) for (const fx of unl) {
+        const f = tf.find(x => x.ident === fx); if (!f) continue;
+        const q = G(f.coord); if (q.x > 0 && q.y > 0 && q.x < pg.W && q.y < pg.H) thrPos.set(fx, { t: fx, s: fx, x: q.x, y: q.y, ang: 0, synth: true });
+      }
+    }
+    const occT = fx => { const o = occ(fx); return o.length ? o : thrPos.has(fx) ? [thrPos.get(fx)] : []; };
     // 1) Fijos de la tabla en la carta
     for (const fx of tableFixes) {
       const o = occ(fx);
       const anyText = pg.runs.some(r => r.t.includes(fx));
       const isRw = /^RW\d/.test(fx);
-      out.push(F({ ...base, _row: t.rows.find(x => x.fix === fx), _col: 'fix', ref: fx, field: 'Fijo', expected: fx, found: o.length ? `${o.length} rótulo(s)` : (anyText ? 'solo en notas/textos' : '—'),
-        status: o.length ? 'OK' : (anyText || isRw ? 'REVISAR' : 'NO ENCONTRADO'),
-        note: o.length ? '' : isRw ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales)' : (anyText ? 'El identificador aparece en un texto pero no como rótulo de fijo' : 'El fijo de la tabla no figura en la carta'), pos: o[0] || null }));
+      out.push(F({ ...base, _row: t.rows.find(x => x.fix === fx), _col: 'fix', ref: fx, field: 'Fijo', expected: fx, found: o.length ? `${o.length} rótulo(s)` : thrPos.has(fx) ? 'umbral ubicado por coordenadas' : (anyText ? 'solo en notas/textos' : '—'),
+        status: o.length || thrPos.has(fx) ? 'OK' : (anyText || isRw ? 'REVISAR' : 'NO ENCONTRADO'),
+        note: o.length ? '' : thrPos.has(fx) ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales): se ubica con la grilla de la carta y las coordenadas de la tabla para controlar sus tramos' : isRw ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales)' : (anyText ? 'El identificador aparece en un texto pero no como rótulo de fijo' : 'El fijo de la tabla no figura en la carta'), pos: o[0] || null }));
     }
     // 2) Fijos de la carta que no están en la tabla
     const seen = new Set();
@@ -646,12 +659,17 @@
         const p = seg[i - 1], r = seg[i];
         const ref = r.pt === 'HM' ? `Espera ${r.fix}` : `${p.fix} → ${r.fix}`;
         const hold = /^H[MAF]$/.test(r.pt);
-        const A = occ(p.fix), B = occ(r.fix);
+        const A = occT(p.fix), B = occT(r.fix);
         const combos = [];
         if (hold) for (const b of B) combos.push([b, b]);
         else for (const a of A) for (const b of B) combos.push([a, b]);
+        // un rótulo girado tiene que ir paralelo al tramo (dirección entre los rótulos o, con coordenadas, la del rumbo verdadero)
+        const ca = p.coord && r.coord && parseCoord(p.coord), cb = ca && parseCoord(r.coord);
+        const azAng = ca && cb ? 90 - inverse(ca.lat, ca.lon, cb.lat, cb.lon).az1 : null;
+        const parallel = (lab, c) => { if (Math.abs(lab.ang || 0) < 3) return true; const angs = [Math.atan2(-(c[1].y - c[0].y), c[1].x - c[0].x) / DEG].concat(azAng != null ? [azAng] : []); return angs.some(a => { const d = Math.abs(((lab.ang - a) % 180 + 180) % 180); return Math.min(d, 180 - d) <= 20; }); };
         const near = (lab, c) => {
           if (hold) { const d = Math.hypot(lab.x - c[0].x, lab.y - c[0].y); return d < opt.holdRadius ? d : null; }
+          if (!parallel(lab, c)) return null;
           const s = segDist(lab.x, lab.y, c[0].x, c[0].y, c[1].x, c[1].y);
           // una radioayuda de 3 letras suele estar dentro de un recuadro "fuera de escala": el rótulo no está sobre la línea
           // sino a un costado, así que el tramo que llega a ella se busca con un corredor 1.5× más ancho
@@ -725,6 +743,47 @@
           note: elsewhere ? 'El valor existe en la carta pero no junto a este tramo' : 'No hay rótulo con este valor junto al tramo', pos: elsewhere || (combos[0] && combos[0][1]) }));
       }
     });
+    // 3b) Perfil de la IAC: fila «TO THR 13 (NM)» debajo de cada fijo = distancia por la trayectoria hasta el umbral,
+    // y los cursos dibujados en el perfil = curso del tramo en el que caen (entre los fijos rotulados del perfil)
+    const thrRow = pg.runs.find(x => /^TOTHR(\d{2}[LRC]?)/.test(x.t));
+    const rwSeg = thrRow && segments(t.rows).find(sg => sg.some(r => r.fix === 'RW' + thrRow.t.match(/^TOTHR(\d{2}[LRC]?)/)[1]));
+    if (rwSeg) {
+      const rw = 'RW' + thrRow.t.match(/^TOTHR(\d{2}[LRC]?)/)[1], ri = rwSeg.findIndex(r => r.fix === rw);
+      const rowVals = pg.runs.filter(x => Math.abs(x.y - thrRow.y) < 2.5 && x.x > thrRow.x && /^\d{1,2}\.\d$/.test(x.t));
+      const coordOf = fx => { const r = t.rows.find(q => q.fix === fx && q.coord); return r ? parseCoord(r.coord) : null; };
+      const profFix = [];
+      for (let i = 0; i < ri; i++) {
+        const fx = rwSeg[i].fix; if (!fx || profFix.some(q => q.fx === fx)) continue;
+        // rótulo del fijo en el perfil: encima de la fila, a menos de 120 pt, con un valor de la fila debajo
+        const lab = occ(fx).filter(l => thrRow.y - l.y > 15 && thrRow.y - l.y < 120 && rowVals.some(v => Math.abs(v.x - l.x) < 12)).sort((a, b) => b.y - a.y)[0];
+        if (!lab) continue;
+        const cell = rowVals.filter(v => Math.abs(v.x - lab.x) < 12).sort((a, b) => Math.abs(a.x - lab.x) - Math.abs(b.x - lab.x))[0];
+        let sum = 0, geo = 0, okGeo = true;
+        for (let j = i + 1; j <= ri; j++) {
+          sum += +rwSeg[j].dist || 0;
+          const a = coordOf(rwSeg[j - 1].fix), b = coordOf(rwSeg[j].fix);
+          if (a && b) geo += inverse(a.lat, a.lon, b.lat, b.lon).nm; else okGeo = false;
+        }
+        const exps = [sum.toFixed(1)].concat(okGeo ? [(Math.floor(geo * 10 + 0.5 + 1e-9) / 10).toFixed(1)] : []);
+        profFix.push({ fx, lab, i });
+        out.push(F({ ...base, _row: rwSeg[i], _col: 'dist', ref: `${fx} → ${rw} (perfil)`, seq: rwSeg[i].seq, field: 'Distancia al umbral (perfil)', expected: [...new Set(exps)].join(' o ') + ' NM', found: cell.t + ' NM', status: exps.includes((+cell.t).toFixed(1)) ? 'OK' : 'DIFERENCIA',
+          note: `Fila «${thrRow.s.trim()}» debajo de ${fx}: suma de los tramos de la tabla hasta el umbral (${sum.toFixed(1)} NM)` + (okGeo ? `; por coordenadas ${geo.toFixed(2)} NM` : ''), pos: cell }));
+      }
+      // cursos del perfil: rótulos «134º» entre la línea de los fijos y la fila de distancias
+      if (profFix.length) {
+        profFix.sort((a, b) => a.lab.x - b.lab.x);
+        const top = Math.min(...profFix.map(q => q.lab.y));
+        for (const c of L.crs.filter(x => x.y > top && x.y < thrRow.y)) {
+          // tramo en el que cae: desde el último fijo del perfil a su izquierda hasta el siguiente (o el umbral)
+          const k = profFix.filter(q => q.lab.x <= c.x).pop(); if (!k) continue;
+          const nxt = profFix.find(q => q.lab.x > c.x), to = nxt ? nxt.i : ri;
+          const legs = rwSeg.slice(k.i + 1, to + 1).filter(r => r.crsM && /^\d{3}/.test(r.crsM));
+          if (!legs.length) continue;
+          const want = [...new Set(legs.map(r => r.crsM.slice(0, 3)))], ref = `${k.fx} → ${nxt ? nxt.fx : rw} (perfil)`;
+          out.push(F({ ...base, _row: legs[0], _col: 'crsM', ref, seq: legs[0].seq, field: 'Curso en el perfil', expected: want.join(' / ') + 'º', found: c.s.trim(), status: want.includes(c.v) ? 'OK' : 'DIFERENCIA', note: 'Rótulo de curso dibujado en el perfil, entre los fijos del tramo', pos: c }));
+        }
+      }
+    }
     // 4) Altitudes junto a los fijos
     const doneAlt = new Set();
     const txtAll = pg.runs.map(r => r.t).join(' ');

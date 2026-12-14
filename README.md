@@ -327,7 +327,7 @@ En **Reporte - carta - tabla** con reporte y tabla y sin carta: A = reporte de d
 
 La vista y el PDF muestran la tabla con un círculo numerado en cada celda con hallazgo, una hoja por página. La **verificación independiente** se completa igual que con la carta. La checklist cartográfica también se ofrece, pero sin carta los ítems de cartografía quedan para el revisor.
 
-Lo que el reporte no trae no se controla contra él: curso magnético (el reporte de SID/STAR no lo publica), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF, la SID RNP RWY 31 de SABE (4 transiciones con tramo CA inicial) y el ILS Z RWY 13 CAT II de SABE (frustrada y espera).
+Lo que el reporte no trae no se controla contra él: curso magnético (el reporte de SID/STAR no lo publica), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF, la SID RNP RWY 31 de SABE (4 transiciones con tramo CA inicial), el ILS Z RWY 13 CAT II y el ILS X RWY 13 de SABE (frustrada y espera).
 
 ## Márgenes
 
@@ -432,6 +432,11 @@ npm run compare -- A.pdf B.pdf --sin-esperados
 - **Tramo sin fijo (CA).** La fila con «N/A» en Fix Ident no es un fijo: su altitud se da por buena si figura en la carta (no hay rótulo de fijo al que arrimarse).
 - **Par curso/distancia corrido.** Si el rótulo del tramo quedó más lejos que el corredor (tramo corto o rótulo desplazado, como 044º / 5.0 de BE813 → BE814 en el ILS Z RWY 13), se acepta el par de rótulos con los dos valores de la tabla, mismo giro y uno junto al otro, hasta el doble del corredor.
 - **Nombres de países en curva.** «REPÚBLICA ARGENTINA» o «REP. ORIENTAL DEL URUGUAY» escritos sobre el límite salen letra por letra con otro ángulo; un pedazo de 5 letras («BLICA», «NTINA») no se toma como fijo. Tampoco «AIRES» (de BUENOS AIRES), ni «FAP» y «MAPT», que son la función del punto y no un identificador.
+- **Rótulos girados.** Un rótulo inclinado cuenta para un tramo solo si va paralelo a él (20º de tolerancia). La dirección se toma de los rótulos de los fijos o, con coordenadas en la tabla, del rumbo verdadero. Así el «5.0» girado de BE813 → BE814 no se toma para RW13 → BE813, que pasa al lado.
+- **Umbral sin rótulo (RW13 en las ILS).** El umbral no se rotula como fijo. Se ubica con la georreferencia de la carta (grilla o fijos rotulados) y las coordenadas de la tabla. Así los tramos PAKEG → RW13 y RW13 → BE813 toman sus rótulos de la planta. Antes salían «sin vincular».
+- **Perfil de la IAC.**
+  - Debajo de cada fijo del perfil, la fila «TO THR 13 (NM)» se compara con la distancia por la trayectoria hasta el umbral: la suma de los tramos de la tabla (LOLOD: 4.1 + 5.1 = 9.2) o, si no coincide, la suma geodésica con las coordenadas. Los valores sin fijo encima (ACL, DA) no se controlan.
+  - Cada rótulo de curso dibujado en el perfil se compara con el curso del tramo en el que cae, entre los fijos del perfil.
 - **Variación M−T.** No se controla que la diferencia entre el curso magnético y el verdadero sea la misma en todos los tramos: la variación depende del fijo y de la fecha de cálculo, y puede cambiar entre tramos sin que sea un error.
 
 ## Tolerancias por defecto
