@@ -24,7 +24,6 @@ h1,h2,h3{font-family:Archivo,"IBM Plex Sans",sans-serif;line-height:1.05;margin:
 .band{padding:clamp(22px,3.4vw,48px) max(5vw,16px)}
 .wrap{max-width:1240px;margin:0 auto}
 .top{background:var(--aip);color:#fff}
-.top .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;align-items:end}
 .top h1{font-size:clamp(30px,4vw,46px);font-weight:800;letter-spacing:-.01em}
 .top p{margin:10px 0 0;max-width:56ch;color:#dbe7f4}
 .theme{display:inline-flex;align-items:center;gap:8px;margin-top:16px;font-size:13px;color:#dbe7f4}
@@ -34,9 +33,6 @@ h1,h2,h3{font-family:Archivo,"IBM Plex Sans",sans-serif;line-height:1.05;margin:
 .theme button:hover{background:rgb(255 255 255/.14)}
 .theme button[aria-pressed=true]{background:#fff;color:#123a63;font-weight:600}
 .theme button:focus-visible{outline:2px solid var(--sup);outline-offset:-2px}
-.prof{width:100%;height:120px;display:block}
-.prof text{font:600 16px "IBM Plex Sans",sans-serif;fill:#fff}
-.prof .sm{font:500 12px "IBM Plex Mono",monospace;fill:#cfe0f2}
 .setup{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
 #dlBox{max-width:min(560px,calc(100vw - 32px));border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);padding:20px}
 #dlBox::backdrop{background:rgb(0 0 0/.45)}
@@ -200,7 +196,7 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 @keyframes r{to{transform:rotate(1turn)}}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 footer{color:var(--mute);font-size:13px}
-@media(max-width:900px){.setup,.split,.top .wrap{grid-template-columns:minmax(0,1fr)}.view{position:static}}
+@media(max-width:900px){.setup,.split{grid-template-columns:minmax(0,1fr)}.view{position:static}}
 @media(max-width:600px){.drops,.drops.three{grid-template-columns:minmax(0,1fr)}.sum{grid-template-columns:repeat(2,minmax(0,1fr))}.sum button:nth-child(2){border-right:0}.pair{grid-template-columns:auto minmax(0,1fr)}.pair select{grid-column:1/-1}
 table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 10px;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
 </style>
@@ -216,7 +212,6 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         <div><button type="button" data-theme-set="auto">Auto</button><button type="button" data-theme-set="light">Claro</button><button type="button" data-theme-set="dark">Oscuro</button></div>
       </div>
     </div>
-    <svg class="prof" id="prof" viewBox="0 0 560 120" role="img" aria-label="Avance: tipo de carta, archivos, comparación y registro"></svg>
   </div>
 </header>
 
@@ -3128,19 +3123,6 @@ const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('o
 
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
-/* ---- perfil de pasos ---- */
-function drawProf() {
-  const done = [true, !!(S.docs.A || S.docs.B), S.results.length > 0, S.results.length > 0];
-  const xs = [30, 190, 350, 520], ys = [26, 50, 74, 96], lab = ['Tipo', 'Archivos', 'Comparar', 'Registro'];
-  let s = `<path d="M${xs[0]} ${ys[0]} L${xs[3]} ${ys[3]}" stroke="#ffffff" stroke-width="2.5" fill="none"/><line x1="10" y1="108" x2="550" y2="108" stroke="#9fc1e6" stroke-width="1"/>`;
-  xs.forEach((x, i) => {
-    const y = ys[i];
-    s += `<path d="M${x - 9} ${y + 8} L${x} ${y - 8} L${x + 9} ${y + 8} Z" fill="${done[i] ? '#f2d000' : 'none'}" stroke="#fff" stroke-width="2"/>`;
-    s += i === 3 ? `<text x="${x + 6}" y="${y - 16}" text-anchor="end">${i + 1} ${lab[i]}</text>` : `<text x="${x + 14}" y="${y - 6}">${i + 1} ${lab[i]}</text>`;
-  });
-  $('prof').innerHTML = s;
-}
-
 /* ---- selección de tipo y modo ---- */
 function renderSeg() {
   $('types').innerHTML = TYPES.map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${S.type === k}">${l}</button>`).join('');
@@ -3154,10 +3136,9 @@ function renderSeg() {
   $('labA').textContent = LA[S.mode]; $('labB').textContent = LB[S.mode];
   // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte - carta - tabla» (quedan 2 × 2)
   $('slotT').hidden = $('slotC').hidden = S.mode !== 'rc';
-  drawProf();
 }
 $('types').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.type = b.dataset.t; if (S.type === 'wac') S.mode = 'cc'; reread(); });
-$('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.mode = b.dataset.m; renderSeg(); distribute(); buildPairs(); drawProf(); });
+$('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.mode = b.dataset.m; renderSeg(); distribute(); buildPairs(); });
 
 /* ---- carga de archivos ---- */
 /* Un casillero puede tener varios PDF (p.ej. carta + página de texto + tabla): se juntan sus páginas.
@@ -3269,7 +3250,7 @@ async function loadFile(side, files) {
     if (moved.length) toast(moved.map(f => `${f.name} (${ROLE_NAME[f.role]}) → casillero ${SLOT_NAME[slotOf(f)]}`).join(' · '));
   }
   $('busy').classList.remove('on');
-  buildPairs(); drawProf();
+  buildPairs();
 }
 async function reread() {
   renderSeg();
@@ -3282,11 +3263,11 @@ function clearFile(side) {
   const had = S.docs[side]; if (!had) return;
   S.files = S.files.filter(f => !had.files.includes(f));
   distribute();
-  buildPairs(); drawProf();
+  buildPairs();
   toast(`${had.pdfs.length > 1 ? 'Archivos eliminados' : 'Archivo eliminado'} del casillero ${side}: ${had.name}. Podés cargar otro.`);
   $('file' + side).focus();
 }
-document.addEventListener('click', e => { if (!e.target.closest('#parkedDel')) return; S.files = S.files.filter(f => slotOf(f)); distribute(); buildPairs(); drawProf(); });
+document.addEventListener('click', e => { if (!e.target.closest('#parkedDel')) return; S.files = S.files.filter(f => slotOf(f)); distribute(); buildPairs(); });
 for (const side of ['A', 'B', 'C', 'T']) {
   const inp = $('file' + side), drop = $('drop' + side);
   $('del' + side).addEventListener('click', () => clearFile(side));
@@ -3546,7 +3527,7 @@ $('go').addEventListener('click', async () => {
   } catch (err) { console.error(err); toast('Error al comparar: ' + (err && err.message || err)); }
   $('busy').classList.remove('on');
   S.results = R; S.cur = 0; S.sel = null; S.when = new Date(); S.who = 'all';
-  $('res').classList.add('show'); renderResults(); renderRules(); drawProf();
+  $('res').classList.add('show'); renderResults(); renderRules();
   $('res').scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 });
 
@@ -4736,7 +4717,7 @@ async function buildPdf() {
   return doc.output('blob');
 }
 
-renderSeg(); drawProf();
+renderSeg();
 }
 </script>
 <script>
