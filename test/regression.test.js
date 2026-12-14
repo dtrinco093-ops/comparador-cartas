@@ -870,3 +870,51 @@ test('reporte: cada hallazgo se ubica en el renglón del reporte que tiene su da
   const sinUbicar = F.filter(f => /^Reporte/.test(f.kind) && !f.rep && !/^(Escala|Grilla|DEC MAG|Unidades|Círculo 10 NM|Georreferencia)$/.test(f.ref));
   assert.deepStrictEqual(sinUbicar.map(f => `${f.ref} | ${f.field}`), []);
 });
+
+test('NDB RWY 31 (SABE): esperas con datos dentro del óvalo, fijos rotulados por DME, NDB de una letra y 28. Segments contra coordenadas', { skip: !['be31-iac-reporte.pdf', 'be31-iac-carta.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const R = [...(await readPdf(S('be31-iac-reporte.pdf'))).reports.values()][0], D = await readPdf(S('be31-iac-carta.pdf'));
+  const chart = D.pages.find(p => p.kind === 'chart' && !p.textSheet);
+  const F = E.compareReportChart(R, { pages: [chart], tables: [] }, { ...E.DEFAULTS });
+  const st = (ref, field) => (F.find(f => f.ref === ref && f.field === field) || {}).status;
+  // esperas: la MHA, la velocidad, el tiempo y los rumbos están dentro del óvalo, no junto al rótulo del fijo
+  for (const h of ['UVLIN', 'POTNI']) for (const fld of F.filter(f => f.ref === 'Espera ' + h).map(f => f.field)) assert.strictEqual(st('Espera ' + h, fld), 'OK', h + ' ' + fld);
+  assert.ok(F.filter(f => f.ref === 'Espera UVLIN').length >= 3);
+  // la MHA de EVLES en la tabla de esperas del reporte (5000) no es la de la carta (3000): diferencia real del reporte
+  assert.strictEqual(st('Espera EVLES', 'Altitud mínima (MHA)'), 'DIFERENCIA');
+  // fijos sin nombre en la carta: rotulados «Dxx.x FDO»; la altitud del FAF y la MDA del MAPt en el perfil
+  assert.ok(!F.some(f => /^BE0\d\d$/.test(f.ref) && f.status === 'NO ENCONTRADO'));
+  for (const id of ['BE004', 'BE005', 'BE006', 'BE056']) assert.strictEqual(st(id, 'Fijo en la carta'), 'OK', id);
+  assert.strictEqual(st('BE001', 'Fijo en la carta'), 'REVISAR'); // D11.1 en la carta, 11.0485 NM en el reporte
+  // NDB «N»: ident de una letra, coordenadas, frecuencia en kHz y rótulo del círculo de 10 NM
+  assert.strictEqual(st('N', 'Coordenadas en la carta'), 'OK');
+  assert.strictEqual(F.find(f => f.ref === 'N' && f.field === 'Frecuencia').found, '375 kHz');
+  assert.strictEqual(st('Círculo 10 NM', 'Rótulo del círculo de 10 NM'), 'OK');
+  assert.strictEqual(st('Grilla', 'Grilla LAT/LONG'), 'OK');
+  // 28. Segments: UVLIN → BE006 copia el curso de POTNI (315,18º) y POTNI → BE006 no coincide con sus coordenadas (313,8º, como la carta)
+  assert.strictEqual(st('Tramo UVLIN→BE006', 'Curso del tramo (reporte)'), 'DIFERENCIA');
+  assert.strictEqual(st('Tramo POTNI→BE006', 'Curso del tramo (reporte)'), 'REVISAR');
+  assert.ok(!F.some(f => f.ref === 'Tramo UVLIN→BE006' && f.field === 'Curso magnético del tramo')); // el 314º inclinado es de otro tramo
+  assert.match(F.find(f => f.ref === 'Tramo POTNI→BE006' && f.field === 'Curso magnético del tramo').note, /la carta coincide con el rumbo calculado/);
+  assert.ok(!F.some(f => f.ref.startsWith('Tramo BE') && f.status !== 'OK'));
+  // obstáculo 164 una sola vez (está en dos segmentos) y 802,17 ft → 802' (433,07 → 433' muestra que la carta redondea normal)
+  assert.strictEqual(F.filter(f => f.ref === "Obstáculo 802'").length, 1);
+  assert.strictEqual(st("Obstáculo 433'", 'Cota en la carta'), 'OK');
+  // todo lo que no es OK, cerrado
+  assert.deepStrictEqual(notOk(F).sort(), [
+    'DIFERENCIA Reporte vs carta | 15. Missed Approach Instruction | Texto',
+    "DIFERENCIA Reporte vs carta | Obstáculo 802' | Cota en la carta",
+    'DIFERENCIA Reporte vs carta | Espera EVLES | Altitud mínima (MHA)',
+    'DIFERENCIA Reporte vs carta | Tramo UVLIN→BE006 | Curso del tramo (reporte)',
+    "REVISAR Reporte vs carta | Obstáculo 515' | Cota en la carta",
+    "REVISAR Reporte vs carta | Obstáculo 597' | Cota en la carta",
+    "REVISAR Reporte vs carta | Obstáculo 90' | Cota en la carta",
+    'REVISAR Reporte vs carta | BE001 | Fijo en la carta',
+    'REVISAR Reporte vs carta | Comunicaciones | Bloque de comunicaciones',
+    'REVISAR Reporte vs carta | EVLES | Altitud mínima del fijo',
+    'REVISAR Reporte vs carta | Tramo POTNI→BE006 | Curso del tramo (reporte)',
+    'REVISAR Reporte vs carta | Tramo POTNI→BE006 | Curso magnético del tramo'].sort());
+  // y cada hallazgo del reporte se ubica en su renglón
+  E.locateInReport(R, F);
+  const sinUbicar = F.filter(f => !f.rep && !/^(Escala|Grilla|DEC MAG|Unidades|Círculo 10 NM|Georreferencia)$/.test(f.ref));
+  assert.deepStrictEqual(sinUbicar.map(f => `${f.ref} | ${f.field}`), []);
+});

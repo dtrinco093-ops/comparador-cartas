@@ -248,6 +248,23 @@ Otros criterios, ajustados con las cartas BE13 (SABE) reales:
 - Una cota cercana con un valor muy distinto (803' junto a la posición de 278') es otra cota: sale Revisar, no Diferencia. Si la cota cercana es de otro obstáculo del reporte, se ignora.
 - En las SID no se controla la altitud máxima por tramo (los obstáculos de salida no dan una altitud a publicar en el tramo).
 
+Criterios agregados con la NDB RWY 31 de SABE:
+
+- **Esperas:** el óvalo se ubica por el par de rumbos de la espera (los dos rótulos a menos de 75 pt, el par más cercano al fijo). La MHA, la velocidad y el tiempo se buscan dentro del óvalo, no junto al nombre del fijo, que puede estar lejos (UVLIN tiene su espera debajo del bloque de nombre y coordenadas).
+- **Fijos sin nombre en la carta** (BE001, BE004…): se aceptan rotulados por su distancia DME («D16.2 FDO»). La distancia sale del tipo del fijo en el reporte («NDB N304.0209º DME FDO 11.0485NM») o se calcula con las coordenadas del fijo y de la radioayuda DME. Coincide redondeada a 0,1 NM: OK. Si difiere en 0,1, como BE001 (11,0485 NM y la carta dice D11.1), el resultado es Revisar. La altitud del FAF y la MDA del MAPt se buscan también en el perfil. Esos rótulos DME sirven además para la georreferencia.
+- **Radioayuda de una letra** (NDB «N»): se lee del reporte y se controlan su posición, sus coordenadas, su frecuencia en kHz («N 375») y el rótulo «10 NM N» del círculo.
+- **28. Segments contra las coordenadas del propio reporte:** si el curso publicado de un tramo recto difiere en más de 1º del rumbo entre las coordenadas de sus fijos, sale Revisar; si difiere en más de 5º, sale Diferencia. Es un control interno del reporte. El ruido normal en las muestras es de 0,3º como máximo. Si la carta coincide con el rumbo calculado y no con el publicado, el curso del tramo sale como Revisar con esa aclaración.
+- **Rótulos inclinados de un tramo:** tienen que estar paralelos a ese tramo, con 20º de tolerancia. Así el «314º» de BE006 → BE056 no se toma como curso de UVLIN → BE006, que pasa cerca.
+- **Obstáculos repetidos:** un obstáculo que figura en dos segmentos (164, Final y Missed Approach) se controla una sola vez.
+- **Grilla:** un fijo cuyo rótulo está hasta 65 pt encima del símbolo, con el bloque de coordenadas en el medio, cuenta como ubicado.
+
+Resultado con la NDB RWY 31: 78 controles. Las diferencias reales son 4:
+
+- La tabla Holding del reporte da MHA 5000 ft para EVLES. La carta, el mínimo del fijo y el texto de la frustrada dicen 3000.
+- 28. Segments da para UVLIN → BE006 el mismo curso que para POTNI → BE006 (315,18º). Las coordenadas dan unos 221º, y en la carta ese tramo es un arco DME 35.5.
+- La cota del obstáculo 164 (802,17 ft) figura en la carta como 803'. La carta redondea de forma normal: el obstáculo de 433,07 ft figura como 433'.
+- En el texto de la frustrada, la carta dice «CON» donde el reporte dice «EN».
+
 Resultado con las BE13 (SID D20, STAR B20, IAC ILS Z RWY 13 CAT II C00): ninguna diferencia. Quedan para revisar a ojo el bloque de comunicaciones (imagen en el reporte), las cotas 715' (SID), 278' (IAC), 171' y 172' (STAR), que no están en la carta, y el procedimiento de falla de comunicaciones de la STAR, que va en la página siguiente.
 
 Resultado con el ejemplo SADF (STAR RNP RWY 05, reporte + carta + página de texto + tabla): 99 coincidencias y estos hallazgos, todos verificados a mano:

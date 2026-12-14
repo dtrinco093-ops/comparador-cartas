@@ -1558,7 +1558,7 @@
     R.fixes = [];
     for (const r of gridRows(sec1(R, 'fixes'), [['cat', /^(NAVAID\s*\/?|NAVAID \/ Fix \/ WPT)$/i], ['type', /^Type$/i], ['ident', /^Ident$/i], ['freq', /^Frequency/i], ['alt', /^Minimum/i], ['coord', /^Latitude/i]], 'coord', /[NS]\s*\d/)) {
       const ident = (r.ident || '').replace(/\s+/g, '').toUpperCase();
-      if (!/^[A-Z0-9]{2,6}$/.test(ident)) continue;
+      if (!/^[A-Z0-9]{2,6}$/.test(ident) && !(/NAVAID/i.test(r.cat || '') && /^[A-Z]$/.test(ident))) continue; // NDB de una letra (p. ej. «N»)
       const c = parseCoordR(r.coord);
       const f = { cat: r.cat, type: r.type, ident, freq: r.freq, alt: parseAlt(r.alt), altTxt: r.alt, altBlue: !!r.blue.alt, coord: c, page: r.page };
       const prev = R.fixes.find(x => x.ident === ident);
@@ -1905,7 +1905,19 @@
     // texto encontrado en otra página (hoja de texto): su posición en esa página, para marcarla con círculo y número
     const off = r => (r && r.pg && r.pg !== pg ? { x: r.x, y: r.y, side: r.pg.side || null, num: r.pg.num, label: pgName(r.pg) } : null);
     const add = f => out.push(F({ ...base, ...f }));
-    const G = georef(pg, R.fixes);
+    // Procedimientos convencionales (NDB, VOR): un fijo sin nombre en la carta va rotulado por su distancia DME («D16.2 FDO»).
+    // La distancia sale del reporte («DME FDO 16.8080NM») o, si no la trae, de las coordenadas del fijo y de la radioayuda.
+    const dmeNav = R.fixes.filter(x => /NAVAID/i.test(x.cat || '') && /DME/i.test(x.type || '') && x.coord && x.ident);
+    const dmeLabs = runs.map(r => ({ r, m: r.t.match(/^\(?D(\d{1,3}(?:\.\d)?)([A-Z]{2,4})\)?$/) })).filter(x => x.m && dmeNav.some(n => n.ident === x.m[2]));
+    const dmeOf = f => {
+      const m = (f.type || '').match(/DME\s*([A-Z]{2,4})\s*(\d+(?:[.,]\d+)?)\s*NM/i);
+      if (m) return [{ nav: m[1].toUpperCase(), nm: num(m[2]), src: 'reporte' }];
+      return f.coord ? dmeNav.map(n => ({ nav: n.ident, nm: inverse(n.coord.lat, n.coord.lon, f.coord.lat, f.coord.lon).nm, src: 'coordenadas' })) : [];
+    };
+    const dmeMatch = f => { for (const d of dmeOf(f)) { const want = Math.round(d.nm * 10) / 10; const hits = dmeLabs.filter(x => x.m[2] === d.nav && Math.abs(+x.m[1] - d.nm) <= 0.1 + 1e-9); if (hits.length) { const exact = hits.filter(x => +x.m[1] === want); return { d, want, labs: (exact.length ? exact : hits).map(x => x.r), exact: !!exact.length }; } } return null; };
+    // para ubicar la carta (georreferencia y grilla) también sirven los fijos DME, por su rótulo de distancia
+    const fixesG = R.fixes.map(f => { if (/NAVAID/i.test(f.cat || '') || runs.some(r => r.t === f.ident)) return f; const m = dmeMatch(f); return m && m.exact && m.labs.length === 1 ? { ...f, ident: m.labs[0].t } : f; });
+    const G = georef(pg, fixesG);
     const T = c => (G && c ? G(c) : null);
     const inPage = p => p && p.x > 0 && p.y > 0 && p.x < pg.W && p.y < pg.H;
 
@@ -2004,6 +2016,25 @@
       // o un nombre de 5 caracteres pegado a otro texto de la misma línea («2500 FT BE409»: el SAR junto al fijo)
       const labs = runs.filter(r => r.t === f.ident || r.t === '(' + f.ident + ')' || (/NAVAID/i.test(f.cat || '') && r.t.startsWith(f.ident) && /^1[01]\d\.\d{1,2}$/.test(r.t.slice(f.ident.length))) || (f.ident.length >= 5 && Math.abs(r.ang) < 5 && r.s.trim().split(/\s+/).length <= 4 && (r.s.trim().split(/\s+/).pop() === f.ident || r.s.trim().split(/\s+/)[0] === f.ident)));
       const inText = !labs.length && allRuns.find(r => r.t.includes(f.ident));
+      const dme = !labs.length && !/NAVAID/i.test(f.cat || '') ? dmeMatch(f) : null;
+      if (dme) {
+        add({ ref: f.ident, field: 'Fijo en la carta', expected: `${f.ident} o D${dme.want.toFixed(1)} ${dme.d.nav}`, found: dme.labs[0].s, status: dme.exact ? 'OK' : 'REVISAR',
+          note: dme.exact ? `Fijo DME: la carta lo rotula por la distancia a ${dme.d.nav} (${dme.d.src === 'reporte' ? 'reporte' : 'calculada de las coordenadas del reporte'}: ${dme.d.nm.toFixed(dme.d.src === 'reporte' ? 4 : 2)} NM)`
+            : `La carta dice ${dme.labs[0].s}; ${dme.d.src === 'reporte' ? 'el reporte da' : 'según las coordenadas del reporte son'} ${dme.d.nm.toFixed(dme.d.src === 'reporte' ? 4 : 2)} NM, que redondea a D${dme.want.toFixed(1)}`, pos: on(dme.labs[0]) });
+        // altitud del fijo DME: puede ir arriba o abajo del rótulo de distancia, o solo en el perfil
+        if (f.alt && (R.anyBlue ? f.altBlue : true)) {
+          // rol del fijo junto al rótulo de distancia («(FAF) D16.2 FDO») y su altitud en el perfil: «FAF» con «1700'» debajo;
+          // el MAPt de una aproximación de no precisión va con la MDA («MDA» / «930'»)
+          const role = dme.labs.map(l => runs.find(r => /^\((FAF|IF|IAF|MAPT|MAHF|FAP)\)$/.test(r.t) && Math.abs(r.x - l.x) <= 40 && l.y - r.y >= -4 && l.y - r.y <= 20)).find(Boolean);
+          const rk = role ? role.t.slice(1, -1) : null, pk = rk === 'MAPT' ? 'MDA' : rk;
+          const prof = pk ? runs.filter(r => r.t === pk).flatMap(t => runs.filter(r => r !== t && ALT_LAB.test(r.t) && Math.abs(r.x - t.x) <= 14 && r.y - t.y > 0 && r.y - t.y <= 12)).concat(pk === 'MDA' ? runs.filter(r => /^MDA\d{3,5}'$/.test(r.t)) : []) : [];
+          const altOf = r => /^MDA/.test(r.t) ? { ft: +r.t.replace(/\D/g, '') } : labAlt(r);
+          const near1 = dme.labs.flatMap(nearAlt).find(r => sameAlt(labAlt(r), f.alt)), inProf = prof.find(r => sameAlt(altOf(r), f.alt)), hit = near1 || inProf;
+          add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: altLabel(f.alt), found: hit ? hit.s : prof.length ? prof.map(r => r.s).join(', ') : '—', status: hit ? 'OK' : prof.length ? 'DIFERENCIA' : 'REVISAR',
+            note: near1 ? 'Junto al rótulo DME' : inProf ? `En el perfil (${rk === 'MAPT' ? 'MDA del MAPt' : rk})` : prof.length ? `El perfil da otra altitud para el ${rk === 'MAPT' ? 'MAPt (MDA)' : rk}` : 'Fijo DME sin la altitud junto al rótulo de distancia ni en el perfil: controlar a ojo', pos: on(hit || prof[0] || dme.labs[0]) });
+        }
+        continue;
+      }
       add({ ref: f.ident, field: 'Fijo en la carta', expected: f.ident, found: labs.length ? `${labs.length} rótulo(s)` : inText ? 'solo en textos' : '—', status: labs.length ? 'OK' : inText ? 'REVISAR' : 'NO ENCONTRADO', note: labs.length ? '' : 'El fijo del reporte no figura como rótulo en la carta', pos: on(labs[0]), at: labs.length ? null : off(inText) });
       const coded = arinc && arinc.fixes.has(f.ident) ? arinc.alt.get(f.ident) || [] : null;
       if (coded && coded.length) {
@@ -2034,7 +2065,11 @@
         else if (found.length && required) add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: exp, found: found.map(r => r.s).join(', '), status: 'DIFERENCIA', note: 'Reporte: ' + (f.altTxt || altStr(f.alt)), pos: on(found[0]) });
         // no marcada para la carta y la carta muestra otra: sin la ARINC no se puede decidir; van todas juntas en un aviso
         else if (found.length) undecided.push({ f, exp, found });
-        else if (required && labs.length) add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: exp, found: '—', status: 'NO ENCONTRADO', note: 'El reporte la marca para la carta (azul) y no está debajo del fijo', pos: on(labs[0]) });
+        else if (required && labs.length) {
+          // el valor está como MHA de la espera de ese fijo (p. ej. un MAHF con su espera fuera de escala): no es el rótulo del fijo, pero se ve
+          const mha = labs.flatMap(l => near(runs, l, o.holdRadius + 10, r => /^MHA\d{3,5}'?$/.test(r.t) && +r.t.replace(/\D/g, '') === ftOf(f.alt)))[0];
+          add({ ref: f.ident, field: 'Altitud mínima del fijo', expected: exp, found: mha ? mha.s + ' (espera)' : '—', status: mha ? 'REVISAR' : 'NO ENCONTRADO', note: mha ? 'El reporte la marca para la carta (azul); la carta no la pone debajo del fijo, solo como MHA de su espera' : 'El reporte la marca para la carta (azul) y no está debajo del fijo', pos: on(mha || labs[0]) });
+        }
       }
       if (f.coord && labs.length) {
         // la coordenada pertenece al rótulo más cercano: si otro fijo/radioayuda está más cerca (p. ej. «AE 109.5» junto al PAKEG del perfil), no es de este fijo
@@ -2049,6 +2084,13 @@
         const fq = num(f.freq);
         const r = labs.flatMap(l => near(runs, l, 40, x => /\b1[01]\d\.\d{1,2}\b/.test(x.s)))[0];
         if (r) { const g = +r.s.match(/\b(1[01]\d\.\d{1,2})\b/)[1]; add({ ref: f.ident, field: 'Frecuencia', expected: String(fq), found: String(g), status: g === fq ? 'OK' : 'DIFERENCIA', pos: on(r) }); }
+        // NDB: frecuencia en kHz, sola o detrás del ident («N 375»)
+        else if (/NDB/i.test(f.type || '') && fq >= 190 && fq <= 1750 && Number.isInteger(fq)) {
+          const reK = new RegExp('^(?:' + f.ident + ')?(\\d{3,4})(?:KHZ)?$', 'i');
+          const k = labs.flatMap(l => near(runs, l, 30, x => reK.test(x.t)))[0];
+          if (k) { const g = +k.t.match(reK)[1]; add({ ref: f.ident, field: 'Frecuencia', expected: fq + ' kHz', found: g + ' kHz', status: g === fq ? 'OK' : 'DIFERENCIA', pos: on(k) }); }
+          else add({ ref: f.ident, field: 'Frecuencia', expected: fq + ' kHz', found: '—', status: 'REVISAR', note: 'No se encontró la frecuencia del NDB junto a su rótulo', pos: on(labs[0]) });
+        }
       }
     }
     if (undecided.length) add({ ref: 'Altitudes de fijos', field: 'Altitud del fijo sin decidir', expected: undecided.map(u => `${u.f.ident} ${u.exp}`).join(' · '), found: undecided.map(u => `${u.f.ident} ${u.found.map(r => r.s).join('/')}`).join(' · '), status: 'REVISAR', note: `El reporte da una altitud mínima que no está marcada para la carta y la carta muestra otra. ${arinc ? 'Estos fijos no están en la tabla cargada.' : 'Cargá la ARINC 424 junto con la carta: ella decide qué fijos llevan altitud.'}`, pos: on(undecided[0].found[0]) });
@@ -2071,7 +2113,21 @@
       if (!labs.length) { add({ ref: 'Espera ' + h.ident, field: 'Espera', expected: h.ident, found: '—', status: 'NO ENCONTRADO', note: 'No está el fijo de la espera en la carta' }); continue; }
       const others = R.holdings.filter(x => x !== h).flatMap(x => runs.filter(r => r.t === x.ident));
       const mine = r => labs.some(l => others.every(ol => Math.hypot(r.x - l.x, r.y - l.y) <= Math.hypot(r.x - ol.x, r.y - ol.y)));
-      const pool = labs.flatMap(l => near(runs, l, o.holdRadius + 10, mine));
+      // El óvalo de la espera lleva sus dos rumbos (alejamiento y acercamiento) y adentro MHA, MAX KT y el tiempo:
+      // el par de rumbos de esta espera ubica sus rótulos aunque el óvalo esté lejos del nombre del fijo o fuera de escala
+      // (con el nombre de otra espera más cerca). Si hay varios pares iguales, el más cercano al fijo.
+      const crs = (h.courses || []).map(c => c + 'º'), oval = (() => {
+        if (crs.length < 2) return null;
+        const A = runs.filter(r => r.t === crs[0]), B = runs.filter(r => r.t === crs[1]);
+        let best = null;
+        for (const a of A) for (const b of B) {
+          const d = Math.hypot(a.x - b.x, a.y - b.y); if (d > 75) continue;
+          const c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, k = Math.min(...labs.map(l => Math.hypot(l.x - c.x, l.y - c.y)));
+          if (!best || k < best.k) best = { c, k, d };
+        }
+        return best;
+      })();
+      const pool = oval ? near(runs, oval.c, Math.max(35, oval.d / 2 + 18)) : labs.flatMap(l => near(runs, l, o.holdRadius + 10, mine));
       const pick = re => pool.find(r => re.test(r.t));
       const chk = (field, exp, re, val, fmt) => {
         if (exp == null) return;
@@ -2130,9 +2186,23 @@
         if (!a || !b || !a.coord || !b.coord || vdeg == null) continue;
         const g = inverse(a.coord.lat, a.coord.lon, b.coord.lat, b.coord.lon); nm = g.nm; crs = (g.az1 + vdeg + 360) % 360;
       }
+      // 28. Segments contra las coordenadas del propio reporte (ruido normal ≤ 0,3º por la DEC MAG redondeada)
+      let geoCrs = null;
+      if (l.pub && crs != null && vdeg != null) {
+        const a = R.fixes.find(x => x.ident === l.from), b = R.fixes.find(x => x.ident === l.to);
+        if (a && b && a.coord && b.coord && !/TURN/i.test(l.kind || '')) {
+          const g = inverse(a.coord.lat, a.coord.lon, b.coord.lat, b.coord.lon), cm = (g.az1 + vdeg + 360) % 360, dc = cdiff(cm, crs);
+          if (g.nm >= 0.5 && dc > 1) { geoCrs = cm; add({ ref: 'Tramo ' + k, field: 'Curso del tramo (reporte)', expected: cm.toFixed(1) + 'º (coordenadas del reporte)', found: crs.toFixed(2) + 'º (28. Segments)', status: dc > 5 ? 'DIFERENCIA' : 'REVISAR', note: `El curso publicado en 28. Segments no es el rumbo entre las coordenadas de ${l.from} y ${l.to} (diferencia ${dc.toFixed(1)}º; DEC MAG ${R.variation.deg}º${R.variation.dir}). Control interno del reporte, no de la carta.${dc > 5 ? ' Si en la carta el tramo es un arco DME, el reporte debería describirlo como arco.' : ''}` }); }
+        }
+      }
       const pa = labsOrGeo(l.from), pb = labsOrGeo(l.to);
       if (!pa || !pb || Math.hypot(pb.x - pa.x, pb.y - pa.y) < 15) continue;
-      const along = r => segDist(r.x, r.y, pa.x, pa.y, pb.x, pb.y), on2 = r => { const s = along(r); return s.d <= 20 && s.t > 0.05 && s.t < 0.95; };
+      // rótulo sobre el tramo: dentro del corredor y, si está girado, paralelo al tramo (un rótulo inclinado de otro tramo que pasa cerca no cuenta)
+      // dirección del tramo: entre los rótulos/posiciones y, con coordenadas, la del rumbo verdadero (carta norte arriba); basta con una
+      const fa = R.fixes.find(x => x.ident === l.from), fb = R.fixes.find(x => x.ident === l.to);
+      const legAngs = [Math.atan2(-(pb.y - pa.y), pb.x - pa.x) / DEG].concat(fa && fb && fa.coord && fb.coord ? [90 - inverse(fa.coord.lat, fa.coord.lon, fb.coord.lat, fb.coord.lon).az1] : []);
+      const par = r => Math.abs(r.ang || 0) < 3 || legAngs.some(a => { const d = Math.abs(((r.ang - a) % 180 + 180) % 180); return Math.min(d, 180 - d) <= 20; });
+      const along = r => segDist(r.x, r.y, pa.x, pa.y, pb.x, pb.y), on2 = r => { const s = along(r); return s.d <= 20 && s.t > 0.05 && s.t < 0.95 && par(r); };
       const src = l.pub ? 'reporte (28. Segments)' : `calculado con las coordenadas del reporte y DEC MAG ${R.variation.deg}º${R.variation.dir}`;
       if (nm != null && nm >= 0.5) {
         const cands = runs.filter(r => /^\d{1,3}\.\d$/.test(r.t) && on2(r));
@@ -2143,7 +2213,9 @@
         const cands = runs.filter(r => /^\d{3}º$/.test(r.t) && on2(r));
         const exp = Math.floor(crs + 0.5) % 360, tol = l.pub ? 0 : 2;
         const hit = cands.find(r => cdiff(parseInt(r.t, 10), exp) <= tol);
-        if (cands.length) add({ ref: 'Tramo ' + k, field: 'Curso magnético del tramo', expected: String(exp).padStart(3, '0') + 'º', found: hit ? hit.s : cands.map(r => r.s).join(', '), status: hit ? 'OK' : l.pub || cands.every(r => cdiff(parseInt(r.t, 10), exp) > 5) ? 'DIFERENCIA' : 'REVISAR', note: `${src}: ${crs.toFixed(1)}º${l.pub ? '' : ' (tolerancia ±2º)'}`, pos: on(hit || cands[0]) });
+        // la carta coincide con el rumbo entre las coordenadas del reporte aunque no con el 28. Segments: el error está en el reporte
+        const geoHit = !hit && geoCrs != null && cands.find(r => cdiff(parseInt(r.t, 10), Math.floor(geoCrs + 0.5) % 360) === 0);
+        if (cands.length) add({ ref: 'Tramo ' + k, field: 'Curso magnético del tramo', expected: String(exp).padStart(3, '0') + 'º', found: hit ? hit.s : geoHit ? geoHit.s : cands.map(r => r.s).join(', '), status: hit ? 'OK' : geoHit ? 'REVISAR' : l.pub || cands.every(r => cdiff(parseInt(r.t, 10), exp) > 5) ? 'DIFERENCIA' : 'REVISAR', note: `${src}: ${crs.toFixed(1)}º${l.pub ? '' : ' (tolerancia ±2º)'}` + (geoHit ? ` · la carta coincide con el rumbo calculado con las coordenadas del reporte (${geoCrs.toFixed(1)}º): revisar el 28. Segments` : ''), pos: on(hit || geoHit || cands[0]) });
       }
     }
     if (missingLegs.length) add({ ref: 'Tramos', field: 'Altitud máxima por tramo', expected: missingLegs.join(' · '), found: 'sin altitud junto al tramo', status: 'REVISAR', note: 'Máximo de "Minimum Altitude" de los obstáculos de cada tramo (Controlling Obstacles). No se encontró un rótulo de altitud sobre esos tramos en la carta. Si la carta no tiene que mostrarla, cargá la ARINC 424 junto con la carta y este aviso desaparece.' });
@@ -2151,7 +2223,9 @@
     const seen = new Set();
     for (const ob of R.obstacles) {
       if (ob.dtm || ob.elev == null || !ob.coord) continue;
-      const key = ob.coord.txt; if (seen.has(key)) continue; seen.add(key);
+      // el mismo obstáculo en varios tramos (final y frustrada): una sola vez
+      const key = ob.coord.txt, k2 = ob.obst ? 'o:' + String(ob.obst).replace(/\s+/g, '') + ':' + ob.elev : null;
+      if (seen.has(key) || (k2 && seen.has(k2))) continue; seen.add(key); if (k2) seen.add(k2);
       const exp = roundUp5(ob.elev), p = T(ob.coord);
       if (G && !inPage(p)) continue;
       const labs = runs.filter(r => /^\d{2,5}'$/.test(r.t));
@@ -2168,7 +2242,11 @@
       // DIFERENCIA solo si la cota cercana parece la misma con otro valor (redondeo, dígito); si es muy distinta es otra cota
       else if (at.length && Math.abs(+at[0].t.replace("'", '') - exp) <= Math.max(20, exp * 0.1)) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: at[0].s, status: 'DIFERENCIA', note: note + ' · redondeo: 0,5 o más hacia arriba', pos: on(at[0]) });
       else if (at.length) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: '—', status: 'REVISAR', note: note + ` · no hay cota ${exp}' en esa posición; cerca hay ${at.map(r => r.s).join(', ')}, que no corresponde${at.length > 1 ? 'n' : ''} a este obstáculo`, pos: on(at[0]) });
-      else add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: '—', status: 'REVISAR', note: note + (p ? ' · no hay cota en esa posición' : ''), pos: p ? { x: p.x, y: p.y } : null });
+      else {
+        // sin georreferencia: una cota a 1 ft que no es de otro obstáculo del reporte puede ser esta con otro redondeo (802,17 → 803')
+        const close = !p && labs.find(r => Math.abs(+r.t.replace("'", '') - exp) === 1 && !obstLabels.has(+r.t.replace("'", '')));
+        add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: close ? close.s + ' (¿este obstáculo?)' : '—', status: 'REVISAR', note: note + (p ? ' · no hay cota en esa posición' : close ? ` · la carta tiene ${close.s}: si es este obstáculo, está redondeado distinto (0,5 o más hacia arriba da ${exp}'); sin georreferencia no se puede confirmar la posición` : ''), pos: p ? { x: p.x, y: p.y } : close ? on(close) : null });
+      }
     }
     if (R.highest && R.highest.label != null) {
       const r = runs.find(x => x.t === R.highest.label + "'");
@@ -2223,9 +2301,11 @@
     }
     // Grilla LAT/LONG: paralelos y meridianos rotulados que ubican a los fijos donde dice el reporte
     {
-      const gr = graticule(pg, R.fixes);
+      const gr = graticule(pg, fixesG);
       if (gr) {
-        const near40 = R.fixes.filter(f => f.coord && runs.some(r => r.t === f.ident && Math.hypot(r.x - gr(f.coord).x, r.y - gr(f.coord).y) < 40));
+        // junto al rótulo: a menos de 40 pt, o encima del símbolo con el bloque de coordenadas/altitud en el medio (hasta 65 pt arriba)
+        const byLab = (r, p) => Math.hypot(r.x - p.x, r.y - p.y) < 40 || (p.y - r.y >= 0 && p.y - r.y <= 65 && Math.abs(p.x - r.x) <= 35);
+        const near40 = R.fixes.filter(f => f.coord && runs.some(r => r.t === f.ident && byLab(r, gr(f.coord))));
         const conLab = R.fixes.filter(f => f.coord && runs.some(r => r.t === f.ident) && inPage(gr(f.coord)));
         add({ ref: 'Grilla', field: 'Grilla LAT/LONG', expected: 'fijos del reporte ubicados por la grilla junto a su rótulo', found: `${near40.length} de ${conLab.length} fijos rotulados`, status: near40.length >= 3 && near40.length >= conLab.length * 0.6 ? 'OK' : 'REVISAR', note: near40.length >= 3 ? 'Los rótulos de paralelos y meridianos son coherentes con las coordenadas del reporte (fijos en recuadros fuera de escala no cuentan)' : 'Los rótulos de la grilla no ubican a los fijos donde están dibujados: revisar los valores de paralelos/meridianos' });
       } else if (runs.some(r => /^\d{1,3}º$/.test(r.t) && Math.abs(r.ang) < 3) && runs.some(r => /^\d{1,2}'$/.test(r.t))) add({ ref: 'Grilla', field: 'Grilla LAT/LONG', expected: 'paralelos y meridianos rotulados', found: 'no se pudieron leer', status: 'REVISAR', note: 'Hay rótulos de grados y minutos pero no forman una grilla coherente con las coordenadas del reporte' });
