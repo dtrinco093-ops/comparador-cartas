@@ -248,6 +248,12 @@ Otros criterios, ajustados con las cartas BE13 (SABE) reales:
 - Una cota cercana con un valor muy distinto (803' junto a la posición de 278') es otra cota: sale Revisar, no Diferencia. Si la cota cercana es de otro obstáculo del reporte, se ignora.
 - En las SID no se controla la altitud máxima por tramo (los obstáculos de salida no dan una altitud a publicar en el tramo).
 
+Criterios agregados con la STAR RNP RWY 23 de SADF (carta horizontal con el encabezado girado a la derecha):
+
+- **Rótulos del encabezado:** se buscan de más preciso a menos preciso («TRANS ALT» antes que «TA») y solo entre textos derechos o girados 90º. Un «TA» inclinado sobre una ruta ya no se toma como el rótulo de la altitud de transición. El valor se acepta como `10000'` o `10000 FT`.
+- **Numeración de los textos («1)», «a)»):** se compara aparte del cuerpo del texto. Si el número es otro, o si en la carta está separado del texto por más de un espacio (tabulación de la hoja de texto), sale **Revisar** y no Diferencia, con el círculo sobre el número.
+- **Renglón cortado en otro lugar:** si el reporte corta un párrafo en otro punto que la carta («… join ILRAR IAF» / «HLDG until being cleared by ATC.»), se prueba unido al renglón de al lado de la misma sección. Si así está entero, es **Coincide**, con una nota.
+
 Criterios agregados con la NDB RWY 31 de SABE:
 
 - **Esperas:** el óvalo se ubica por el par de rumbos de la espera (los dos rótulos a menos de 75 pt, el par más cercano al fijo). La MHA, la velocidad y el tiempo se buscan dentro del óvalo, no junto al nombre del fijo, que puede estar lejos (UVLIN tiene su espera debajo del bloque de nombre y coordenadas).

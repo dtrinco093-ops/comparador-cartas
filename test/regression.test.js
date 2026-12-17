@@ -310,12 +310,13 @@ test('reporte vs carta + texto + tabla (SADF): hallazgos reales', { skip: !haveS
   const fs_ = E.compareReportChart(R, side());
   const bad = fs_.filter(f => f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO').map(f => `${f.ref}|${f.field}|${f.found}`);
   assert.deepStrictEqual(bad.sort(), [
-    "11. STAR text (If Required)|Texto|«2» en vez de «1»", // el reporte numera "1)" el segundo caso en inglés
     "11. STAR text (If Required)|Texto|«CURSE» en vez de «COURSE»", // "On curse" en la carta
     "DF423|Coordenadas (tabla)|S 34°25'42.97\" W 058°50'03.80\"", // coordenada copiada de DF422 en la tabla
     "LANDA|Coordenadas (tabla)|S 34°25'42.97\" W 058°50'03.80\"",
     "Obstáculo 370'|Cota en la carta|369'", // 369,72 ft se redondea a 370
   ].sort());
+  // el reporte numera "1)" el segundo caso en inglés: el texto es igual, cambia la numeración → REVISAR, no DIFERENCIA
+  assert.ok(fs_.some(f => f.field === 'Texto' && f.status === 'REVISAR' && /numeración «2\)» en vez de «1\)»/.test(f.found)));
   const ok = (ref, field) => assert.strictEqual((fs_.find(f => f.ref === ref && f.field === field) || {}).status, 'OK', ref + ' ' + field);
   ok('Encabezado', 'AD ELEV'); ok('Encabezado', 'Altitud de transición'); ok('Encabezado', 'Variación magnética (año)');
   ok('MSA', 'Radio y referencia'); ok('MSA', 'Altitud sector 0°–360°'); ok('SEMDI', 'Altitud del fijo (ARINC)'); ok('SEMDI', 'ARINC vs altitud mínima'); // con la tabla cargada decide la ARINC
@@ -714,7 +715,7 @@ test('hoja de texto: no es la carta, y sus diferencias se marcan sobre ella', { 
   const F2 = E.compareReportChart(R, { pages: [C, { ...T, kind: 'other', side: 'T' }], tables: [] });
   const tx = F2.filter(f => f.field === 'Texto' && f.at);
   assert.ok(tx.length >= 10 && tx.every(f => f.at.side === 'T' && f.at.num === 1 && f.at.x > 0 && f.at.y > 0 && !f.pos));
-  assert.ok(tx.some(f => f.status === 'DIFERENCIA'), 'la diferencia del texto de falla de comunicaciones está en la hoja de texto');
+  assert.ok(tx.some(f => f.status === 'REVISAR' && /numeración/.test(f.found)), 'la numeración distinta del texto de falla de comunicaciones está en la hoja de texto');
   // solo la hoja de texto: falta la carta (no se inventan diferencias del encabezado)
   const F3 = E.compareReportChart(R, { pages: [T], tables: [] });
   assert.strictEqual(F3.length, 1); assert.match(F3[0].note, /Solo está la hoja de texto/);
@@ -955,4 +956,24 @@ test('ARINC 424 en el trío: todo aviso de la ARINC marca su celda en la tabla',
   const ar = F.filter(f => /ARINC/.test(f.field) || f.field === 'Espera en la tabla');
   assert.ok(ar.length >= 5, 'hay controles decididos por la ARINC');
   assert.deepStrictEqual(ar.filter(f => !(f.cells || []).some(c => c.box)).map(f => `${f.ref} | ${f.field}`), []);
+});
+
+// STAR RNP RWY 23 (SADF, DF23): carta horizontal con el encabezado girado a la derecha y hoja de texto con «1)» tabulado
+const DF23 = ['df23-reporte', 'df23-carta', 'df23-texto'].map(n => S(n + '.pdf'));
+test('STAR DF23: encabezado girado a la derecha, numeración tabulada y renglón cortado en otro lugar', { skip: !DF23.every(f => fs.existsSync(f)) }, async () => {
+  const [rep, carta, texto] = await Promise.all(DF23.map(readPdf));
+  const R = [...rep.reports.values()][0], C = carta.pages.find(p => p.kind === 'chart');
+  const F = E.compareReportChart(R, { pages: [C, { ...texto.pages[0], kind: 'other', side: 'T' }], tables: [] });
+  // «TRANS ALT 10000'» está en el encabezado girado a la derecha; el «TA» inclinado sobre una ruta no es el rótulo
+  const ta = F.find(f => f.field === 'Altitud de transición');
+  assert.strictEqual(ta.status, 'OK'); assert.ok(ta.pos.x > C.W * 0.8, 'la marca va al encabezado de la derecha');
+  // el reporte corta «… join ILRAR IAF» / «HLDG until being cleared by ATC.»; la carta, después de HLDG: es el mismo texto
+  const hl = F.find(f => f.field === 'Texto' && /^HLDG until/.test(f.expected));
+  assert.strictEqual(hl.status, 'OK'); assert.match(hl.note, /cortado en otro lugar/);
+  // en la hoja de texto «1)» va separado por una tabulación: REVISAR (no «falta 1»); y el reporte repite «1)» donde la hoja dice «2)»
+  const num = F.filter(f => f.field === 'Texto' && /^\d\)/.test(f.expected));
+  assert.strictEqual(num.length, 4);
+  assert.ok(num.every(f => f.status === 'REVISAR' && /numeración/.test(f.found)), num.map(f => f.found).join(' | '));
+  assert.strictEqual(num.filter(f => /«2\)» en vez de «1\)»/.test(f.found)).length, 1);
+  assert.ok(!F.some(f => f.field === 'Texto' && (f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO')));
 });

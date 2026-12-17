@@ -2326,8 +2326,15 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     if (R.icao) { const r = runs.find(x => x.t.includes('(' + R.icao + ')') || x.t === R.icao); add({ ref: 'Título', field: 'Indicador OACI', expected: R.icao, found: r ? r.s : '—', status: r ? 'OK' : 'NO ENCONTRADO', pos: on(r) }); }
 
     // Rótulo con valor: busca el valor cerca del rótulo (en las cartas giradas el valor queda "debajo" en el eje del texto)
+    // labRe puede ser una lista, de la más precisa a la menos («TRANS ALT» antes que «TA»): se usa el primer rótulo que tenga valor.
+    // Solo rótulos derechos o girados 90º (el encabezado): un «TA» inclinado sobre una ruta no es el rótulo de la altitud de transición
     const labelValue = (labRe, valRe, R0 = 70) => {
-      const lab = runs.find(r => labRe.test(r.t)); if (!lab) return null;
+      const axis = r => { const a = ((r.ang || 0) % 90 + 90) % 90; return a < 3 || a > 87; };
+      let first = null;
+      for (const re of [].concat(labRe)) for (const lab of runs.filter(r => re.test(r.t) && axis(r))) { const v = labelValue1(lab, valRe, R0); if (v.val) return v; first = first || v; }
+      return first;
+    };
+    const labelValue1 = (lab, valRe, R0) => {
       const m = lab.t.match(valRe); if (m) return { lab, val: lab, m };
       // el valor está en la misma línea que el rótulo (o justo debajo), en el sentido del texto: sirve para encabezados girados
       const u = [Math.cos(lab.ang * DEG), -Math.sin(lab.ang * DEG)];
@@ -2341,7 +2348,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       add({ ref: 'Encabezado', field: 'AD ELEV', expected: R.adElev.ft + "'", found: got != null ? got + "'" : (v ? 'sin valor' : 'sin rótulo AD ELEV'), status: got == null ? 'NO ENCONTRADO' : got === R.adElev.ft ? 'OK' : 'DIFERENCIA', note: 'Reporte: ' + R.adElev.raw.replace(/\s+/g, ' '), pos: on(v && (v.val || v.lab)) });
     }
     if (R.ta) {
-      const v = labelValue(/^TRANSALT|^TA\d|^TA$/, /(\d{3,5})'$/);
+      const v = labelValue([/^TRANSALT/, /^TA\d/, /^TA$/], /(\d{3,5})(?:'|FT)$/);
       const got = v && v.m ? +v.m[1] : null;
       add({ ref: 'Encabezado', field: 'Altitud de transición', expected: R.ta + "'", found: got != null ? got + "'" : '—', status: got == null ? 'NO ENCONTRADO' : got === R.ta ? 'OK' : 'DIFERENCIA', pos: on(v && (v.val || v.lab)) });
     }
@@ -2651,25 +2658,60 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     // aparecen se juntan en un solo aviso en vez de un NO ENCONTRADO por renglón
     const nextRef = allRuns.find(r => /VERP[AÁ]GINASIGUIENTE|SEENEXTPAGE/.test(r.t));
     const elsewhere = [];
-    for (const t of pars) {
+    // numeración del párrafo («1) …», «a) …»): en la hoja de texto suele ir en un texto aparte, separado por una tabulación.
+    // Se compara aparte del cuerpo: número distinto o separación más grande que un espacio → REVISAR (no es el texto lo que cambió)
+    const MK = /^\s*(\d{1,2}|[a-zA-Z])\s*[).]\s+(?=\S)/;
+    const numCheck = (mk, b) => {
+      if (!mk || !b) return null;
+      const want = mk[1].toUpperCase();
+      const own = b.s.match(/^\s*(\d{1,2}|[a-zA-Z])\s*[).](\s*)/);
+      if (own) return own[1].toUpperCase() === want ? (own[2].length > 2 ? { st: 'REVISAR', txt: `numeración «${own[1]})» separada del texto por más de un espacio` } : null) : { st: 'REVISAR', txt: `numeración «${own[1]})» en vez de «${mk[1]})»` };
+      const u = [Math.cos((b.ang || 0) * DEG), -Math.sin((b.ang || 0) * DEG)], h = b.h || 7;
+      const left = allRuns.filter(r => r.pg === b.pg && r !== b && Math.abs((r.ang || 0) - (b.ang || 0)) < 3 && /^\s*(\d{1,2}|[a-zA-Z])\s*[).]\s*$/.test(r.s)).map(r => {
+        const dx = b.x0 - r.x0, dy = b.y0 - r.y0, al = dx * u[0] + dy * u[1], pp = Math.abs(-dx * u[1] + dy * u[0]);
+        return { r, gap: al - (r.len || 0), pp };
+      }).filter(o => o.pp < h * 0.6 && o.gap > -1 && o.gap < 90).sort((a, c) => a.gap - c.gap)[0];
+      if (!left) return { st: 'REVISAR', txt: `no se encontró la numeración «${mk[1]})» delante del texto` };
+      const got = left.r.s.trim().replace(/\s*[).]$/, '');
+      if (got.toUpperCase() !== want) return { st: 'REVISAR', txt: `numeración «${got})» en vez de «${mk[1]})»`, r: left.r };
+      return left.gap > Math.max(4, (b.h || 7) * 0.9) ? { st: 'REVISAR', txt: `numeración «${got})» separada del texto por más de un espacio (${left.gap.toFixed(0)} pt)`, r: left.r } : null;
+    };
+    for (let ti = 0; ti < pars.length; ti++) {
+      const t = pars[ti];
       if (normTxt(t.text).length < 4) continue;
-      const m = textMatch(t.text, allRuns);
-      if (nextRef && m.cov < 0.9 && !(m.best && m.cand.some(c => c.r === m.best && c.bl >= normTxt(t.text).length * 0.4))) { elsewhere.push(t); continue; }
+      const mk = t.text.match(MK), body = mk ? t.text.slice(mk[0].length) : t.text;
+      let m = textMatch(body, allRuns);
+      // el reporte corta el renglón en otro lugar que la carta («… join ILRAR IAF» / «HLDG until being cleared by ATC.»):
+      // se prueba unido al renglón de al lado de la misma sección; si así está entero, es el mismo texto
+      let joined = '';
+      if (m.cov < 0.999 && m.cov >= 0.3) {
+        const pv = pars[ti - 1], nx = pars[ti + 1], tries = [];
+        if (pv && pv.ref === t.ref && !/[.:;]\s*$/.test(pv.text) && !MK.test(t.text)) tries.push([pv.text + ' ' + body, pv.text]);
+        if (nx && nx.ref === t.ref && !/[.:;]\s*$/.test(t.text) && !MK.test(nx.text)) tries.push([body + ' ' + nx.text, nx.text]);
+        for (const [jt, other] of tries) { const mj = textMatch(jt, allRuns); if (mj.cov >= 0.999) { m = mj; joined = other; break; } }
+      }
+      if (nextRef && m.cov < 0.9 && !(m.best && m.cand.some(c => c.r === m.best && c.bl >= normTxt(body).length * 0.4))) { elsewhere.push(t); continue; }
       const where = m.best ? (m.best.pg === pg ? 'carta' : pgName(m.best.pg)) : '';
-      if (m.cov >= 0.999) { add({ ref: t.ref, field: 'Texto', expected: t.text, found: 'igual (' + where + ')', status: 'OK', pos: on(m.best), at: off(m.best) }); continue; }
+      const nc = m.cov >= 0.5 ? numCheck(mk, m.best) : null;
+      if (m.cov >= 0.999) {
+        const jn = joined ? ` · el renglón está cortado en otro lugar que en el reporte (sigue con «${joined.slice(0, 60)}»)` : '';
+        if (nc) add({ ref: t.ref, field: 'Texto', expected: t.text, found: nc.txt, status: nc.st, note: `El texto es igual (${where}); cambia solo la numeración o su separación${jn}`, pos: on(nc.r || m.best), at: off(nc.r || m.best) });
+        else add({ ref: t.ref, field: 'Texto', expected: t.text, found: 'igual (' + where + ')', status: 'OK', note: jn.replace(/^ · /, ''), pos: on(m.best), at: off(m.best) });
+        continue;
+      }
       const src = m.cand.filter(c => c.used || c.r === m.best).sort((a, b) => a.from - b.from).map(c => c.r.s).filter((s, i, a) => a.indexOf(s) === i).join(' ');
-      let diff = src ? wordDiff(t.text, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
+      let diff = src ? wordDiff(body, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
       // el párrafo de la carta suele ocupar el renglón mejor encontrado y los de al lado: comparar contra ese bloque
       // dice qué falta y dónde («falta "MNM 2500 FT" después de "HASTA BE310"») mejor que contra rótulos sueltos de la carta
       if (m.best && m.cov >= 0.5) {
         const b0 = m.best, hh = (b0.h || 5) * 2.6;
         const blk = allRuns.filter(r => r.pg === b0.pg && Math.abs((r.ang || 0) - (b0.ang || 0)) < 3 && Math.abs(r.y - b0.y) <= hh).sort((x, y) => x.y - y.y || x.x - y.x).map(r => r.s).join(' ');
-        const d2 = wordDiff(t.text, blk), miss = d2.filter(([a, b]) => a && !b), rep = d2.filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4);
+        const d2 = wordDiff(body, blk), miss = d2.filter(([a, b]) => a && !b), rep = d2.filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4);
         if (miss.length + rep.length && miss.length + rep.length <= 4 && d2.filter(([a]) => a).length === miss.length + rep.length)
           diff = rep.concat(miss.map(([a, , c]) => [a, '', c]));
       }
       if (m.cov < 0.5) add({ ref: t.ref, field: 'Texto', expected: t.text, found: '—', status: 'NO ENCONTRADO', note: 'No se encontró este texto en la carta ni en las páginas de texto cargadas' });
-      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b, c]) => b ? `«${b}» en vez de «${a}»` : `falta «${a}»${c ? ` después de «${c}»` : ''}`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}`, pos: on(m.best), at: off(m.best) });
+      else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b, c]) => b ? `«${b}» en vez de «${a}»` : `falta «${a}»${c ? ` después de «${c}»` : ''}`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}${nc ? ' · ' + nc.txt : ''}`, pos: on(m.best), at: off(m.best) });
     }
     if (elsewhere.length) add({ ref: elsewhere[0].ref, field: 'Texto en otra página', expected: elsewhere.map(t => t.text).join(' / '), found: '—', status: 'REVISAR', note: `${elsewhere.length} párrafo(s) del reporte no están en la carta, y la carta remite a otra página («${nextRef.s.trim()}»). Cargá esa página junto con la carta para compararlos.`, pos: on(nextRef), at: off(nextRef) });
     if (R.designDate) {
