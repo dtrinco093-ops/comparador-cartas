@@ -83,6 +83,7 @@ select{font:15px "IBM Plex Sans",sans-serif;min-height:44px;padding:6px 8px;bord
 .sum button[aria-pressed=false]{opacity:.42}
 .sum .n{font:800 clamp(32px,4.4vw,48px)/1 Archivo,sans-serif}
 .sum .k{font-size:14px;color:var(--mute);display:flex;gap:6px;align-items:center}
+.kinds{margin:0;padding:8px 12px;font-size:13px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 14px;border-bottom:1px solid var(--line)}.kinds b{color:var(--ink)}.kinds em{font-style:normal;font-weight:700;color:var(--ink)}
 .dot{width:10px;height:10px;border-radius:2px;display:inline-block;flex:none}
 .st-DIFERENCIA{--c:var(--diff)}.st-NO{--c:var(--miss)}.st-REVISAR{--c:var(--rev)}.st-ESPERADO{--c:var(--esp)}.st-OK{--c:var(--ok)}
 .mk{font:600 13px "IBM Plex Sans",sans-serif;margin-top:6px;min-height:32px;padding:4px 10px;border:1px dashed var(--esp);background:transparent;color:var(--esp);border-radius:4px;cursor:pointer}
@@ -2386,17 +2387,18 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const arinc = (() => {
       const rows = (side.tables || []).flatMap(t => t.rows || []).filter(r => r.fix);
       if (!rows.length) return null;
-      const A = { fixes: new Set(), alt: new Map(), spd: new Map() };
+      const A = { fixes: new Set(), alt: new Map(), spd: new Map(), rows: new Map(), spdRow: new Map() };
       for (const r of rows) {
-        A.fixes.add(r.fix);
+        A.fixes.add(r.fix); if (!A.rows.has(r.fix)) A.rows.set(r.fix, []); A.rows.get(r.fix).push(r);
         const raw = String(r.alt || '').replace(/\s+/g, '').toUpperCase(), vals = /^RW\d/.test(r.fix) ? [] : raw.match(/FL\d{3}|\d{3,5}/g) || [];
-        if (vals.length) { const L = A.alt.get(r.fix) || []; if (!L.some(x => x.raw === raw)) L.push({ raw, desc: /^[+\-@B]/.test(raw) ? raw[0] : '@', vals: vals.map(v => v.startsWith('FL') ? { fl: +v.slice(2) } : { ft: +v }), seq: r.seq }); A.alt.set(r.fix, L); }
+        if (vals.length) { const L = A.alt.get(r.fix) || []; if (!L.some(x => x.raw === raw)) L.push({ raw, desc: /^[+\-@B]/.test(raw) ? raw[0] : '@', vals: vals.map(v => v.startsWith('FL') ? { fl: +v.slice(2) } : { ft: +v }), seq: r.seq, row: r }); A.alt.set(r.fix, L); }
         const sp = String(r.speed || '').match(/(\d{3})/);
-        if (sp) { const L = A.spd.get(r.fix) || []; if (!L.includes(+sp[1])) L.push(+sp[1]); A.spd.set(r.fix, L); }
+        if (sp) { const L = A.spd.get(r.fix) || []; if (!L.includes(+sp[1])) { L.push(+sp[1]); A.spdRow.set(r.fix + '|' + sp[1], r); } A.spd.set(r.fix, L); }
       }
       return A;
     })();
     const ftOf = a => !a ? null : a.fl != null ? a.fl * 100 : a.ft;
+    const arCell = (r, k) => cellsOf(cellOf(r, k, 'T'));
     const nearAlt = l => near(runs, l, 40, r => ALT_LAB.test(r.t) && !obstLabels.has(labAlt(r).ft) && (labAlt(r).fl || labAlt(r).ft >= 1000));
     const undecided = [];
     for (const f of R.fixes) {
@@ -2432,19 +2434,19 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
           if (!labs.length) break;
           const below = labs.map(l => altBelow(l, v)).filter(Boolean), around = labs.flatMap(nearAlt);
           const hit = below.concat(around).find(r => sameAlt(labAlt(r), v)), other = below.length ? below : around;
-          add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: altLabel(v), found: hit ? hit.s : other.length ? [...new Set(other.map(r => r.s))].join(', ') : '—', status: hit ? 'OK' : other.length ? 'DIFERENCIA' : 'NO ENCONTRADO', note: `ARINC 424: ${c.raw} (secuencia ${c.seq})${hit ? '; la simbología (sub/sobrerrayado) se controla a ojo' : other.length ? '; la altitud junto al fijo es otra' : '; la carta no muestra la altitud codificada'}`, pos: on(hit || other[0] || labs[0]) });
+          add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: altLabel(v), found: hit ? hit.s : other.length ? [...new Set(other.map(r => r.s))].join(', ') : '—', status: hit ? 'OK' : other.length ? 'DIFERENCIA' : 'NO ENCONTRADO', cells: arCell(c.row, 'alt'), note: `ARINC 424: ${c.raw} (secuencia ${c.seq})${hit ? '; la simbología (sub/sobrerrayado) se controla a ojo' : other.length ? '; la altitud junto al fijo es otra' : '; la carta no muestra la altitud codificada'}`, pos: on(hit || other[0] || labs[0]) });
         }
         // la restricción codificada no puede quedar por debajo de la altitud mínima del reporte
         if (f.alt) for (const c of coded) {
           if (c.desc === '-') continue; // «a o por debajo»: no fija un piso
           const low = Math.min(...c.vals.map(ftOf)), min = ftOf(f.alt);
-          add({ ref: f.ident, field: 'ARINC vs altitud mínima', expected: '≥ ' + altLabel(f.alt), found: c.raw, status: low >= min ? 'OK' : 'DIFERENCIA', note: low >= min ? 'La restricción codificada respeta la altitud mínima del reporte' : `La ARINC 424 permite ${low} ft y el reporte da una mínima de ${min} ft (${f.altTxt || altStr(f.alt)})` });
+          add({ ref: f.ident, field: 'ARINC vs altitud mínima', expected: '≥ ' + altLabel(f.alt), found: c.raw, status: low >= min ? 'OK' : 'DIFERENCIA', cells: arCell(c.row, 'alt'), note: low >= min ? 'La restricción codificada respeta la altitud mínima del reporte' : `La ARINC 424 permite ${low} ft y el reporte da una mínima de ${min} ft (${f.altTxt || altStr(f.alt)})` });
         }
       } else if (coded) {
         // la ARINC no restringe este fijo: no hace falta altitud en la carta
         const shown = labs.map(l => altBelow(l, null)).filter(Boolean);
-        if (shown.length) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: [...new Set(shown.map(r => r.s))].join(', '), status: 'REVISAR', note: 'La carta muestra una altitud en un fijo que la ARINC 424 no restringe', pos: on(shown[0]) });
-        else if (f.alt && R.anyBlue && f.altBlue) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: altLabel(f.alt) + ' en el reporte (azul)', status: 'REVISAR', note: 'El reporte marca la altitud para la carta y la ARINC 424 no la codifica: definir cuál vale', pos: on(labs[0]) });
+        if (shown.length) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: [...new Set(shown.map(r => r.s))].join(', '), status: 'REVISAR', note: 'La carta muestra una altitud en un fijo que la ARINC 424 no restringe', pos: on(shown[0]), cells: arCell((arinc.rows.get(f.ident) || [])[0], 'alt') });
+        else if (f.alt && R.anyBlue && f.altBlue) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: altLabel(f.alt) + ' en el reporte (azul)', status: 'REVISAR', note: 'El reporte marca la altitud para la carta y la ARINC 424 no la codifica: definir cuál vale', pos: on(labs[0]), cells: arCell((arinc.rows.get(f.ident) || [])[0], 'alt') });
       } else if (f.alt) {
         const found = labs.map(l => altBelow(l, f.alt)).filter(Boolean);
         const okR = found.find(r => sameAlt(labAlt(r), f.alt));
@@ -2493,7 +2495,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         const close = labs.flatMap(l => near(runs, l, 60, r => anyMax.test(r.t)));
         const hit = close.find(r => re.test(r.t)) || allRuns.find(r => re.test(r.t) && (r.t.includes(fx) || roles.some(ro => new RegExp('(^|[^A-Z])' + ro + 'MAX').test(r.t))));
         const any = !hit && allRuns.find(r => re.test(r.t));
-        add({ ref: fx, field: 'Velocidad (ARINC)', expected: `MAX ${v}KT`, found: hit ? hit.s : close.length ? close[0].s : any ? any.s + ' (no asociada al fijo)' : '—', status: hit ? 'OK' : close.length ? 'DIFERENCIA' : any ? 'REVISAR' : 'NO ENCONTRADO', note: `ARINC 424: velocidad máxima ${v} KT en ${fx}`, pos: on(hit || close[0] || any || labs[0]), at: off(hit || any) });
+        add({ ref: fx, field: 'Velocidad (ARINC)', cells: arCell(arinc.spdRow.get(fx + '|' + v), 'speed'), expected: `MAX ${v}KT`, found: hit ? hit.s : close.length ? close[0].s : any ? any.s + ' (no asociada al fijo)' : '—', status: hit ? 'OK' : close.length ? 'DIFERENCIA' : any ? 'REVISAR' : 'NO ENCONTRADO', note: `ARINC 424: velocidad máxima ${v} KT en ${fx}`, pos: on(hit || close[0] || any || labs[0]), at: off(hit || any) });
       }
     }
     // Esperas
@@ -2773,7 +2775,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
           continue;
         }
         let r = fixSet.has(l.to) ? sg.find(x => x.fix === l.to && !isHold(x.pt) && !matched.has(x)) : sg.find(x => x.pt === l.type && !matched.has(x) && !fixSet.has(x.fix));
-        if (!r) { out.push(F({ ...base, ref, field: 'Tramo', expected: `${l.type} hasta ${l.to}`, found: '—', status: 'NO ENCONTRADO', note: `El tramo del reporte no está en la transición ${name} de la tabla` })); continue; }
+        if (!r) { const fr = sg.find(x => x.fix === l.from); out.push(F({ ...base, ref, field: 'Tramo', expected: `${l.type} hasta ${l.to}`, found: '—', status: 'NO ENCONTRADO', note: `El tramo del reporte no está en la transición ${name} de la tabla` + (fr ? ` (se marca ${l.from}, de donde sale)` : ''), page: fr && fr.page, side: sd, cells: fr ? cells(fr, 'fix') : undefined })); continue; }
         matched.add(r);
         out.push(F({ ...base, ref, seq: r.seq, field: 'Path terminator', expected: l.type, found: r.pt || '—', status: r.pt === l.type ? 'OK' : 'DIFERENCIA', note: r.pt === l.type ? '' : 'El tipo de tramo de la tabla no es el del reporte', page: r.page, side: sd, cells: cells(r, 'pt') }));
       }
@@ -2794,7 +2796,9 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       if (h.legNM && /^\d/.test(r.dist || '')) add('Distancia de alejamiento', h.legNM + ' NM', r.dist, Math.abs(+r.dist - h.legNM) < 0.05, 'dist');
       if ((h.courses || []).length && /^\d{3}/.test(r.crsM || '')) add('Rumbo de la espera', h.courses.join(' / ') + 'º', r.crsM, h.courses.includes(r.crsM.slice(0, 3)), 'crsM', 'El rumbo de la tabla no es ninguno de los del reporte');
     }
-    if (holdNoRow.length) out.push(F({ ...base, ref: 'Esperas', field: 'Espera en la tabla', expected: [...new Set(holdNoRow)].join(', '), found: 'sin fila HM/HA/HF', status: 'REVISAR', note: 'El reporte tiene estas esperas y la tabla no las codifica (puede estar en otra tabla de esperas)' }));
+    // una por fijo, con la fila del fijo marcada en la tabla: se ve dónde tendría que seguir la fila de la espera
+    for (const hx of [...new Set(holdNoRow)]) { const rr = t.rows.filter(r => r.fix === hx), last = rr[rr.length - 1];
+      out.push(F({ ...base, ref: 'Espera ' + hx, seq: last && last.seq, field: 'Espera en la tabla', expected: 'fila HM/HA/HF de ' + hx, found: rr.length ? `${hx} está en la tabla (${rr.map(r => r.pt || '—').join(', ')}) sin fila de espera` : `${hx} no está en la tabla`, status: 'REVISAR', page: last && last.page, side: sd, cells: rr.length ? cellsOf(...rr.slice(-2).map(r => cellOf(r, 'fix', sd))) : undefined, note: 'El reporte tiene esta espera y la tabla no la codifica (puede estar en otra tabla de esperas)' })); }
 
     // 3) altitudes de los fijos
     const ftOf = a => !a ? null : a.fl != null ? a.fl * 100 : a.ft;
@@ -3674,7 +3678,10 @@ function renderList() {
   const r = S.results[S.cur]; if (!r) return;
   const fs = r.findings.filter(shown);
   const hidden = r.findings.length - fs.length;
-  $('list').innerHTML = `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}${r.trio && f.who && f.status !== 'OK' ? `<span class="who2">corrige: ${f.who === 'ambos' ? 'carta o tabla' : f.who}</span>` : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
+  // qué se controló en cada par de documentos: si la ARINC coincide en todo, igual se ve que se comparó
+  const byK = new Map(); r.findings.filter(whoOk).forEach(f => { const c = byK.get(f.kind) || { n: 0, bad: 0, rev: 0 }; c.n++; if (f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO') c.bad++; else if (f.status === 'REVISAR') c.rev++; byK.set(f.kind, c); });
+  const kinds = byK.size > 1 ? `<p class="kinds"><b>Controles por par:</b> ${[...byK].map(([k, c]) => `<span>${esc(/^(Reporte|Carta) vs tabla$/.test(k) ? k + ' (ARINC)' : k)} <em>${c.n}</em> · ${c.bad || c.rev ? [c.bad && c.bad + ' a corregir', c.rev && c.rev + ' a revisar'].filter(Boolean).join(', ') : 'todo coincide'}</span>`).join('')}</p>` : '';
+  $('list').innerHTML = kinds + `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}${r.trio && f.who && f.status !== 'OK' ? `<span class="who2">corrige: ${f.who === 'ambos' ? 'carta o tabla' : f.who}</span>` : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
     (fs.length ? '' : '<div class="empty" style="margin:12px">Nada con los filtros actuales.</div>') +
     (hidden ? `<p class="hint" style="padding:0 12px 12px">${hidden} ítems ocultos por filtro. Tocá los contadores de arriba para mostrarlos.</p>` : '');
 }
@@ -3830,6 +3837,7 @@ async function cropTile(r, t) {
   X = Math.max(0, Math.min(Wf - w, cx - w / 2)); Y = Math.max(0, Math.min(Hf - h, cy - h / 2));
   if (t.vis) { c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(r.vis.canvas, X * k, Y * k, w * k, h * k, 0, 0, c.width, c.height); }
   else { k = Math.min(4, 1600 / w); c = await renderCrop(t.side, t.num, X, Y, w, h, k); }
+  if (t.noMark) return { c, fx: cx / Wf, fy: cy / Hf }; // la tabla entera (el dato no está en ella): sin círculo
   const ctx = c.getContext('2d'), W = c.width, R = Math.max(12, W / 44), col = COL[t.f.status], x = (cx - X) * k, y = (cy - Y) * k;
   const [lx, ly] = markAround(ctx, x, y, b ? b.w * k : R * 1.6, b ? b.h * k : R * 1.6, R, col, R / 3.2, W, 0);
   ctx.beginPath(); ctx.arc(lx, ly, R, 0, 7); ctx.fillStyle = col; ctx.fill();
@@ -3860,6 +3868,17 @@ async function prependDetail(v, r) {
     const marks = (tableMarks(r, key, fsAll).get(c.page)) || [{ n: f.n, status: f.status, box: c.box }];
     T.push({ f, doc: r.tabs.T ? 'tabla' : 'tabla ' + key, label: tabLabel(tb.side, c.page), side: tb.side, num: c.page, box: c.box, pad: [90, 26], min: [220, 60], hi: () => tableShot(tb.side, FULLPAGE, c.page, marks, S.sel, ZW) });
   }
+  // el dato no está en la tabla (fijo, transición o espera sin fila): igual se muestra la tabla, para ver qué tiene en su lugar
+  const tabDoc = docs.some(d => /^tabla/.test(d)) || /ARINC/.test(f.field);
+  let tabAbs = false;
+  if (r.tabs && r.tabs.T && tabDoc && !T.some(t => /^tabla/.test(t.doc))) {
+    const tb = r.tabs.T, rows = (tb.t.rows || []).filter(x => x.page != null && x.box), pg = rows.length ? rows[0].page : null;
+    if (pg != null && S.docs[tb.side]) {
+      const rs = rows.filter(x => x.page === pg), x0 = Math.min(...rs.map(x => x.box.x)), y0 = Math.min(...rs.map(x => x.box.y)), x1 = Math.max(...rs.map(x => x.box.x + x.box.w)), y1 = Math.max(...rs.map(x => x.box.y + x.box.h));
+      const box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }; tabAbs = true;
+      T.push({ f, doc: 'tabla', label: tabLabel(tb.side, pg) + ' · no figura en la tabla', side: tb.side, num: pg, box, noMark: true, pad: [10, 10], min: [220, 60], hi: () => tableShot(tb.side, FULLPAGE, pg, (tableMarks(r, 'T', fsAll).get(pg)) || [], S.sel, ZW) });
+    }
+  }
   const sec = document.createElement('section'); sec.className = 'det'; sec.style.setProperty('--dc', COL[f.status]); sec.setAttribute('aria-label', `Detalle del hallazgo ${f.n}`);
   sec.innerHTML = `<div class="dh"><span class="num">${f.n}</span><div><b>${esc(f.ref)}</b><span>${esc(f.field)} · ${esc(ST[f.status])}</span></div><button type="button" class="dx" aria-label="Cerrar el detalle">✕</button></div><div class="dg"></div>`;
   sec.querySelector('.dx').addEventListener('click', () => { S.sel = null; renderList(); renderView(); });
@@ -3877,7 +3896,7 @@ async function prependDetail(v, r) {
   const miss = [];
   if (r.rep && !f.rep && docs.includes('reporte')) miss.push('no ubiqué el dato en el reporte');
   if (r.img && !f.pos && !f.at && docs.some(d => /^carta/.test(d))) miss.push('no tiene posición en la carta');
-  if (r.tabs && !(f.cells || []).some(c => c.box) && docs.some(d => /^tabla/.test(d))) miss.push('no tiene celda en la tabla');
+  if (r.tabs && !(f.cells || []).some(c => c.box) && tabDoc) miss.push(tabAbs ? 'no tiene celda en la tabla porque el dato no está en ella: se muestra la tabla para ver qué tiene' : 'no tiene celda en la tabla');
   const n = document.createElement('p'); n.className = 'dn';
   n.textContent = !T.length ? 'Este hallazgo no tiene un lugar en los archivos (es un control general de la hoja). Mirá la nota en la lista.' : `Tocá un recorte para verlo en la hoja completa.${miss.length ? ' Este hallazgo ' + miss.join('; ') + '.' : ''}`;
   sec.appendChild(n);

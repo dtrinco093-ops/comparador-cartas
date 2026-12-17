@@ -748,7 +748,9 @@ test('Reporte vs tabla (SADF): tramos, esperas y altitudes contra la ARINC 424, 
   const bad = F => F.filter(f => f.status !== 'OK').map(f => `${f.status} ${f.ref} ${f.field}`);
   // la ARINC real: solo las dos coordenadas copiadas (LANDA, DF423) y las esperas que la tabla no codifica
   const F = run(t);
-  assert.deepStrictEqual(bad(F), ['DIFERENCIA LANDA Coordenadas (tabla)', 'DIFERENCIA DF423 Coordenadas (tabla)', 'REVISAR Esperas Espera en la tabla']);
+  assert.deepStrictEqual(bad(F), ['DIFERENCIA LANDA Coordenadas (tabla)', 'DIFERENCIA DF423 Coordenadas (tabla)', 'REVISAR Espera LANDA Espera en la tabla', 'REVISAR Espera TENIL Espera en la tabla', 'REVISAR Espera SNT Espera en la tabla']);
+  // la espera que la tabla no codifica marca la fila del fijo en la tabla (se ve qué tiene en su lugar) y dice qué hay
+  for (const h of F.filter(f => f.field === 'Espera en la tabla')) { assert.ok(h.cells && h.cells.length && h.cells.every(c => c.box && c.tab === 'B'), h.ref); assert.match(h.found, /está en la tabla \(IF\) sin fila de espera/); }
   assert.ok(F.filter(f => f.field === 'Path terminator' && f.status === 'OK').length >= 25, 'los tramos del reporte están en la tabla');
   assert.ok(F.some(f => f.ref === 'SEMDI' && f.field === 'Altitud para la carta (azul)' && f.status === 'OK'));
   assert.ok(F.filter(f => f.status !== 'OK' && f.cells).every(f => f.cells.length), 'cada hallazgo con fila lleva su celda para el círculo');
@@ -858,9 +860,9 @@ test('reporte: cada hallazgo se ubica en el renglón del reporte que tiene su da
   assert.match(repText(R, F.find(f => f.ref === "Obstáculo 370'").rep[0]), /^369,72 ft MSL$/);
   const co = F.find(f => f.ref === 'LANDA' && f.field === 'Coordenadas (tabla)');
   assert.match(repText(R, co.rep[0]), /^LANDA .*S 33º54'29,00" W 058º34'31,00"$/);
-  const es = F.find(f => f.field === 'Espera en la tabla');
-  assert.deepStrictEqual(es.rep.map(b => repText(R, b)), ['LANDA', 'TENIL', 'SNT']);
-  assert.ok(es.rep.every(b => b.num === 7), 'las esperas están en la página 7 (19. Holding), no en la tabla de fijos');
+  const es = F.filter(f => f.field === 'Espera en la tabla');
+  assert.deepStrictEqual(es.map(f => repText(R, f.rep[0])), ['LANDA', 'TENIL', 'SNT']);
+  assert.ok(es.every(f => f.rep.every(b => b.num === 7)), 'las esperas están en la página 7 (19. Holding), no en la tabla de fijos');
   // tramo calculado desde las coordenadas del reporte: el renglón de cada fijo
   const lg = F.find(f => f.ref === 'VURID → ORUPA' && f.field === 'Distancia (NM)');
   assert.deepStrictEqual(lg.rep.map(b => repText(R, b).split(' ')[0]), ['VURID', 'ORUPA']);
@@ -946,4 +948,11 @@ test('ILS X RWY 13 (SABE): tramos del umbral sin rótulo y perfil (distancia al 
   const F2 = E.compareChartTable(pg2, t, E.DEFAULTS);
   assert.strictEqual(F2.find(f => f.ref === 'PAKEG → RW13 (perfil)' && f.field === 'Distancia al umbral (perfil)').status, 'DIFERENCIA');
   assert.strictEqual(F2.find(f => f.ref === 'PAKEG → RW13 (perfil)' && f.field === 'Curso en el perfil').status, 'DIFERENCIA');
+});
+
+test('ARINC 424 en el trío: todo aviso de la ARINC marca su celda en la tabla', { skip: !['sadf-reporte.pdf', 'sadf-carta.pdf', 'sadf-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const F = await trio('sadf-reporte.pdf', 'sadf-carta.pdf', 'sadf-tabla.pdf');
+  const ar = F.filter(f => /ARINC/.test(f.field) || f.field === 'Espera en la tabla');
+  assert.ok(ar.length >= 5, 'hay controles decididos por la ARINC');
+  assert.deepStrictEqual(ar.filter(f => !(f.cells || []).some(c => c.box)).map(f => `${f.ref} | ${f.field}`), []);
 });

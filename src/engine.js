@@ -2056,17 +2056,18 @@
     const arinc = (() => {
       const rows = (side.tables || []).flatMap(t => t.rows || []).filter(r => r.fix);
       if (!rows.length) return null;
-      const A = { fixes: new Set(), alt: new Map(), spd: new Map() };
+      const A = { fixes: new Set(), alt: new Map(), spd: new Map(), rows: new Map(), spdRow: new Map() };
       for (const r of rows) {
-        A.fixes.add(r.fix);
+        A.fixes.add(r.fix); if (!A.rows.has(r.fix)) A.rows.set(r.fix, []); A.rows.get(r.fix).push(r);
         const raw = String(r.alt || '').replace(/\s+/g, '').toUpperCase(), vals = /^RW\d/.test(r.fix) ? [] : raw.match(/FL\d{3}|\d{3,5}/g) || [];
-        if (vals.length) { const L = A.alt.get(r.fix) || []; if (!L.some(x => x.raw === raw)) L.push({ raw, desc: /^[+\-@B]/.test(raw) ? raw[0] : '@', vals: vals.map(v => v.startsWith('FL') ? { fl: +v.slice(2) } : { ft: +v }), seq: r.seq }); A.alt.set(r.fix, L); }
+        if (vals.length) { const L = A.alt.get(r.fix) || []; if (!L.some(x => x.raw === raw)) L.push({ raw, desc: /^[+\-@B]/.test(raw) ? raw[0] : '@', vals: vals.map(v => v.startsWith('FL') ? { fl: +v.slice(2) } : { ft: +v }), seq: r.seq, row: r }); A.alt.set(r.fix, L); }
         const sp = String(r.speed || '').match(/(\d{3})/);
-        if (sp) { const L = A.spd.get(r.fix) || []; if (!L.includes(+sp[1])) L.push(+sp[1]); A.spd.set(r.fix, L); }
+        if (sp) { const L = A.spd.get(r.fix) || []; if (!L.includes(+sp[1])) { L.push(+sp[1]); A.spdRow.set(r.fix + '|' + sp[1], r); } A.spd.set(r.fix, L); }
       }
       return A;
     })();
     const ftOf = a => !a ? null : a.fl != null ? a.fl * 100 : a.ft;
+    const arCell = (r, k) => cellsOf(cellOf(r, k, 'T'));
     const nearAlt = l => near(runs, l, 40, r => ALT_LAB.test(r.t) && !obstLabels.has(labAlt(r).ft) && (labAlt(r).fl || labAlt(r).ft >= 1000));
     const undecided = [];
     for (const f of R.fixes) {
@@ -2102,19 +2103,19 @@
           if (!labs.length) break;
           const below = labs.map(l => altBelow(l, v)).filter(Boolean), around = labs.flatMap(nearAlt);
           const hit = below.concat(around).find(r => sameAlt(labAlt(r), v)), other = below.length ? below : around;
-          add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: altLabel(v), found: hit ? hit.s : other.length ? [...new Set(other.map(r => r.s))].join(', ') : '—', status: hit ? 'OK' : other.length ? 'DIFERENCIA' : 'NO ENCONTRADO', note: `ARINC 424: ${c.raw} (secuencia ${c.seq})${hit ? '; la simbología (sub/sobrerrayado) se controla a ojo' : other.length ? '; la altitud junto al fijo es otra' : '; la carta no muestra la altitud codificada'}`, pos: on(hit || other[0] || labs[0]) });
+          add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: altLabel(v), found: hit ? hit.s : other.length ? [...new Set(other.map(r => r.s))].join(', ') : '—', status: hit ? 'OK' : other.length ? 'DIFERENCIA' : 'NO ENCONTRADO', cells: arCell(c.row, 'alt'), note: `ARINC 424: ${c.raw} (secuencia ${c.seq})${hit ? '; la simbología (sub/sobrerrayado) se controla a ojo' : other.length ? '; la altitud junto al fijo es otra' : '; la carta no muestra la altitud codificada'}`, pos: on(hit || other[0] || labs[0]) });
         }
         // la restricción codificada no puede quedar por debajo de la altitud mínima del reporte
         if (f.alt) for (const c of coded) {
           if (c.desc === '-') continue; // «a o por debajo»: no fija un piso
           const low = Math.min(...c.vals.map(ftOf)), min = ftOf(f.alt);
-          add({ ref: f.ident, field: 'ARINC vs altitud mínima', expected: '≥ ' + altLabel(f.alt), found: c.raw, status: low >= min ? 'OK' : 'DIFERENCIA', note: low >= min ? 'La restricción codificada respeta la altitud mínima del reporte' : `La ARINC 424 permite ${low} ft y el reporte da una mínima de ${min} ft (${f.altTxt || altStr(f.alt)})` });
+          add({ ref: f.ident, field: 'ARINC vs altitud mínima', expected: '≥ ' + altLabel(f.alt), found: c.raw, status: low >= min ? 'OK' : 'DIFERENCIA', cells: arCell(c.row, 'alt'), note: low >= min ? 'La restricción codificada respeta la altitud mínima del reporte' : `La ARINC 424 permite ${low} ft y el reporte da una mínima de ${min} ft (${f.altTxt || altStr(f.alt)})` });
         }
       } else if (coded) {
         // la ARINC no restringe este fijo: no hace falta altitud en la carta
         const shown = labs.map(l => altBelow(l, null)).filter(Boolean);
-        if (shown.length) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: [...new Set(shown.map(r => r.s))].join(', '), status: 'REVISAR', note: 'La carta muestra una altitud en un fijo que la ARINC 424 no restringe', pos: on(shown[0]) });
-        else if (f.alt && R.anyBlue && f.altBlue) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: altLabel(f.alt) + ' en el reporte (azul)', status: 'REVISAR', note: 'El reporte marca la altitud para la carta y la ARINC 424 no la codifica: definir cuál vale', pos: on(labs[0]) });
+        if (shown.length) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: [...new Set(shown.map(r => r.s))].join(', '), status: 'REVISAR', note: 'La carta muestra una altitud en un fijo que la ARINC 424 no restringe', pos: on(shown[0]), cells: arCell((arinc.rows.get(f.ident) || [])[0], 'alt') });
+        else if (f.alt && R.anyBlue && f.altBlue) add({ ref: f.ident, field: 'Altitud del fijo (ARINC)', expected: 'sin restricción (N/A)', found: altLabel(f.alt) + ' en el reporte (azul)', status: 'REVISAR', note: 'El reporte marca la altitud para la carta y la ARINC 424 no la codifica: definir cuál vale', pos: on(labs[0]), cells: arCell((arinc.rows.get(f.ident) || [])[0], 'alt') });
       } else if (f.alt) {
         const found = labs.map(l => altBelow(l, f.alt)).filter(Boolean);
         const okR = found.find(r => sameAlt(labAlt(r), f.alt));
@@ -2163,7 +2164,7 @@
         const close = labs.flatMap(l => near(runs, l, 60, r => anyMax.test(r.t)));
         const hit = close.find(r => re.test(r.t)) || allRuns.find(r => re.test(r.t) && (r.t.includes(fx) || roles.some(ro => new RegExp('(^|[^A-Z])' + ro + 'MAX').test(r.t))));
         const any = !hit && allRuns.find(r => re.test(r.t));
-        add({ ref: fx, field: 'Velocidad (ARINC)', expected: `MAX ${v}KT`, found: hit ? hit.s : close.length ? close[0].s : any ? any.s + ' (no asociada al fijo)' : '—', status: hit ? 'OK' : close.length ? 'DIFERENCIA' : any ? 'REVISAR' : 'NO ENCONTRADO', note: `ARINC 424: velocidad máxima ${v} KT en ${fx}`, pos: on(hit || close[0] || any || labs[0]), at: off(hit || any) });
+        add({ ref: fx, field: 'Velocidad (ARINC)', cells: arCell(arinc.spdRow.get(fx + '|' + v), 'speed'), expected: `MAX ${v}KT`, found: hit ? hit.s : close.length ? close[0].s : any ? any.s + ' (no asociada al fijo)' : '—', status: hit ? 'OK' : close.length ? 'DIFERENCIA' : any ? 'REVISAR' : 'NO ENCONTRADO', note: `ARINC 424: velocidad máxima ${v} KT en ${fx}`, pos: on(hit || close[0] || any || labs[0]), at: off(hit || any) });
       }
     }
     // Esperas
@@ -2443,7 +2444,7 @@
           continue;
         }
         let r = fixSet.has(l.to) ? sg.find(x => x.fix === l.to && !isHold(x.pt) && !matched.has(x)) : sg.find(x => x.pt === l.type && !matched.has(x) && !fixSet.has(x.fix));
-        if (!r) { out.push(F({ ...base, ref, field: 'Tramo', expected: `${l.type} hasta ${l.to}`, found: '—', status: 'NO ENCONTRADO', note: `El tramo del reporte no está en la transición ${name} de la tabla` })); continue; }
+        if (!r) { const fr = sg.find(x => x.fix === l.from); out.push(F({ ...base, ref, field: 'Tramo', expected: `${l.type} hasta ${l.to}`, found: '—', status: 'NO ENCONTRADO', note: `El tramo del reporte no está en la transición ${name} de la tabla` + (fr ? ` (se marca ${l.from}, de donde sale)` : ''), page: fr && fr.page, side: sd, cells: fr ? cells(fr, 'fix') : undefined })); continue; }
         matched.add(r);
         out.push(F({ ...base, ref, seq: r.seq, field: 'Path terminator', expected: l.type, found: r.pt || '—', status: r.pt === l.type ? 'OK' : 'DIFERENCIA', note: r.pt === l.type ? '' : 'El tipo de tramo de la tabla no es el del reporte', page: r.page, side: sd, cells: cells(r, 'pt') }));
       }
@@ -2464,7 +2465,9 @@
       if (h.legNM && /^\d/.test(r.dist || '')) add('Distancia de alejamiento', h.legNM + ' NM', r.dist, Math.abs(+r.dist - h.legNM) < 0.05, 'dist');
       if ((h.courses || []).length && /^\d{3}/.test(r.crsM || '')) add('Rumbo de la espera', h.courses.join(' / ') + 'º', r.crsM, h.courses.includes(r.crsM.slice(0, 3)), 'crsM', 'El rumbo de la tabla no es ninguno de los del reporte');
     }
-    if (holdNoRow.length) out.push(F({ ...base, ref: 'Esperas', field: 'Espera en la tabla', expected: [...new Set(holdNoRow)].join(', '), found: 'sin fila HM/HA/HF', status: 'REVISAR', note: 'El reporte tiene estas esperas y la tabla no las codifica (puede estar en otra tabla de esperas)' }));
+    // una por fijo, con la fila del fijo marcada en la tabla: se ve dónde tendría que seguir la fila de la espera
+    for (const hx of [...new Set(holdNoRow)]) { const rr = t.rows.filter(r => r.fix === hx), last = rr[rr.length - 1];
+      out.push(F({ ...base, ref: 'Espera ' + hx, seq: last && last.seq, field: 'Espera en la tabla', expected: 'fila HM/HA/HF de ' + hx, found: rr.length ? `${hx} está en la tabla (${rr.map(r => r.pt || '—').join(', ')}) sin fila de espera` : `${hx} no está en la tabla`, status: 'REVISAR', page: last && last.page, side: sd, cells: rr.length ? cellsOf(...rr.slice(-2).map(r => cellOf(r, 'fix', sd))) : undefined, note: 'El reporte tiene esta espera y la tabla no la codifica (puede estar en otra tabla de esperas)' })); }
 
     // 3) altitudes de los fijos
     const ftOf = a => !a ? null : a.fl != null ? a.fl * 100 : a.ft;
