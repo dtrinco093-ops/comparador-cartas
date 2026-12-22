@@ -4174,7 +4174,11 @@ async function chkOpen(b64) {
     const num = wText(c[ix.num]).trim() || (viT && nSec ? `${nSec}.${k}` : ''), vm = num.match(/^2\.(\d{1,2})$/);
     return { tr, cells: c, num, sec, text: wText(c[ix.txt]).trim(), rep: viT ? (vm ? vm[1] : '') : ix.rep >= 0 ? wText(c[ix.rep]).trim() : '', auto: !viT || !!vm };
   }).filter(it => it && (it.num || it.text));
-  return { zip, doc, tables, find, title, kind, vi: !!viT, ix, items };
+  // fila «N/A» con un número que ya apareció antes: copia sobrante de la plantilla, se saca también del Word
+  const seen = new Set(), dupNA = new Set();
+  for (const it of items) { if (it.num && seen.has(it.num) && /^N\/A$/i.test(it.text)) dupNA.add(it); if (it.num) seen.add(it.num); }
+  for (const it of dupNA) { const row = it.tr.parentNode && it.tr.parentNode.localName === 'sdtContent' ? it.tr.parentNode.parentNode : it.tr; row.parentNode.removeChild(row); }
+  return { zip, doc, tables, find, title, kind, vi: !!viT, ix, items: items.filter(it => !dupNA.has(it)) };
 }
 
 // marca un casillero: control de contenido de Word (dentro de la celda o envolviéndola) o, si la celda no tiene, una X
@@ -4259,6 +4263,9 @@ const CHK_VI_L = { star: 'L', iac: 'A', sid: 'S' };
 const chkFileName = (chartFile, draft, vi) => { const b = chkBase(chartFile), m = b.match(/^([A-Z]\d{1,3})(?=[_\s-]|$)/), c = m ? m[1] : b, d = (draft || 'A').trim() || 'A', full = vi && b.match(/^([A-Z]\d{1,3}_.+?)_(?:CARTA|ARINC)(?=[_\s-]|$)/i); return (vi ? `${full ? full[1] : c}_LV${CHK_VI_L[vi] || ''}_Draft_${d}` : `${c}_LRC_Draft_${d}_Cartografía`).replace(/[\\/:*?"<>|]+/g, '-'); };
 // qué checklist se muestra: revisión cartográfica (lrc) o verificación independiente del diseño (vi)
 const CHK_TITLE = { lrc: 'Checklist de revisión cartográfica', vi: 'Verificación independiente' }, CHK_TAB = { lrc: 'Revisión cartográfica (LRC)', vi: 'Verificación independiente (diseño)' };
+// el Draft es uno por carta: lo que se escribe en la LRC vale para la VI (antes cada una tenía el suyo y una salía «A»)
+const chkDraftOf = new Map(), chkDraftKey = M => (M.src && M.src.chartFile) || '';
+const chkSetDraft = (M, v) => { M.draft = v; chkDraftOf.set(chkDraftKey(M), v); for (const r of S.results) for (const X of Object.values(r.chks || {})) if (X !== M && chkDraftKey(X) === chkDraftKey(M)) { X.draft = v; if (!X.nameEdited) X.name = chkFileName(X.src.chartFile, v, X.vi && X.type); } };
 let chkWhich = 'lrc'; try { if (localStorage.getItem('cmp.chkWhich') === 'vi') chkWhich = 'vi'; } catch { /* sin almacenamiento */ }
 const chkKey = (which, type = S.type) => (which === 'vi' ? 'vi_' : '') + type;
 const chkMem = k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } };
@@ -4277,7 +4284,8 @@ async function chkModel(r, which = chkWhich) {
     const c = C.items[k++];
     return { num: c.num, sec: it.sec, text: c.text, rep: c.rep, st: c.st, auto: c.st, obs: c.obs.join('\n'), acts: c.acts, fs: c.fs, ns: '' };
   });
-  const M = { kind: T.kind, vi: T.vi, which, type: S.type, draft: 'A', other: '', name: chkFileName(src.chartFile, 'A', T.vi && S.type), nameEdited: false, src, loose: C.loose, items };
+  const dr = chkDraftOf.get(src.chartFile || '') || 'A';
+  const M = { kind: T.kind, vi: T.vi, which, type: S.type, draft: dr, other: '', estado: null, name: chkFileName(src.chartFile, dr, T.vi && S.type), nameEdited: false, src, loose: C.loose, items };
   if (T.vi) Object.assign(M, { des: src.R.designer || '', ver: src.R.verifier || $('who').value.trim() || chkMem('cmp.ver'), aixm: '' });
   else M.cart = chkMem('cmp.cart');
   r.chks[which] = M;
@@ -4319,6 +4327,10 @@ function renderChkEnd(M) {
   <textarea id="chkOther" rows="${Math.max(3, chkTaRows(M.other))}" placeholder="Comentarios (opcional)" aria-label="Otras consideraciones / comentarios">${esc(M.other || '')}</textarea>`;
 }
 
+// «Estado» del cuadro de aprobación: lo que escribió el usuario; si no escribió nada, la sugerencia (con ítems U/N: nuevo draft)
+const chkEstadoAuto = M => M.items.some(m => m.st === 'N') ? (M.vi ? 'Requiere revisión' : 'Nuevo draft') : '';
+const chkEstado = M => M.estado != null ? M.estado.trim() : chkEstadoAuto(M);
+const CHK_ESTADOS = ['Aprobado', 'Aprobado con observaciones', 'Requiere revisión', 'Nuevo draft'];
 // completa la plantilla con el estado actual (lo automático más lo que el revisor cambió en pantalla)
 async function chkFill(r, which = chkWhich) {
   const M = r.chks[which], T = await chkOpen(chkStore.get(chkKey(which, M.type)).b64), d = new Date(), p2 = n => String(n).padStart(2, '0');
@@ -4373,13 +4385,13 @@ async function chkFill(r, which = chkWhich) {
       else { const d0 = q.ownerDocument, r0 = d0.createElementNS(W_NS, 'w:r'), t = d0.createElementNS(W_NS, 'w:t'); t.textContent = v; r0.appendChild(t); q.appendChild(r0); }
     };
     val(/^DRAFT\s*:/i, M.draft); val(/^Fecha de (revisi[oó]n|creaci[oó]n)\s*:/i, today); val(/^Archivo AIXM/i, M.aixm);
-    val(/^Estado\s*:/i, bad.length ? 'Requiere revisión' : ''); val(/^(Revisor VRF|Verificador)\s*:/i, M.ver);
+    val(/^Estado\s*:/i, chkEstado(M)); val(/^(Revisor VRF|Verificador)\s*:/i, M.ver);
   } else for (const p of wEls(T.doc, 'p')) {
     const t = wPText(p).trim();
     if (/^DRAFT\s*:/i.test(t)) chkParaValue(p, M.draft);
     else if (/^Fecha de revisi[oó]n\s*:/i.test(t)) chkParaValue(p, today);
     else if (/^Archivo PDF\s*:/i.test(t)) chkParaValue(p, chkBase(M.src.chartFile));
-    else if (/^Estado\s*:/i.test(t)) chkParaValue(p, bad.length ? 'Nuevo draft' : ''); // sin N lo decide el revisor
+    else if (/^Estado\s*:/i.test(t)) chkParaValue(p, chkEstado(M));
     else if (/^Revisor\s*:/i.test(t) && wUp(p, 'tbl') && !/Identificaci/.test(wText(wUp(p, 'tbl')))) chkParaValue(p, who);
   }
   T.zip.file('word/document.xml', new XMLSerializer().serializeToString(T.doc));
@@ -4468,8 +4480,8 @@ async function renderChk() {
     ? `Apartado 2 completado con la comparación: ${cnt('N')} U · ${cnt('NA')} N/A · ${okN} ${okN === 1 ? 'ítem coincide' : 'ítems coinciden'} con ${M.src.against}. La herramienta no pone S en la VI: que coincida no verifica el dato en su fuente. Los apartados 1 y 3 los completás vos. <b>${nP} sin marcar</b>.${M.src.arincFile || !M.src.repFile || M.src.noS ? '' : ' Sin la ARINC 424 cargada (casillero C) el ítem «Controlar Tabla ARINC 424» no tiene controles.'}`
     : `Se completó sola con la comparación (${esc(M.src.what)}): ${cnt('N')} no satisfactorios · ${cnt('S')} satisfactorios · <b>${nP} para completar a ojo</b>.${M.src.noS ? ' Sin reporte de diseño (o entre dos versiones), que algo coincida no prueba que esté bien: la herramienta no pone S.' : ''} Revisala y cambiá lo que corresponda (marcas y observaciones): el Word sale con tus cambios.`;
   const meta = vi
-    ? `<label>Draft <input id="chkDraft" value="${esc(M.draft)}" maxlength="3" size="3"></label><label>Diseñador <input id="chkDes" value="${esc(M.des)}" placeholder="Nombre"></label><label>Verificador <input id="chkVer" value="${esc(M.ver)}" placeholder="Nombre"></label><label class="grow">Archivo AIXM <input id="chkAixm" value="${esc(M.aixm)}" placeholder="Nombre / versión del diseño"></label><label class="grow">Nombre del archivo <input id="chkName" value="${esc(M.name)}"></label>`
-    : `<label>Draft <input id="chkDraft" value="${esc(M.draft)}" maxlength="3" size="3"></label><label>Cartógrafo <input id="chkCart" value="${esc(M.cart)}" placeholder="Nombre"></label><label class="grow">Nombre del archivo <input id="chkName" value="${esc(M.name)}"></label>`;
+    ? `<label>Draft <input id="chkDraft" value="${esc(M.draft)}" maxlength="3" size="3"></label><label>Estado <input id="chkEstado" list="chkEstados" value="${esc(chkEstado(M))}" placeholder="Elegí o escribí" size="22"></label><datalist id="chkEstados">${CHK_ESTADOS.map(x => `<option value="${esc(x)}">`).join('')}</datalist><label>Diseñador <input id="chkDes" value="${esc(M.des)}" placeholder="Nombre"></label><label>Verificador <input id="chkVer" value="${esc(M.ver)}" placeholder="Nombre"></label><label class="grow">Archivo AIXM <input id="chkAixm" value="${esc(M.aixm)}" placeholder="Nombre / versión del diseño"></label><label class="grow">Nombre del archivo <input id="chkName" value="${esc(M.name)}"></label>`
+    : `<label>Draft <input id="chkDraft" value="${esc(M.draft)}" maxlength="3" size="3"></label><label>Estado <input id="chkEstado" list="chkEstados" value="${esc(chkEstado(M))}" placeholder="Elegí o escribí" size="22"></label><datalist id="chkEstados">${CHK_ESTADOS.map(x => `<option value="${esc(x)}">`).join('')}</datalist><label>Cartógrafo <input id="chkCart" value="${esc(M.cart)}" placeholder="Nombre"></label><label class="grow">Nombre del archivo <input id="chkName" value="${esc(M.name)}"></label>`;
   const what = vi ? 'Verificación' : 'Checklist';
   let sec = null;
   box.innerHTML = `${tabs}<div class="chkHead"><h3>${title}</h3><p class="hint">${hint}</p>${warn}</div>
@@ -4523,7 +4535,7 @@ $('chk').addEventListener('click', async e => {
   if (tb) { chkWhich = tb.dataset.chkw; try { localStorage.setItem('cmp.chkWhich', chkWhich); } catch { /* sin almacenamiento */ } renderChk(); return; }
   const r = S.results[S.cur], M = r && r.chks && r.chks[chkWhich]; if (!M) return;
   const sb = e.target.closest('[data-st]');
-  if (sb) { const row = sb.closest('.chkRow'), m = M.items[+row.dataset.i]; m.st = m.st === sb.dataset.st ? '' : sb.dataset.st; row.className = `chkRow st${m.st || '0'}`; row.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', b.dataset.st === m.st)); renderChkEnd(M); return; }
+  if (sb) { const row = sb.closest('.chkRow'), m = M.items[+row.dataset.i]; m.st = m.st === sb.dataset.st ? '' : sb.dataset.st; row.className = `chkRow st${m.st || '0'}`; row.querySelectorAll('[data-st]').forEach(b => b.setAttribute('aria-pressed', b.dataset.st === m.st)); renderChkEnd(M); if (M.estado == null && $('chkEstado')) $('chkEstado').value = chkEstado(M); return; }
   if (e.target.closest('#chkAllS')) { for (const m of M.items) if (!m.man && !m.st && chkOkOnly(m)) m.st = 'S'; renderChk(); return; }
   const sg = e.target.closest('[data-sug]');
   if (sg) {
@@ -4549,7 +4561,8 @@ $('chk').addEventListener('input', e => {
   if (e.target.dataset.ns != null) { const m = M.items[+e.target.dataset.ns]; m.ns = e.target.value; sync(m.ns, e.target.dataset.ns); return; }
   if (e.target.id === 'chkOther') { M.other = e.target.value; sync(M.other, 'o'); return; }
   const fname = () => chkFileName(M.src.chartFile, M.draft, M.vi && M.type);
-  if (e.target.id === 'chkDraft') { M.draft = e.target.value.trim() || 'A'; if (!M.nameEdited) { M.name = fname(); $('chkName').value = M.name; } }
+  if (e.target.id === 'chkDraft') { chkSetDraft(M, e.target.value.trim().replace(/^draft\s*/i, '').toUpperCase() || 'A'); if (!M.nameEdited) { M.name = fname(); $('chkName').value = M.name; } }
+  if (e.target.id === 'chkEstado') M.estado = e.target.value;
   if (e.target.id === 'chkCart') { M.cart = e.target.value; try { localStorage.setItem('cmp.cart', M.cart); } catch { /* sin almacenamiento */ } }
   if (e.target.id === 'chkDes') M.des = e.target.value;
   if (e.target.id === 'chkVer') { M.ver = e.target.value; try { localStorage.setItem('cmp.ver', M.ver); } catch { /* sin almacenamiento */ } }

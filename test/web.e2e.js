@@ -337,8 +337,21 @@ const shots = process.argv[2];
           if (!x.includes('VERIFICACI') || !x.includes('SADF') || !x.includes('AIXM de prueba v9') || !x.includes('☒')) throw new Error('el Word de la verificación no quedó completado');
         }
       }
+      // Draft uno solo por carta: se escribe en la VI y la LRC sale con el mismo; Estado lo elige el usuario
+      await p.fill('#chkDraft', 'b'); await p.fill('#chkEstado', 'Aprobado con observaciones');
+      {
+        const d = p.waitForEvent('download', { timeout: 60000 }); await p.click('#chkWord'); const f = await d;
+        const x = await (await require('jszip').loadAsync(require('fs').readFileSync(await f.path()))).file('word/document.xml').async('string');
+        if (f.suggestedFilename() !== 'sadf-carta_LVL_Draft_B.docx' || !x.includes('Aprobado con observaciones') || !/<w:t[^>]*>B<\/w:t>/.test(x)) throw new Error('la VI no tomó el Draft B o el Estado: ' + f.suggestedFilename());
+      }
       await p.click('#chk [data-chkw=lrc]');
       await p.waitForSelector('#chkCart', { timeout: 30000 });
+      if (await p.inputValue('#chkDraft') !== 'B') throw new Error('la LRC tiene que tomar el Draft escrito en la VI');
+      {
+        const d = p.waitForEvent('download', { timeout: 60000 }); await p.click('#chkWord'); const f = await d;
+        const x = await (await require('jszip').loadAsync(require('fs').readFileSync(await f.path()))).file('word/document.xml').async('string');
+        if (f.suggestedFilename() !== 'sadf-carta_LRC_Draft_B_Cartografía.docx' || !/DRAFT:\s*(<[^>]+>\s*)*B</.test(x)) throw new Error('la LRC no salió con Draft B: ' + f.suggestedFilename());
+      }
       // reporte y tabla, sin carta: el mismo modo compara reporte con tabla (A = reporte, C = ARINC 424)
       await p.click('#delB'); if (await p.isVisible('#delT')) await p.click('#delT');
       const rtA = await p.textContent('#nameA'), rtC = await p.textContent('#nameC');
