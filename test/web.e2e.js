@@ -335,6 +335,13 @@ const shots = process.argv[2];
           const JSZip = require('jszip'), z = await JSZip.loadAsync(require('fs').readFileSync(await f.path()));
           const x = await z.file('word/document.xml').async('string');
           if (!x.includes('VERIFICACI') || !x.includes('SADF') || !x.includes('AIXM de prueba v9') || !x.includes('☒')) throw new Error('el Word de la verificación no quedó completado');
+        } else {
+          // el apartado 1 lo numera Word solo: en el PDF los números tienen que salir igual
+          const pd = await require('pdfjs-dist/legacy/build/pdf.js').getDocument({ data: new Uint8Array(require('fs').readFileSync(await f.path())), isEvalSupported: false, verbosity: 0 }).promise, tx = [];
+          for (let i = 1; i <= pd.numPages; i++) tx.push(...(await (await pd.getPage(i)).getTextContent()).items.map(t => t.str.trim()));
+          if (tx.some(t => /^P[aá]gina \d+ de \d+$/.test(t))) throw new Error('el PDF arrastra el número de página guardado en la plantilla');
+          const falta = vi.map(v => v[0]).filter(n => /^\d+\.\d+$/.test(n) && !tx.includes(n));
+          if (!vi.some(v => v[0] === '1.1') || falta.length) throw new Error('ítems sin número en el PDF de la verificación: ' + falta.join(' '));
         }
       }
       // Draft uno solo por carta: se escribe en la VI y la LRC sale con el mismo; Estado lo elige el usuario

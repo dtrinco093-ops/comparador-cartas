@@ -199,6 +199,7 @@ En el mismo panel, la pestaña **Verificación independiente (diseño)** complet
 Las plantillas de verificación son los modelos recibidos **en blanco**: `plantillas/BXX_LVL_Draft_X.docx`, `CXX_LVA_Draft_X.docx` y `DXX_LVS_Draft_X.docx`, sin nombres, marcas, observaciones ni autor del archivo. Se mantienen su formato, numeración y textos (incluido el título «LISTA DE VERIFICACIÓN (STAR)», sin «INDEPENDIENTE», y la numeración repetida 2.24/2.25 de la SID). Esas dos filas repetidas de la SID son «N/A» sin contenido: la app las saca de la pantalla y del Word que genera (una fila «N/A» con un número que ya apareció). El archivo de la plantilla no se toca; conviene corregirlo en el modelo oficial.
 
 - **Draft:** es uno solo por carta. Lo que se escribe en la LRC vale para la VI y al revés, también si se vuelve a comparar la misma carta. Se puede escribir «b» o «Draft B», y queda «B».
+- **PDF de la VI:** los números 1.1 a 1.7 son una lista automática de Word (la celda no tiene texto); el PDF los escribe igual que en pantalla. El número de página es el del PDF, no el guardado en el pie de la plantilla.
 - **Estado** (cuadro «Aprobación para seguir adelante»): lo elige o escribe el usuario, con sugerencias (Aprobado, Aprobado con observaciones, Requiere revisión, Nuevo draft). Si no lo toca, va la sugerencia automática: con ítems U/N, «Requiere revisión» (VI) o «Nuevo draft» (LRC); sin ítems U/N, vacío.
 
 ## Reporte de diseño vs carta

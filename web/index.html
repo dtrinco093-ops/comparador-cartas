@@ -4417,7 +4417,7 @@ async function chkPdf(r, which) {
     if (img) { const f = T.zip.file('word/' + img.replace(/^\.\//, '')); if (f) { const b = await f.async('base64'), el = new Image(); el.src = 'data:image/png;base64,' + b; await el.decode().catch(() => {}); if (el.naturalWidth) { const cv = document.createElement('canvas'); cv.width = el.naturalWidth; cv.height = el.naturalHeight; const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(el, 0, 0); logo = { src: cv.toDataURL('image/jpeg', 0.92), ar: el.naturalHeight / el.naturalWidth }; } } }
   }
   const fName = ref('footerReference') && relOf(rels, ref('footerReference'));
-  if (fName) { const fx = new DOMParser().parseFromString(await T.zip.file('word/' + fName).async('string'), 'application/xml'); foot = wEls(fx, 'p').map(wPText).map(s => s.trim()).filter(s => s && !/^\d+\s*\/\s*\d+$/.test(s)); }
+  if (fName) { const fx = new DOMParser().parseFromString(await T.zip.file('word/' + fName).async('string'), 'application/xml'); foot = wEls(fx, 'p').map(wPText).map(s => s.trim()).filter(s => s && !/^(?:p[aá]gina\s*)?\d+\s*(?:\/|de)\s*\d+$/i.test(s)); }
   const cellOf = tc => {
     const txt = wText(tc).replace(/\n{3,}/g, '\n\n').trim(), shd = wEls(tc, 'shd')[0], fill = shd && shd.getAttributeNS(W_NS, 'fill');
     const runs = wEls(tc, 'r').filter(x => wEls(x, 't').some(t => t.textContent.trim())), bold = runs.length && runs.every(x => wEls(x, 'b').some(b => b.getAttributeNS(W_NS, 'val') !== '0'));
@@ -4426,11 +4426,13 @@ async function chkPdf(r, which) {
     const box = /^[☐☒]$/.test(txt) ? txt : null;
     return { content: box ? '' : pdfSafe(txt.replace(/☐/g, '[ ] ').replace(/☒/g, '[X] ')), colSpan: wSpan(tc), styles: st, box };
   };
+  // el apartado 1 de la VI lo numera Word (lista automática): la celda no tiene texto y en el PDF salía vacía
+  const numOf = new Map(T.items.map(it => [it.tr, it.num]));
   let y = TOP;
   for (const t of T.tables) {
     const grid = wEls(t, 'gridCol').filter(g => wUp(g, 'tbl') === t).map(g => (+g.getAttributeNS(W_NS, 'w') || 500) / 56.7);
     const sc = Math.min(1, (PW - 2 * M) / grid.reduce((a, b) => a + b, 0)), cols = {}; grid.forEach((w, i) => { cols[i] = { cellWidth: w * sc }; });
-    let body = wRows(t).map(tr => wCells(tr).map(cellOf)).filter(row => row.length), head;
+    let body = wRows(t).map(tr => { const row = wCells(tr).map(cellOf), n = numOf.get(tr); if (n && row[0] && !row[0].content) { row[0].content = n; row[0].styles.fontStyle = 'bold'; } return row; }).filter(row => row.length), head;
     if (body.length > 1 && /verificar/i.test(body[0].map(c => c.content).join(' '))) { head = [body[0].map(c => ({ ...c, styles: { ...c.styles, fontStyle: 'bold' } }))]; body = body.slice(1); }
     if (y > PH - BOT - 20) { doc.addPage(); y = TOP; }
     doc.autoTable({ startY: y, margin: { left: M, right: M, top: TOP, bottom: BOT }, head, body, theme: 'grid', showHead: 'everyPage', headStyles: { fillColor: [219, 229, 241], textColor: INK, lineColor: [60, 60, 60], lineWidth: 0.15 }, columnStyles: cols, tableWidth: grid.reduce((a, b) => a + b, 0) * sc,
