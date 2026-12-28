@@ -653,11 +653,37 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       if (pg.kind !== 'table') continue;
       const rows = parseTablePage(pg);
       const key = pg.proc || ('Tabla pág. ' + pg.num);
-      if (!map.has(key)) map.set(key, { proc: key, title: pg.title, pages: [], rows: [], margins: [] });
+      if (!map.has(key)) map.set(key, { proc: key, title: pg.title, pages: [], rows: [], margins: [], named: !!pg.proc, part: pg.part || 1, of: pg.of || 1, lastPart: pg.part || 1 });
+      map.get(key).lastPart = pg.part || 1;
       const t = map.get(key); t.pages.push(pg.num); t.rows.push(...rows); t.margins.push(marginInfo(pg));
       (t.areas = t.areas || {})[pg.num] = rows.area || null;
     }
-    return map;
+    return new Map(joinTables([...map.values()]).map(t => [t.proc, t]));
+  }
+  // Hojas de una misma tabla que quedaron como tablas distintas: la ARINC cargada en un PDF por hoja, o una hoja de
+  // continuación sin el nombre completo del procedimiento. Sin unirlas, cada parte se comparaba con todo el reporte y le
+  // «faltaban» los fijos de la otra. Dos copias o versiones de la misma tabla (mismas filas) no se unen.
+  // No modifica las tablas recibidas: devuelve objetos nuevos donde une.
+  function joinTables(list) {
+    const sig = r => [r.seq, r.fix, r.pt].join('|'), baseOf = p => p.split(' · ')[0];
+    const joinable = (u, t) => {
+      if (!u.rows.length || !t.rows.length) return false;
+      const S = new Set(u.rows.map(sig)), rep = t.rows.filter(r => S.has(sig(r))).length;
+      if (rep >= Math.min(u.rows.length, t.rows.length) * 0.5) return false;
+      if (u.named && t.named && u.proc === t.proc) return true;
+      // nombre incompleto en una de las dos (sin nombre o sin designador): tiene que ser la hoja que sigue
+      const partial = !u.named || !t.named || (baseOf(u.proc) === baseOf(t.proc) && (u.proc === baseOf(u.proc) || t.proc === baseOf(t.proc)));
+      const a = +u.rows[u.rows.length - 1].seq, b = +t.rows[0].seq;
+      return partial && ((t.of > 1 && t.of === u.of && t.part === u.lastPart + 1) || (t.rows[0].pt !== 'IF' && b > a));
+    };
+    const out = [];
+    for (const t of list.slice().sort((a, b) => (a.named && b.named && a.proc === b.proc ? (a.part || 1) - (b.part || 1) : 0))) {
+      const i = out.findIndex(u => joinable(u, t));
+      if (i < 0) { out.push(t); continue; }
+      const u = out[i], best = !u.named || (t.named && t.proc.length > u.proc.length) ? t : u;
+      out[i] = { ...u, proc: best.proc, title: best.title, named: u.named || t.named, lastPart: t.lastPart, pages: u.pages.concat(t.pages), rows: u.rows.concat(t.rows), margins: (u.margins || []).concat(t.margins || []), areas: { ...(u.areas || {}), ...(t.areas || {}) } };
+    }
+    return out;
   }
 
   /* ---------- Márgenes: encabezado, pie y textos de borde (fecha de diseño, cambios, criterio) ----------
@@ -2720,7 +2746,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       add({ ref: 'Margen', field: 'Fecha de diseño', expected: R.designDate, found: g ? g.toUpperCase() : '—', status: g && tok(g) === tok(R.designDate) ? 'OK' : g ? 'DIFERENCIA' : 'NO ENCONTRADO', pos: on(r), at: off(r) });
     }
     // Tablas de codificación cargadas junto con la carta: coordenadas de cada fijo contra el reporte
-    for (const t of side.tables || []) out.push(...compareReportTable(R, t));
+    for (const t of side.tables || []) out.push(...compareReportTable(R, t, { also: fixesOf(side.tables) }));
     // Escala gráfica contra la grilla de la carta
     if (G && G.src === 'grilla') {
       const nm = runs.find(r => r.t === 'NM' && Math.abs(r.ang) < 3 && runs.some(q => q.t === '0' && Math.abs(q.y - r.y) <= 6 && r.x - q.x > 0 && r.x - q.x < 120));
@@ -2778,6 +2804,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
      - altitudes: la restricción codificada no puede quedar por debajo de la mínima del reporte, y la altitud que el reporte manda
        a la carta (azul) tiene que estar codificada.
      opt.side: casillero de la tabla, para marcar las celdas con círculos. */
+  const fixesOf = tables => new Set((tables || []).flatMap(t => t.rows.map(r => r.fix)).filter(Boolean));
   function compareReportTable(R, t, opt = {}) {
     const out = [], base = { kind: 'Reporte vs tabla', proc: t.proc }, sd = opt.side;
     const cells = (r, ...ks) => sd ? cellsOf(...ks.map(k => cellOf(r, k, sd))) : undefined;
@@ -2790,7 +2817,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       const d = Math.max(Math.abs(f.coord.lat - r.lat), Math.abs(f.coord.lon - r.lon)) * 3600;
       out.push(F({ ...base, ref: r.fix, seq: r.seq, field: 'Coordenadas (tabla)', expected: f.coord.txt, found: r.coordTxt, status: d <= 0.006 ? 'OK' : 'DIFERENCIA', note: d <= 0.006 ? '' : `Diferencia de ${d >= 60 ? (d / 60).toFixed(1) + "'" : d.toFixed(2) + '"'} · tabla pág. ${r.page}, secuencia ${r.seq}`, page: r.page, side: sd, cells: cells(r, 'coordTxt') }));
     }
-    for (const f of R.fixes) if (!seen.has(f.ident) && !/NAVAID/i.test(f.cat || '')) out.push(F({ ...base, ref: f.ident, field: 'Fijo', expected: f.ident, found: '—', status: 'REVISAR', note: 'Está en el reporte y no en la tabla' }));
+    // opt.also: fijos de las otras tablas cargadas del procedimiento (si está en alguna, no falta)
+    for (const f of R.fixes) if (!seen.has(f.ident) && !(opt.also && opt.also.has(f.ident)) && !/NAVAID/i.test(f.cat || '')) out.push(F({ ...base, ref: f.ident, field: 'Fijo', expected: f.ident, found: '—', status: 'REVISAR', note: 'Está en el reporte y no en la tabla' }));
     if (!opt.full) return out;
 
     const segs = segments(t.rows), isHold = pt => /^H[MAF]$/.test(pt || '');
@@ -3145,7 +3173,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -3203,9 +3231,10 @@ function mergeDocs(list) {
       if (t.areas) t.areas = Object.fromEntries(Object.entries(t.areas).map(([k, v]) => [nn(+k), v]));
       (t.margins || []).forEach(m => { m.page = nn(m.page); });
     }
-    for (const [k, t] of d.data.tables) put(tables, k, t);
     for (const [k, r] of d.data.reports) put(reports, k, r);
   });
+  // la misma tabla repartida en varios PDF (una hoja por archivo) es una sola tabla
+  for (const t of E.joinTables(list.flatMap(d => [...d.data.tables.values()]))) put(tables, t.proc, t);
   return { pages, tables, reports };
 }
 /* Los PDF cargados forman un solo conjunto (S.files). Cada uno se clasifica por lo que tiene adentro (reporte, carta,
@@ -3509,7 +3538,7 @@ $('go').addEventListener('click', async () => {
           // «ARINC vs altitud mínima» ya sale de reporte–carta.
           fs = fs.filter(f => f.kind !== 'Reporte vs tabla');
           for (const { t, side } of tabS) {
-            fs.push(...E.compareReportTable(R, t, { ...o, full: true, side }).filter(f => f.field !== 'ARINC vs altitud mínima'));
+            fs.push(...E.compareReportTable(R, t, { ...o, full: true, side, also: E.fixesOf(tables) }).filter(f => f.field !== 'ARINC vs altitud mínima'));
             fs.push(...E.compareChartTable(chart, t, o));
             if ($('optCons').checked) fs.push(...E.checkTable(t, { ...o, side }));
           }

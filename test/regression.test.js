@@ -977,3 +977,21 @@ test('STAR DF23: encabezado girado a la derecha, numeración tabulada y renglón
   assert.strictEqual(num.filter(f => /«2\)» en vez de «1\)»/.test(f.found)).length, 1);
   assert.ok(!F.some(f => f.field === 'Texto' && (f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO')));
 });
+
+test('tabla ARINC repartida (un PDF por hoja u hoja sin nombre): se compara como una sola tabla', { skip: !['be13x-iac-reporte.pdf', 'be13x-iac-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const R = [...(await readPdf(S('be13x-iac-reporte.pdf'))).reports.values()][0], D = await readPdf(S('be13x-iac-tabla.pdf'));
+  const whole = [...D.tables.values()][0], cmp = ts => ts.flatMap(t => E.compareReportTable(R, t, { ...E.DEFAULTS, full: true, side: 'C' }));
+  const part = (n, extra = {}) => [...E.collectTables([{ ...D.pages[n - 1], ...extra }]).values()][0];
+  const same = (ts, msg) => { assert.strictEqual(ts.length, 1, msg); assert.deepStrictEqual(ts[0].rows.map(r => r.seq + r.fix), whole.rows.map(r => r.seq + r.fix), msg); assert.deepStrictEqual(notOk(cmp(ts)), notOk(cmp([whole])), msg); };
+  // sin unir, a cada parte le «faltan» los fijos de la otra
+  assert.ok(cmp([part(1), part(2)]).filter(f => f.field === 'Fijo' && f.found === '—').length > 5);
+  same(E.joinTables([part(1), part(2)]), 'un PDF por hoja');
+  same(E.joinTables([part(2), part(1)]), 'cargados al revés');
+  same([...E.collectTables([D.pages[0], { ...D.pages[1], proc: '' }]).values()], 'hoja 2 sin nombre');
+  // no se tocan las tablas originales, y dos copias de la misma tabla no se suman
+  const a = part(1), n = a.rows.length; E.joinTables([a, part(2)]); assert.strictEqual(a.rows.length, n);
+  assert.strictEqual(E.joinTables([whole, { ...whole }]).length, 2);
+  // un fijo que de verdad falta en todas las hojas se sigue avisando
+  const [t] = E.joinTables([part(1), part(2)]), sin = { ...t, rows: t.rows.filter(r => r.fix !== 'PAKEG') };
+  assert.ok(cmp([sin]).some(f => f.ref === 'PAKEG' && f.field === 'Fijo' && f.status === 'REVISAR'));
+});
