@@ -354,7 +354,7 @@ En **Reporte - carta - tabla** hay un casillero opcional para los obstáculos de
 | Posición de cada obstáculo del reporte | base del XML (o del KMZ) | 3 m |
 | Elevación de cada obstáculo del reporte | elevación **+ precisión vertical** de la base | 0,1 ft |
 | Obstáculo determinante de cada tramo | carpetas «Controlling obstacle» del KMZ, por fase y variante | mismo punto y elevación |
-| Cada cota de la planta de la carta | obstáculo de ese valor junto al rótulo (o punto de terreno del reporte) | 14 pt; 24 pt la cota máxima |
+| Cada cota de la planta de la carta | obstáculo de ese valor junto al rótulo (o punto de terreno del reporte) | 14 pt; 35 pt la cota máxima, que lleva flecha |
 
 - **Solo con KMZ** la elevación es menos exacta: el KMZ no trae la precisión vertical, así que se acepta la elevación sola, + 0,5 m o + 1 m.
 - Los puntos de **terreno (DTM)** no están en la base: no se marcan como error. Una cota que no es de ningún obstáculo queda en *Revisar*, porque puede ser terreno.
@@ -362,7 +362,9 @@ En **Reporte - carta - tabla** hay un casillero opcional para los obstáculos de
 - Si la grilla de la carta no se puede leer, la posición es aproximada y las cotas dudosas quedan en *Revisar*.
 - La tabla «Controlling Obstacles (Cont.)» del reporte también se lee: sus determinantes tienen que tener cota en la carta.
 - **No detecta** un obstáculo mal cargado en FPDAM (el error está en el XML, el KMZ y el reporte a la vez) ni busca obstáculos más altos dentro de las áreas de protección. Tampoco lee los obstáculos cargados como polígono: avisa cuántos son.
-- Probado con archivos reales de una sola aproximación (RNP RWY 35 de SADP). No hay todavía un KMZ de SID o STAR.
+- Probado con archivos reales de una aproximación (RNP RWY 35 de SADP), una SID (RNP RWY 35 de SAEZ) y una STAR (RNP RWY 17 de SAEZ).
+
+**Ubicación en el mapa.** La carta se ubica con todos los rótulos de la grilla a la vez (escala, giro y traslación por mínimos cuadrados). En las 11 cartas de prueba el peor residuo es de 1 pt. Los obstáculos del reporte que caen fuera del marco del mapa se juntan en un solo renglón que no pide corrección; los que quedan debajo de un recuadro «fuera de escala» siguen en *Revisar*.
 
 El diseño y las alternativas están en [docs/obstaculos-xml-kmz.md](docs/obstaculos-xml-kmz.md).
 

@@ -10,7 +10,7 @@
 - El reporte publica elevación + precisión vertical. Con el XML se compara exacto (0,1 ft; 3 m). Solo con KMZ se acepta la elevación sola, + 0,5 m o + 1 m, y se aclara.
 - Se busca por número y, si no aparece cerca, por posición. Los puntos de terreno (DTM) no están en la base: se comparan con el KMZ.
 - Determinantes: los del KMZ de cada fase tienen que estar en la tabla del reporte (LNAV y Baro VNAV por separado) y al revés.
-- Carta: cada cota tiene que ser un obstáculo de la base ubicado a 14 pt o menos del rótulo (24 pt la cota máxima, que lleva flecha). Medido en 6 cartas: 4 a 13 pt, y 22 pt como mucho la máxima. Si el valor no corresponde a ninguno queda en «Revisar», porque puede ser terreno; si difiere 1 o 2 pies, «Diferencia».
+- Carta: cada cota tiene que ser un obstáculo de la base ubicado a 14 pt o menos del rótulo (35 pt la cota máxima, que lleva flecha). Medido en 8 cartas: 4 a 13 pt, y 27 pt como mucho la máxima. Si el valor no corresponde a ninguno queda en «Revisar», porque puede ser terreno; si difiere 1 o 2 pies, «Diferencia».
 
 **Alternativas descartadas:** solo reporte (sale del mismo FPDAM, coincide casi siempre) y buscar obstáculos más altos dentro de las áreas de protección (falsos avisos en áreas secundarias y tramos con pendiente; queda para otra etapa).
 

@@ -915,8 +915,6 @@ test('NDB RWY 31 (SABE): esperas con datos dentro del óvalo, fijos rotulados po
     "DIFERENCIA Reporte vs carta | Obstáculo 802' | Cota en la carta",
     'DIFERENCIA Reporte vs carta | Espera EVLES | Altitud mínima (MHA)',
     'DIFERENCIA Reporte vs carta | Tramo UVLIN→BE006 | Curso del tramo (reporte)',
-    "REVISAR Reporte vs carta | Obstáculo 515' | Cota en la carta",
-    "REVISAR Reporte vs carta | Obstáculo 597' | Cota en la carta",
     "REVISAR Reporte vs carta | Obstáculo 90' | Cota en la carta",
     'REVISAR Reporte vs carta | BE001 | Fijo en la carta',
     'REVISAR Reporte vs carta | Comunicaciones | Bloque de comunicaciones',
@@ -1106,4 +1104,60 @@ test('obstáculos: el reporte de la RWY 35 trae las tablas LNAV y Baro VNAV, y l
 test('ubicación por fijos: el mapa no se inclina con la longitud', () => {
   const G = E.georef(chartOf([]), FIX); assert.strictEqual(G.src, 'fijos');
   for (const [la, lo] of [[-34.5, -58.7], [-34.8, -58.3], [-34.55, -58.35]]) { const a = G({ lat: la, lon: lo }), b = xy(la, lo); assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.5, JSON.stringify([a, b])); }
+});
+
+/* STAR RWY 17 y SID RWY 35 (SAEZ): primer juego completo con XML y KMZ de los dos tipos */
+const grid = (sk, pts) => { // rótulos de una grilla girada: [texto, lat|null, lon|null, x o y conocida]
+  const g = 0.045, k = 420, c = Math.cos(34.65 * Math.PI / 180), f = (la, lo) => { const U = k * c * (lo + 58.5) + 220, V = -k * (la + 34.65) + 220; return { x: (U - g * V) / (1 + g * g), y: (V + g * U) / (1 + g * g) }; };
+  return { f, runs: pts.map(([t, la, lo]) => lab(t, f(la, lo), 0, 0, 4)).concat(sk ? [sk] : []) };
+};
+test('ubicación por la grilla girada: sin ningún paralelo ni meridiano repetido en los dos bordes, y con un rótulo mal leído', () => {
+  const G4 = [["34º20'", -34.2, -58.8], ["34º40'", -34.3, -58.1]].map(([t], i) => [t, i ? -34 - 40 / 60 : -34 - 20 / 60, i ? -58.05 : -58.95]);
+  const pts = G4.concat([["58º50'", -34.2, -58 - 50 / 60], ["58º20'", -35.05, -58 - 20 / 60]]), { f, runs } = grid(null, pts);
+  const pg = { num: 1, W: 460, H: 460, kind: 'chart', runs: runs.concat(FIX.map(x => lab(x.ident, f(x.coord.lat, x.coord.lon), 0, 0, 7))) };
+  const G = E.georef(pg, FIX); assert.strictEqual(G.src, 'grilla');
+  for (const [la, lo] of [[-34.3, -58.9], [-35, -58.1], [-34.65, -58.5]]) { const a = G({ lat: la, lon: lo }), b = f(la, lo); assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.5, JSON.stringify([a, b])); }
+  // un rótulo corrido 60 pt: no se ajusta la grilla con él, se usan los fijos
+  const bad = { ...pg, runs: pg.runs.concat(lab("34º50'", f(-34 - 50 / 60, -58.95), 0, 60, 4)) };
+  assert.notStrictEqual((E.georef(bad, FIX) || {}).src, 'grilla');
+});
+
+const EZ = ['ez17-star-reporte.pdf', 'ez17-star-carta.pdf', 'ez17-star-tabla.pdf', 'ez17-star-texto.pdf'].map(S), EZS = ['ez35-sid-reporte.pdf', 'ez35-sid-carta.pdf', 'ez35-sid-tabla.pdf'].map(S);
+test('STAR RWY 17 (SAEZ): rótulos encimados, espera con FL, WD en curva, «En carta / En otra hoja» y obstáculos fuera del mapa', { skip: !EZ.every(f => fs.existsSync(f)) }, async () => {
+  const [R0, C, T, X] = await Promise.all(EZ.map(f => readPdf(f))), R = [...R0.reports.values()][0];
+  const pg = C.pages.find(p => p.kind === 'chart'), rc = E.compareReportChart(R, { pages: C.pages.concat(X.pages.map(p => ({ ...p, textSheet: true }))), tables: [...T.tables.values()] }, E.DEFAULTS);
+  const one = (ref, field) => { const r = rc.filter(f => f.ref === ref && f.field === field); assert.strictEqual(r.length, 1, `${ref} | ${field}: ${r.length}`); return r[0]; };
+  assert.ok(pg.runs.some(r => r.t === 'GAXAV') && pg.runs.some(r => r.t === 'SAP39'), '«GAXAV» y un «SAP 39» tapado son dos rótulos');
+  for (const h of ['ASADA', 'GAXAV', 'KABUN', 'TENIL']) assert.strictEqual(one('Espera ' + h, 'Distancia WD').status, 'OK', h);
+  // el reporte se contradice: FL130 en 19. Holding, 7000 ft en 18. Controlling Obstacles y en la carta. Un solo aviso
+  const k = one('Espera KABUN', 'Altitud mínima (MHA)'); assert.deepStrictEqual([k.status, k.expected, k.found], ['DIFERENCIA', 'MHA FL130', "MHA7000'"]); assert.match(k.note, /se contradice/);
+  assert.strictEqual(E.arbitrate([k])[0].whoTxt, 'reporte', 'el error está en el reporte, no en la carta');
+  assert.doesNotMatch(one("Obstáculo 597'", 'Cota en la carta').note, /00'/, 'un rótulo de la grilla no es una cota');
+  assert.ok(!rc.some(f => f.ref === 'Espera KABUN' && f.field === 'Consistencia del reporte'));
+  const v = one('Espera ASADA', 'Velocidad máxima'); assert.deepStrictEqual([v.status, v.expected], ['DIFERENCIA', 'MAX 220 KT']);
+  assert.ok(!rc.some(f => f.field === 'Texto en otra página' || /^EN (CARTA|OTRA HOJA)$/.test(f.expected)));
+  assert.ok(rc.filter(f => f.ref === 'Cambios (Remarks)').every(f => f.status === 'OK'), '«Change:» y «Changes:» son el mismo rótulo');
+  assert.deepStrictEqual(rc.filter(f => f.field === 'Cota en la carta' && f.status !== 'OK').map(f => f.ref), ["Obstáculo 597'", "Obstáculo 271'"]);
+  assert.match(one("Obstáculo 271'", 'Cota en la carta').note, /fuera de escala/);
+  assert.strictEqual(one('Obstáculos fuera del mapa', 'Cota en la carta').found, "630', 515', 266'");
+  // «-FL 160» del reporte = «-FL160» de la ARINC; con otro signo es una diferencia
+  const t = [...T.tables.values()][0], az = tb => E.compareReportTable(R, tb, { ...E.DEFAULTS, full: true, side: 'C' }).filter(f => f.ref === 'ASADA' && f.field === 'Altitud para la carta (azul)').map(f => f.status);
+  assert.deepStrictEqual(az(t), ['OK']);
+  assert.deepStrictEqual(az({ ...t, rows: t.rows.map(r => r.fix === 'ASADA' ? { ...r, alt: '+FL160' } : r) }), ['DIFERENCIA']);
+});
+
+test('SID RWY 35 (SAEZ): todo coincide salvo el bloque de comunicaciones, que en el reporte es una imagen', { skip: !EZS.every(f => fs.existsSync(f)) }, async () => {
+  const fs_ = await trio('ez35-sid-reporte.pdf', 'ez35-sid-carta.pdf', 'ez35-sid-tabla.pdf');
+  assert.deepStrictEqual(fs_.filter(f => f.status !== 'OK').map(f => f.ref), ['Comunicaciones']);
+});
+
+test('obstáculos: KMZ reales de una STAR y una SID, con sus determinantes por tramo y transición', { skip: !['ez17-star', 'ez35-sid'].every(n => ['.kmz', '-reporte.pdf', '-carta.pdf'].every(x => fs.existsSync(S(n + x)))) }, async () => {
+  for (const [n, ctrl, bad] of [['ez17-star', 24, [['DIFERENCIA', 'Cota contra la base', "Obstáculo 295'"]]], ['ez35-sid', 16, []]]) {
+    const zip = await require('jszip').loadAsync(fs.readFileSync(S(n + '.kmz'))), O = E.parseObstacleKml(await zip.file(/\.kml$/i)[0].async('string'));
+    assert.deepStrictEqual([O.db.length, O.ctrl.length], [4865, ctrl], n);
+    const R = [...(await readPdf(S(n + '-reporte.pdf'))).reports.values()][0], pg = (await readPdf(S(n + '-carta.pdf'))).pages.find(p => p.kind === 'chart');
+    const f = E.locateInReport(R, E.compareObstacles(R, pg, E.mergeObstacles([O]))); assert.deepStrictEqual(obFail(f), bad, n);
+    // el 295' no está en el reporte: no se señala el renglón de otro obstáculo con un nombre parecido
+    for (const x of f.filter(x => x.kind === 'Obstáculos vs carta')) assert.strictEqual(!!x.rep, R.obstacles.some(o => Math.round(o.elev) === parseInt(x.found, 10)) || (R.highest && R.highest.label === parseInt(x.found, 10)), n + ' ' + x.ref);
+  }
 });
