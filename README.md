@@ -360,7 +360,7 @@ En **Reporte - carta - tabla** hay un casillero opcional para los obstáculos de
 - Los puntos de **terreno (DTM)** no están en la base: no se marcan como error. Una cota que no es de ningún obstáculo queda en *Revisar*, porque puede ser terreno.
 - Una cota a 1 o 2 pies del valor de la base es *Diferencia*; el redondeo es el de siempre (la más alta, hacia arriba).
 - Si la grilla de la carta no se puede leer, la posición es aproximada y las cotas dudosas quedan en *Revisar*.
-- La tabla «Controlling Obstacles (Cont.)» del reporte también se lee. **Llevan cota en la carta** todos los determinantes de LNAV y, de Baro VNAV, solo los de la final y el primer tramo de la frustrada. Los demás de Baro VNAV no se reclaman; si su cota está, se controla igual.
+- La tabla «Controlling Obstacles (Cont.)» del reporte también se lee. **Llevan cota en la carta** todos los determinantes de LNAV y, de Baro VNAV, solo los de la final y el primer tramo de la frustrada. Los de la superficie VSS no llevan. Los que no llevan no se reclaman; si su cota está, se controla igual.
 - **No detecta** un obstáculo mal cargado en FPDAM (el error está en el XML, el KMZ y el reporte a la vez) ni busca obstáculos más altos dentro de las áreas de protección. Tampoco lee los obstáculos cargados como polígono: avisa cuántos son.
 - Probado con archivos reales de una aproximación (RNP RWY 35 de SADP), una SID (RNP RWY 35 de SAEZ) y una STAR (RNP RWY 17 de SAEZ).
 

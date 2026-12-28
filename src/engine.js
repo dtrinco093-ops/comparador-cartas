@@ -1808,12 +1808,14 @@
   // Cada fila de "Controlling Obstacles" corresponde a un tramo. Si la cantidad de filas coincide con la de
   // tramos de la transición se asignan en orden; si no, por cercanía geométrica respetando el orden.
   // Qué determinantes llevan cota en la carta: los de LNAV, todos; de Baro VNAV, solo la final y el primer tramo de la frustrada.
+  // Los de la superficie VSS no llevan, en ninguna tabla.
   // Los dos primeros tramos de la frustrada pueden figurar igual («Missed Approach - CF»): cambia la altitud mínima de cada uno.
   const isBaro = t => /BARO|LNAV\s*\/\s*VNAV/i.test(t || '');
   function markOptionalObstacles(obs) {
+    for (const o of obs) if (/\bVSS\b/i.test(o.seg)) o.optional = true;
     if (!obs.some(o => o.variant && !isBaro(o.variant))) return; // sin tabla LNAV no hay de dónde tomar el resto
     const B = obs.filter(o => isBaro(o.variant)), m1 = B.find(o => /^MISSED APPROACH/.test(o.name)), ft = o => o.alt ? (o.alt.fl != null ? o.alt.fl * 100 : o.alt.ft) : null;
-    for (const o of B) o.optional = !(/^FINAL/.test(o.name) || (/^MISSED APPROACH/.test(o.name) && o.leg === m1.leg && ft(o) === ft(m1)));
+    for (const o of B) if (!o.optional) o.optional = !(/^FINAL/.test(o.name) || (/^MISSED APPROACH/.test(o.name) && o.leg === m1.leg && ft(o) === ft(m1)));
   }
   function assignObstaclesToLegs(R) {
     const fx = id => { const f = R.fixes.find(x => x.ident === id); return f && f.coord; };
