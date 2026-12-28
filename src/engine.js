@@ -1702,6 +1702,7 @@
       const leg = [...parts].reverse().find(x => LEG_RE.test(x)) || '';
       return { seg: (r.seg || '').replace(/\s+/g, ' '), name: (parts[0] || '').toUpperCase(), leg, obst: r.obst, dtm: /^(DTM|TERRAIN)$/i.test((r.obst || '').trim()), coord: parseCoordR(r.coord), elev: num(r.elev), moc: num(r.moc), alt: parseAlt(r.alt), altTxt: r.alt, page: r.page, variant: r.variant };
     });
+    markOptionalObstacles(R.obstacles);
     R.legs = [];
     for (const s of secAll(R, 'obstCont')) for (const l of s.lines) for (const it of l.items) {
       const q = it.s.trim().match(/^(.+?)\s+-\s+([A-Z]{2})\s*#\s*(\d+)\s*\(([^)]*)\)/);
@@ -1806,6 +1807,14 @@
 
   // Cada fila de "Controlling Obstacles" corresponde a un tramo. Si la cantidad de filas coincide con la de
   // tramos de la transición se asignan en orden; si no, por cercanía geométrica respetando el orden.
+  // Qué determinantes llevan cota en la carta: los de LNAV, todos; de Baro VNAV, solo la final y el primer tramo de la frustrada.
+  // Los dos primeros tramos de la frustrada pueden figurar igual («Missed Approach - CF»): cambia la altitud mínima de cada uno.
+  const isBaro = t => /BARO|LNAV\s*\/\s*VNAV/i.test(t || '');
+  function markOptionalObstacles(obs) {
+    if (!obs.some(o => o.variant && !isBaro(o.variant))) return; // sin tabla LNAV no hay de dónde tomar el resto
+    const B = obs.filter(o => isBaro(o.variant)), m1 = B.find(o => /^MISSED APPROACH/.test(o.name)), ft = o => o.alt ? (o.alt.fl != null ? o.alt.fl * 100 : o.alt.ft) : null;
+    for (const o of B) o.optional = !(/^FINAL/.test(o.name) || (/^MISSED APPROACH/.test(o.name) && o.leg === m1.leg && ft(o) === ft(m1)));
+  }
   function assignObstaclesToLegs(R) {
     const fx = id => { const f = R.fixes.find(x => x.ident === id); return f && f.coord; };
     for (const lg of R.legs) { lg.rows = []; lg.maxAlt = null; }
@@ -2390,6 +2399,7 @@
     for (const ob of R.obstacles) {
       if (ob.dtm || ob.elev == null || !ob.coord) continue;
       // el mismo obstáculo en varios tramos (final y frustrada): una sola vez
+      const need = R.obstacles.some(x => !x.optional && x.coord && x.coord.txt === ob.coord.txt);
       const key = ob.coord.txt, k2 = ob.obst ? 'o:' + String(ob.obst).replace(/\s+/g, '') + ':' + ob.elev : null;
       if (seen.has(key) || (k2 && seen.has(k2))) continue; seen.add(key); if (k2) seen.add(k2);
       // el obstáculo más alto de la carta se redondea siempre hacia arriba (802,17 → 803'); el resto, 0,5 o más hacia arriba
@@ -2400,7 +2410,9 @@
       // las cotas cercanas que son de otro obstáculo del reporte (561' junto al 278') no son una cota «equivocada» de este
       const at = p ? near(labs, p, 35, r => +r.t.replace("'", '') === exp || !obstLabels.has(+r.t.replace("'", ''))) : [];
       const hit = (p ? at : labs).find(r => +r.t.replace("'", '') === exp);
-      const note = `Obstáculo ${ob.obst || ''} · ${ftTxt(ob.elev)} · ${ob.seg}`.replace(/\s+/g, ' ');
+      // si no hace falta que lleve cota, solo se confirma cuando está
+      if (!need && !hit) continue;
+      const note = `Obstáculo ${ob.obst || ''} · ${ftTxt(ob.elev)} · ${ob.seg}${isBaro(ob.variant) ? ' (Baro VNAV)' : ''}`.replace(/\s+/g, ' ');
       if (hit) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: hit.s, status: 'OK', note: note + (p ? '' : ' · posición sin verificar (carta sin georreferencia)'), pos: on(hit) });
       else if (p && labs.some(r => +r.t.replace("'", '') === exp)) {
         // el valor está en la carta pero no donde lo ubica la georreferencia (zona del aeródromo fuera de escala, rótulo desplazado)
@@ -2790,7 +2802,7 @@
       add({ ref, field: 'Elevación del obstáculo', expected: obTxt(hit.o), found: f2(ob.elev) + ' ft', status: ok ? 'OK' : bare ? 'REVISAR' : 'DIFERENCIA', note: ok ? (O.exact ? 'Elevación + precisión vertical del obstáculo' : 'Coincide sumando 0, 0,5 o 1 m de precisión; con el XML el control es exacto') : bare ? 'El reporte tiene la elevación sin sumar la precisión vertical' : `Diferencia de ${f2(ob.elev - obElevs(hit.o)[0])} ft · ${ob.seg}` });
     }
     // determinantes de cada tramo según el KMZ
-    const baro = t => /BARO|LNAV\s*\/\s*VNAV/i.test(t || ''), nrm = t => tok(String(t || '').replace(/[_\s-]*(BARO\s*-?\s*VNAV|copy\d*|clone\d*).*$/i, '')), all = O.ctrl.filter(c => !c.msa);
+    const baro = isBaro, nrm = t => tok(String(t || '').replace(/[_\s-]*(BARO\s*-?\s*VNAV|copy\d*|clone\d*).*$/i, '')), all = O.ctrl.filter(c => !c.msa);
     if (all.length) {
       // el KMZ es de este procedimiento si no es de otra pista y coincide el nombre o los fijos de los tramos (hay reportes que solo dicen «RNP»)
       const want = nrm(R.procBase || R.proc), rwOf = t => (String(t || '').toUpperCase().match(/(?:RWY|RW)\s*(\d{2}[LCR]?)/) || [])[1], ids = new Set(R.fixes.map(f => f.ident));

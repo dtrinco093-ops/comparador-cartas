@@ -1097,8 +1097,11 @@ test('obstáculos: el reporte de la RWY 35 trae las tablas LNAV y Baro VNAV, y l
   assert.deepStrictEqual([n('LNAV'), n('BARO VNAV')], [10, 10]);
   if (!fs.existsSync(S('dp35-iac-carta.pdf'))) return;
   const pg = (await readPdf(S('dp35-iac-carta.pdf'))).pages.find(p => p.kind === 'chart');
-  const c = E.compareReportChart(R, { pages: [pg], tables: [] }, E.DEFAULTS).filter(f => f.field === 'Cota en la carta'), st = v => c.find(f => f.ref === `Obstáculo ${v}'`).status;
-  assert.deepStrictEqual([st(561), st(225), st(253)], ['OK', 'REVISAR', 'REVISAR']);
+  const c = E.compareReportChart(R, { pages: [pg], tables: [] }, E.DEFAULTS).filter(f => f.field === 'Cota en la carta'), st = v => (c.find(f => f.ref === `Obstáculo ${v}'`) || {}).status;
+  // de Baro VNAV llevan cota la final y el primer tramo de la frustrada (225', RW35-DP900); el segundo no (253', DP900-DP902). De LNAV, todos (719')
+  assert.deepStrictEqual([st(561), st(225), st(253), st(719), st(131)], ['OK', 'REVISAR', undefined, 'REVISAR', 'REVISAR']);
+  assert.deepStrictEqual(R.obstacles.filter(o => o.variant === 'BARO VNAV' && !o.optional).map(o => o.elev), [216.54, 131.23, 224.74]);
+  assert.ok(R.obstacles.every(o => o.variant !== 'LNAV' || !o.optional));
 });
 
 test('ubicación por fijos: el mapa no se inclina con la longitud', () => {
