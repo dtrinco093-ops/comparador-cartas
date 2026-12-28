@@ -995,3 +995,22 @@ test('tabla ARINC repartida (un PDF por hoja u hoja sin nombre): se compara como
   const [t] = E.joinTables([part(1), part(2)]), sin = { ...t, rows: t.rows.filter(r => r.fix !== 'PAKEG') };
   assert.ok(cmp([sin]).some(f => f.ref === 'PAKEG' && f.field === 'Fijo' && f.status === 'REVISAR'));
 });
+
+test('IAC RNP RWY 35 (SADP): tramo con viraje, espera con el nombre partido, WD en curva y mapa girado', { skip: !['dp35-iac-reporte.pdf', 'dp35-iac-carta.pdf', 'dp35-iac-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const fs_ = await trio('dp35-iac-reporte.pdf', 'dp35-iac-carta.pdf', 'dp35-iac-tabla.pdf');
+  const one = (kind, ref, field) => { const r = fs_.filter(f => f.kind === kind && f.ref === ref && f.field === field); assert.strictEqual(r.length, 1, `${kind} | ${ref} | ${field}: ${r.length}`); return r[0]; };
+  // DP900 → DP902 empieza con un viraje: los rótulos están en la recta que llega a DP902 (7.6 bien, 175º donde la ARINC da 167º)
+  assert.strictEqual(one('Carta vs tabla', 'DP900 → DP902', 'Distancia (NM)').status, 'OK');
+  const c = one('Carta vs tabla', 'DP900 → DP902', 'Curso magnético');
+  assert.deepStrictEqual([c.status, c.expected, c.found, !!c.pos], ['DIFERENCIA', '167º', '175º', true]);
+  assert.strictEqual(one('Carta vs tabla', 'DP902 → GETMO', 'Curso magnético').status, 'OK');
+  assert.strictEqual(one('Reporte vs tabla', 'DP900 → DP902', 'Curso verdadero (°)').status, 'OK');
+  // «GETM O» en el reporte: la espera se controla (viraje R en el reporte, L en la ARINC; 230 y 210 kt en el mismo reporte)
+  const v = one('Reporte vs tabla', 'Espera GETMO', 'Viraje'); assert.deepStrictEqual([v.status, v.expected, v.found, v.whoTxt], ['DIFERENCIA', 'R', 'L', 'reporte o tabla']);
+  assert.strictEqual(one('Reporte vs tabla', 'Espera GETMO', 'Velocidad de la espera').status, 'OK');
+  const k = one('Reporte vs carta', 'Espera GETMO', 'Consistencia del reporte'); assert.deepStrictEqual([k.status, k.whoTxt], ['REVISAR', 'reporte']);
+  for (const h of ['OGRID', 'GETMO']) assert.strictEqual(one('Reporte vs carta', 'Espera ' + h, 'Distancia WD').status, 'OK', h);
+  // 5.94 NM con un SDF en el medio (1.6 + 4.4) no es una diferencia; la escala coincide con la grilla girada
+  assert.ok(!fs_.some(f => f.ref === 'Tramo TIGSA→RW35' && f.field === 'Distancia del tramo' && f.status !== 'OK'));
+  assert.strictEqual(one('Reporte vs carta', 'Escala', 'Escala gráfica vs grilla').status, 'OK');
+});

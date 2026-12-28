@@ -972,6 +972,12 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   }
   function altVal(a) { const m = (a || '').match(/(FL\d{3}|\d{3,5})/); return m ? m[1] : null; }
 
+  // Tramo que empieza con un viraje (sobrevuelo del fijo anterior y curso hasta el siguiente): la carta dibuja una curva y rotula
+  // solo la parte recta que llega al fijo. Devuelve esa parte: el punto desde donde llega, según el curso verdadero, y el fijo.
+  const turnTail = (a, b, crsT) => {
+    const L = Math.hypot(b.x - a.x, b.y - a.y) * 0.6, z = crsT * DEG;
+    return [{ ...a, x: b.x - L * Math.sin(z), y: b.y + L * Math.cos(z) }, b];
+  };
   function compareChartTable(pg, t, opt) {
     const out = [];
     const tableFixes = new Set(t.rows.map(r => r.fix).filter(Boolean));
@@ -1023,6 +1029,10 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         // un rótulo girado tiene que ir paralelo al tramo (dirección entre los rótulos o, con coordenadas, la del rumbo verdadero)
         const ca = p.coord && r.coord && parseCoord(p.coord), cb = ca && parseCoord(r.coord);
         const azAng = ca && cb ? 90 - inverse(ca.lat, ca.lon, cb.lat, cb.lon).az1 : null;
+        if (r.pt === 'CF' && ca && cb && Number.isFinite(parseFloat(r.crsT))) {
+          const g = inverse(ca.lat, ca.lon, cb.lat, cb.lon);
+          if (Math.abs(angDiff(g.az1, parseFloat(r.crsT))) > 15) for (const c of combos.slice()) combos.push(turnTail(c[0], c[1], parseFloat(r.crsT)));
+        }
         const parallel = (lab, c) => { if (Math.abs(lab.ang || 0) < 3) return true; const angs = [Math.atan2(-(c[1].y - c[0].y), c[1].x - c[0].x) / DEG].concat(azAng != null ? [azAng] : []); return angs.some(a => { const d = Math.abs(((lab.ang - a) % 180 + 180) % 180); return Math.min(d, 180 - d) <= 20; }); };
         const near = (lab, c) => {
           if (hold) { const d = Math.hypot(lab.x - c[0].x, lab.y - c[0].y); return d < opt.holdRadius ? d : null; }
@@ -2054,7 +2064,9 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       const m = l.text.trim().match(/^([A-Z][A-Z0-9]{1,4})\s+([A-Z][A-Z0-9]{1,4})\s+(STRAIGHT|TURNING)\b(.*)$/);
       if (!m) continue;
       const d = m[4].match(/(\d+[.,]\d+)\s*NM\b/), c = m[4].match(/(\d{1,3}[.,]\d+)\s*[°º˚]?\s*Mag/i);
-      if ((d || c) && !R.segLegs.some(x => x.from === m[1] && x.to === m[2])) R.segLegs.push({ from: m[1], to: m[2], kind: m[3], nm: d ? num(d[1]) : null, crs: c ? num(c[1]) : null });
+      const prev = R.segLegs.find(x => x.from === m[1] && x.to === m[2]);
+      if (prev) { if (prev.nm == null && d) prev.nm = num(d[1]); } // LNAV y Baro VNAV repiten el tramo: se completa la distancia que faltaba
+      else if (d || c) R.segLegs.push({ from: m[1], to: m[2], kind: m[3], nm: d ? num(d[1]) : null, crs: c ? num(c[1]) : null });
     }
     // Coordinación: bloques «Name / Company / e-mail / Signature» con el rol escrito a la izquierda
     // («Diseñador original», «Verificador de / Actualización 2026», «Cartógrafo 2026»…)
@@ -2086,12 +2098,12 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       if (/^Notes\s*:/i.test(l.text)) { notes = l.text.replace(/^Notes\s*:\s*/i, '').replace(/\s{2,}/g, ' '); continue; }
       const dir = l.items.find(it => /^(L|R)$/.test(it.s.trim()));
       if (!dir) continue;
-      const id = l.items.filter(it => it.x < dir.x && /^[A-Z]{2,5}\d{0,3}$/.test(it.s.trim()))[0];
+      const id = l.items.filter(it => it.x < dir.x && /^[A-Z]{2,5}\d{0,3}$/.test(it.s.replace(/\s+/g, '')))[0]; // el PDF puede partir el nombre: «GETM O»
       if (!id) continue;
       const near = L.filter(x => x.page === l.page && Math.abs(x.y - l.y) <= 13).flatMap(x => x.items);
       const fts = near.filter(it => /^\d{3,5}(?:[.,]\d+)?\s*ft$/i.test(it.s.trim())).sort((a, b) => b.x - a.x);
       const kt = near.find(it => /^\d{2,3}(?:[.,]\d+)?\s*kt$/i.test(it.s.trim()));
-      const ident = id.s.trim();
+      const ident = id.s.replace(/\s+/g, '');
       // notas compartidas por varias esperas ("EDMEL 4NM Inbound 020° - UTNUM 4NM Inbound 289°"): se toma el tramo de este fijo
       let nt = notes;
       const pos = notes.toUpperCase().indexOf(ident);
@@ -2237,19 +2249,24 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const lat = labs.filter(l => Math.abs(l.v - mLat) < Math.abs(l.v - mLon) && Math.abs(l.v - mLat) < 3).map(l => ({ ...l, v: l.v * sLat }));
     const lin = (P, key) => { const n = P.length, mv = P.reduce((s, p) => s + p.v, 0) / n, mk = P.reduce((s, p) => s + p[key], 0) / n; let sxy = 0, sxx = 0; for (const p of P) { sxy += (p.v - mv) * (p[key] - mk); sxx += (p.v - mv) ** 2; } return sxx > 1e-9 ? { k: sxy / sxx, c: mk - sxy / sxx * mv } : null; };
     if (new Set(lon.map(l => l.v.toFixed(4))).size < 2 || new Set(lat.map(l => l.v.toFixed(4))).size < 2) return null;
-    const X = lin(lon, 'x'), Y = lin(lat, 'y');
+    // Mapa apenas girado (el norte no va justo hacia arriba): el mismo paralelo queda más alto de un lado que del otro. El giro sale
+    // de los rótulos repetidos en los dos bordes; sin él la escala medida salía hasta 10 % más chica.
+    const tilt = (P, u, w) => { const t = []; for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) if (Math.abs(P[i].v - P[j].v) < 1e-6 && Math.abs(P[i][u] - P[j][u]) > 120) t.push((P[i][w] - P[j][w]) / (P[i][u] - P[j][u])); return t; };
+    const tl = tilt(lat, 'x', 'y'), tm = tilt(lon, 'y', 'x').map(v => -v), all = tl.concat(tm), avg = a => a.reduce((s, v) => s + v, 0) / a.length;
+    const s = tl.length && tm.length && Math.abs(avg(tl) - avg(tm)) < 0.015 && Math.abs(avg(all)) > 0.01 && Math.abs(avg(all)) < 0.2 ? avg(all) : 0;
+    const X = lin(lon.map(l => ({ v: l.v, x: l.x + s * l.y })), 'x'), Y = lin(lat.map(l => ({ v: l.v, y: l.y - s * l.x })), 'y');
     if (!X || !Y || X.k <= 0 || Y.k >= 0) return null;
     const ratio = X.k / -Y.k, cosl = Math.cos(mLat * DEG);
     if (Math.abs(ratio / cosl - 1) > 0.2) return null;
-    const f = c => ({ x: X.k * c.lon + X.c, y: Y.k * c.lat + Y.c });
-    f.ptPerNM = -Y.k / 60; f.src = 'grilla';
+    const f = c => { const U = X.k * c.lon + X.c, V = Y.k * c.lat + Y.c; return { x: (U - s * V) / (1 + s * s), y: (V + s * U) / (1 + s * s) }; };
+    f.ptPerNM = -Y.k / 60 / Math.sqrt(1 + s * s); f.src = 'grilla';
     return f;
   }
   function georef(pg, fixes) {
     const g = graticule(pg, fixes);
     if (g) {
       // control: los rótulos de al menos 3 fijos tienen que caer cerca de su posición calculada
-      const ok = fixes.filter(f => f.coord && pg.runs.some(r => r.t === f.ident && Math.hypot(r.x - g(f.coord).x, r.y - g(f.coord).y) < 40));
+      const ok = fixes.filter(f => f.coord && pg.runs.some(r => r.t === f.ident && Math.hypot(r.x - g(f.coord).x, r.y - g(f.coord).y) < 45));
       if (ok.length >= 3) { g.ids = ok.map(f => f.ident); return g; }
     }
     return georefFix(pg, fixes);
@@ -2553,16 +2570,30 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       })();
       const pool = oval ? near(runs, oval.c, Math.max(35, oval.d / 2 + 18)) : labs.flatMap(l => near(runs, l, o.holdRadius + 10, mine));
       const pick = re => pool.find(r => re.test(r.t));
-      const chk = (field, exp, re, val, fmt) => {
+      const chk = (field, exp, re, val, fmt, alt) => {
         if (exp == null) return;
-        const r = pick(re), g = r ? val(r.t.match(re)) : null;
+        const r = pick(re) || (alt && alt()) || null, g = r ? val(r.t.match(re)) : null;
         add({ ref: 'Espera ' + h.ident, field, expected: fmt(exp), found: r ? r.s : '—', status: !r ? 'NO ENCONTRADO' : g === exp ? 'OK' : 'DIFERENCIA', pos: on(r || labs[0]) });
       };
       chk('Altitud mínima (MHA)', h.alt != null ? roundUp5(h.alt) : null, /^MHA(\d{3,5})'?$/, m => +m[1], v => `MHA ${v}'`);
-      chk('Velocidad máxima', h.ias != null ? Math.round(h.ias) : h.iasNote, /^MAX(\d{3})KT$/, m => +m[1], v => `MAX ${v} KT`);
+      // el reporte trae la velocidad dos veces (columna Max IAS y notas): si se contradice, es un aviso del reporte y la carta se controla con las notas
+      const iasBad = h.ias != null && h.iasNote != null && Math.round(h.ias) !== h.iasNote;
+      if (iasBad) add({ ref: 'Espera ' + h.ident, field: 'Consistencia del reporte', expected: h.iasNote + ' KT (notas de la espera)', found: Math.round(h.ias) + ' KT (Max IAS)', status: 'REVISAR', note: 'El reporte da dos velocidades máximas para la misma espera: definir cuál vale. La carta y la ARINC se comparan con la de las notas' });
+      chk('Velocidad máxima', iasBad ? h.iasNote : h.ias != null ? Math.round(h.ias) : h.iasNote, /^MAX(\d{3})KT$/, m => +m[1], v => `MAX ${v} KT`);
       chk('Alejamiento', h.legNM, /^(\d+(?:\.\d)?)NM$/, m => +m[1], v => `${v} NM`);
       chk('Tiempo de alejamiento', h.min, /^(\d(?:\.\d)?)MIN$/, m => +m[1], v => `${v} MIN`);
-      chk('Distancia WD', h.wd, /^WD(\d+(?:\.\d)?)NM$/, m => +m[1], v => `WD ${String(v).replace('.', ',')} NM`);
+      chk('Distancia WD', h.wd, /^WD(\d+(?:\.\d)?)NM$/, m => +m[1], v => `WD ${String(v).replace('.', ',')} NM`, () => {
+        // escrito en curva sobre el óvalo, el PDF lo parte en pedazos («WD» + «5.1N» + «M»): se encadena cada pedazo con el más cercano
+        for (const w of pool.filter(r => /^WD?$/.test(r.t))) {
+          let t = w.t, last = w; const left = runs.filter(r => r !== w && /^[D0-9.NM]{1,5}$/.test(r.t) && Math.abs(r.ang || 0) >= 3);
+          for (let k = 0; k < 7 && !/NM$/.test(t); k++) {
+            const q = left.filter(r => Math.hypot(r.x - last.x, r.y - last.y) <= 16).sort((a, b) => Math.hypot(a.x - last.x, a.y - last.y) - Math.hypot(b.x - last.x, b.y - last.y))[0];
+            if (!q) break; left.splice(left.indexOf(q), 1); t += q.t; last = q;
+          }
+          const m = t.match(/^WD(\d+(?:\.\d)?)N?M?$/); if (m) return { ...w, t: `WD${m[1]}NM`, s: `WD ${m[1]} NM` };
+        }
+        return null;
+      });
       for (const c of h.courses || []) { const r = pool.find(x => x.t === c + 'º'); add({ ref: 'Espera ' + h.ident, field: 'Rumbo magnético', expected: c + 'º', found: r ? r.s : '—', status: r ? 'OK' : 'NO ENCONTRADO', pos: on(r || labs[0]) }); }
       const hm = R.legs.find(l => l.type === 'HM' && l.from === h.ident && l.maxAlt);
       if (hm && h.alt != null && !sameAlt(hm.maxAlt, { ft: h.alt })) add({ ref: 'Espera ' + h.ident, field: 'Consistencia del reporte', expected: altStr(hm.maxAlt) + ' (máx. obstáculos HM)', found: ftTxt(h.alt) + ' (Holding)', status: 'REVISAR', note: 'La altitud de la espera no coincide con la máxima del tramo HM en "Controlling Obstacles"' });
@@ -2593,7 +2624,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     function labsOrGeo(id) {
       const f = R.fixes.find(x => x.ident === id), g = f && T(f.coord);
       if (g && inPage(g) && (!G.ids || G.ids.includes(id) || !runs.some(r => r.t === id))) return g;
-      const lab = runs.find(r => r.t === id); return lab ? { x: lab.x, y: lab.y } : (g && inPage(g) ? g : null);
+      const lab = runs.find(r => r.t === id); return lab ? { x: lab.x, y: lab.y, lab: true } : (g && inPage(g) ? g : null);
     }
     // Cursos y distancias de cada tramo: los publicados en el reporte (IAC, 28. Segments) se comparan exactos;
     // en SID/STAR se calculan con las coordenadas de los fijos y la DEC MAG del reporte (con tolerancia: la
@@ -2619,17 +2650,22 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
           if (g.nm >= 0.5 && dc > 1) { geoCrs = cm; add({ ref: 'Tramo ' + k, field: 'Curso del tramo (reporte)', expected: cm.toFixed(1) + 'º (coordenadas del reporte)', found: crs.toFixed(2) + 'º (28. Segments)', status: dc > 5 ? 'DIFERENCIA' : 'REVISAR', note: `El curso publicado en 28. Segments no es el rumbo entre las coordenadas de ${l.from} y ${l.to} (diferencia ${dc.toFixed(1)}º; DEC MAG ${R.variation.deg}º${R.variation.dir}). Control interno del reporte, no de la carta.${dc > 5 ? ' Si en la carta el tramo es un arco DME, el reporte debería describirlo como arco.' : ''}` }); }
         }
       }
-      const pa = labsOrGeo(l.from), pb = labsOrGeo(l.to);
+      let pa = labsOrGeo(l.from), pb = labsOrGeo(l.to);
       if (!pa || !pb || Math.hypot(pb.x - pa.x, pb.y - pa.y) < 15) continue;
       // rótulo sobre el tramo: dentro del corredor y, si está girado, paralelo al tramo (un rótulo inclinado de otro tramo que pasa cerca no cuenta)
       // dirección del tramo: entre los rótulos/posiciones y, con coordenadas, la del rumbo verdadero (carta norte arriba); basta con una
       const fa = R.fixes.find(x => x.ident === l.from), fb = R.fixes.find(x => x.ident === l.to);
-      const legAngs = [Math.atan2(-(pb.y - pa.y), pb.x - pa.x) / DEG].concat(fa && fb && fa.coord && fb.coord ? [90 - inverse(fa.coord.lat, fa.coord.lon, fb.coord.lat, fb.coord.lon).az1] : []);
-      const par = r => Math.abs(r.ang || 0) < 3 || legAngs.some(a => { const d = Math.abs(((r.ang - a) % 180 + 180) % 180); return Math.min(d, 180 - d) <= 20; });
+      const legAngs = () => [Math.atan2(-(pb.y - pa.y), pb.x - pa.x) / DEG].concat(fa && fb && fa.coord && fb.coord ? [90 - inverse(fa.coord.lat, fa.coord.lon, fb.coord.lat, fb.coord.lon).az1] : []);
+      const par = r => Math.abs(r.ang || 0) < 3 || legAngs().some(a => { const d = Math.abs(((r.ang - a) % 180 + 180) % 180); return Math.min(d, 180 - d) <= 20; });
       const along = r => segDist(r.x, r.y, pa.x, pa.y, pb.x, pb.y), on2 = r => { const s = along(r); return s.d <= 20 && s.t > 0.05 && s.t < 0.95 && par(r); };
+      // un extremo ubicado por coordenadas y el otro por su rótulo (fuera de escala) pueden no formar el tramo dibujado: si ahí no hay rótulos, se prueba con los dos rótulos
+      if (!!pa.lab !== !!pb.lab && !runs.some(r => /^\d{3}º$/.test(r.t) && on2(r))) { const la = runs.find(r => r.t === l.from), lb = runs.find(r => r.t === l.to); if (la && lb) { pa = la; pb = lb; } }
       const src = l.pub ? 'reporte (28. Segments)' : `calculado con las coordenadas del reporte y DEC MAG ${R.variation.deg}º${R.variation.dir}`;
       if (nm != null && nm >= 0.5) {
-        const cands = runs.filter(r => /^\d{1,3}\.\d$/.test(r.t) && on2(r));
+        // Tramo publicado también por partes (TIGSA→RW35 = TIGSA→DP501 + DP501→RW35, con un SDF en el medio): la carta rotula cada parte
+        const parts = legList.filter(x => x.pub && x.nm != null && x.from === l.from).flatMap(x => legList.filter(y => y.pub && y.nm != null && y.from === x.to && y.to === l.to && Math.abs(x.nm + y.nm - nm) <= 0.05).flatMap(y => [x.nm, y.nm]));
+        const partLab = r => parts.some(v => Math.abs(+r.t - v) <= 0.0501);
+        const cands = runs.filter(r => /^\d{1,3}\.\d$/.test(r.t) && on2(r) && !(l.pub && partLab(r)));
         const exp = (Math.floor(nm * 10 + 0.5 + 1e-9) / 10).toFixed(1), hit = cands.find(r => Math.abs(+r.t - +exp) <= (l.pub ? 0.001 : 0.1001));
         if (cands.length) add({ ref: 'Tramo ' + k, field: 'Distancia del tramo', expected: exp + ' NM', found: hit ? hit.s : cands.map(r => r.s).join(', '), status: hit ? 'OK' : 'DIFERENCIA', note: `${src}: ${nm.toFixed(2)} NM`, pos: on(hit || cands[0]) });
       }
@@ -2860,9 +2896,10 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       const r = holdRows.find(x => x.fix === h.ident);
       if (!r) { if (!holdNoRow.includes(h.ident)) holdNoRow.push(h.ident); continue; }
       const ref = 'Espera ' + h.ident, add = (field, exp, got, ok, col, note) => out.push(F({ ...base, ref, seq: r.seq, field, expected: exp, found: got || '—', status: ok ? 'OK' : 'DIFERENCIA', note: ok ? '' : note || '', page: r.page, side: sd, cells: cells(r, col) }));
-      if (h.dir) add('Viraje', h.dir, r.turn, String(r.turn || '').toUpperCase().startsWith(h.dir), 'turn');
+      if (h.dir) add('Viraje', h.dir, r.turn, String(r.turn || '').toUpperCase().startsWith(h.dir), 'turn', 'El sentido de la espera no coincide: mirar para qué lado está dibujado el óvalo en la carta para saber cuál de los dos está mal');
       if (h.alt) { const v = (String(r.alt || '').match(/\d{3,5}/g) || []).map(Number); add('Altitud de la espera', h.alt + ' ft', r.alt, v.includes(h.alt), 'alt'); }
-      if (h.ias) { const v = (String(r.speed || '').match(/\d{3}/) || [])[0]; add('Velocidad de la espera', h.ias + ' KT', r.speed, +v === h.ias, 'speed'); }
+      const ias = h.iasNote || h.ias;
+      if (ias) { const v = (String(r.speed || '').match(/\d{3}/) || [])[0]; add('Velocidad de la espera', ias + ' KT', r.speed, +v === Math.round(ias), 'speed'); }
       if (h.legNM && /^\d/.test(r.dist || '')) add('Distancia de alejamiento', h.legNM + ' NM', r.dist, Math.abs(+r.dist - h.legNM) < 0.05, 'dist');
       if ((h.courses || []).length && /^\d{3}/.test(r.crsM || '')) add('Rumbo de la espera', h.courses.join(' / ') + 'º', r.crsM, h.courses.includes(r.crsM.slice(0, 3)), 'crsM', 'El rumbo de la tabla no es ninguno de los del reporte');
     }
@@ -2909,6 +2946,10 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       if (/^\d/.test(r.crsT || '') && Number.isFinite(+r.crsT) && !doneL.has(ref + '|c|' + r.crsT)) {
         doneL.add(ref + '|c|' + r.crsT);
         const cd = Math.min(Math.abs(angDiff(g.az1, +r.crsT)), Math.abs(angDiff(g.az2, +r.crsT)));
+        // tramo CF con viraje: el curso no es el rumbo entre los dos fijos; vale el que publica el reporte para ese tramo
+        const sl = r.pt === 'CF' && cd > tolC && R.variation && (R.segLegs || []).find(x => x.from === p.fix && x.to === r.fix && x.crs != null);
+        const st = sl ? (sl.crs - (R.variation.dir === 'W' ? 1 : -1) * R.variation.deg + 360) % 360 : null;
+        if (st != null && Math.abs(angDiff(st, +r.crsT)) <= 0.5) { out.push(F({ ...base, ref, seq: r.seq, field: 'Curso verdadero (°)', expected: st.toFixed(1) + ' (28. Segments del reporte)', found: r.crsT, status: 'OK', note: 'Tramo CF con viraje: se compara con el curso publicado en el reporte', page: r.page, side: sd, cells: cells(r, 'crsT') })); continue; }
         out.push(F({ ...base, ref, seq: r.seq, field: 'Curso verdadero (°)', expected: g.az1.toFixed(1) + ' (coord. del reporte)', found: r.crsT, status: cd <= tolC ? 'OK' : (r.pt === 'CF' || cd <= tolC * 3 ? 'REVISAR' : 'DIFERENCIA'), note: cd <= tolC ? '' : `Diferencia de ${cd.toFixed(1)}° con el rumbo geodésico entre las coordenadas del reporte` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: sd, cells: cells(r, 'crsT') }));
       }
     }
@@ -2934,7 +2975,9 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         const g = rt.get(f.ref + '|Distancia (NM)');
         if (g) { const ok = g.status === 'OK'; out.push({ ...f, who: ok ? 'carta' : 'tabla', note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
       }
-      out.push({ ...f, who: whoOf(f) });
+      // la diferencia puede ser del propio reporte: se ve con los dos filtros (carta y tabla) y dice dónde mirar
+      const txt = f.field === 'Consistencia del reporte' || f.field === 'Curso del tramo (reporte)' ? 'reporte' : /^Espera /.test(f.ref) && f.field === 'Viraje' && f.kind === 'Reporte vs tabla' && f.status !== 'OK' ? 'reporte o tabla' : null;
+      out.push(txt ? { ...f, who: 'ambos', whoTxt: txt } : { ...f, who: whoOf(f) });
     }
     return out;
   }
@@ -3752,7 +3795,7 @@ function renderList() {
   // qué se controló en cada par de documentos: si la ARINC coincide en todo, igual se ve que se comparó
   const byK = new Map(); r.findings.filter(whoOk).forEach(f => { const c = byK.get(f.kind) || { n: 0, bad: 0, rev: 0 }; c.n++; if (f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO') c.bad++; else if (f.status === 'REVISAR') c.rev++; byK.set(f.kind, c); });
   const kinds = byK.size > 1 ? `<p class="kinds"><b>Controles por par:</b> ${[...byK].map(([k, c]) => `<span>${esc(/^(Reporte|Carta) vs tabla$/.test(k) ? k + ' (ARINC)' : k)} <em>${c.n}</em> · ${c.bad || c.rev ? [c.bad && c.bad + ' a corregir', c.rev && c.rev + ' a revisar'].filter(Boolean).join(', ') : 'todo coincide'}</span>`).join('')}</p>` : '';
-  $('list').innerHTML = kinds + `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}${r.trio && f.who && f.status !== 'OK' ? `<span class="who2">corrige: ${f.who === 'ambos' ? 'carta o tabla' : f.who}</span>` : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
+  $('list').innerHTML = kinds + `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}${r.trio && f.who && f.status !== 'OK' ? `<span class="who2">corrige: ${f.who === 'ambos' ? f.whoTxt || 'carta o tabla' : f.who}</span>` : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
     (fs.length ? '' : '<div class="empty" style="margin:12px">Nada con los filtros actuales.</div>') +
     (hidden ? `<p class="hint" style="padding:0 12px 12px">${hidden} ítems ocultos por filtro. Tocá los contadores de arriba para mostrarlos.</p>` : '');
 }
