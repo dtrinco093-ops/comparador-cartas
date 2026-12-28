@@ -59,6 +59,8 @@ h1,h2,h3{font-family:Archivo,"IBM Plex Sans",sans-serif;line-height:1.05;margin:
 .drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .drop.has{border-style:solid;border-color:var(--aip)}
 .slot{display:flex;flex-direction:column;gap:8px;min-width:0}
+.slot.wide{grid-column:1/-1}
+.slot.wide .drop{min-height:84px}
 .del{display:none;align-self:flex-start;align-items:center;gap:7px;border:0;border-radius:6px;padding:7px 14px 7px 11px;background:var(--del);color:#fff;font:600 14px/1 "IBM Plex Sans",system-ui,sans-serif;cursor:pointer}
 .del.on{display:inline-flex}.del:hover{filter:brightness(1.1)}.del:focus-visible{outline:2px solid var(--del);outline-offset:2px}
 .opts{display:grid;gap:10px}
@@ -231,7 +233,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
           <p class="hint" id="modeHint"></p>
         </div>
         <div class="step">
-          <h2><b>3</b>Archivos PDF</h2>
+          <h2><b>3</b>Archivos</h2>
           <div class="drops">
             <div class="slot"><label class="drop" id="dropA"><strong id="labA">Archivo A</strong><span id="nameA">Arrastrá o elegí uno o varios PDF</span><input type="file" accept="application/pdf,.pdf" id="fileA" multiple></label>
               <button type="button" class="del" id="delA"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
@@ -241,6 +243,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <button type="button" class="del" id="delT"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
             <div class="slot" id="slotC" hidden><label class="drop" id="dropC"><strong id="labC">C · Tabla ARINC 424</strong><span id="nameC">Tabla de codificación (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileC" multiple></label>
               <button type="button" class="del" id="delC"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
+            <div class="slot wide" id="slotO" hidden><label class="drop" id="dropO"><strong id="labO">Obstáculos de FPDAM (opcional)</strong><span id="nameO">XML y KMZ del diseño, juntos o por separado</span><input type="file" accept=".xml,.kmz,.kml" id="fileO" multiple></label>
+              <button type="button" class="del" id="delO"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
           </div>
           <p class="hint parked" id="parked" hidden></p>
           <div class="busy" id="busy"><div class="spin"></div><span id="busyTxt">Leyendo PDF…</span></div>
@@ -1843,6 +1847,13 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   }
 
   const num = s => { if (s == null) return null; const m = String(s).match(/-?\d+(?:[.,]\d+)?/); return m ? parseFloat(m[0].replace(',', '.')) : null; };
+  // rótulos de cota («561'»), también cuando quedaron pegados a otro texto que tienen al lado («561' GND» de un espacio aéreo)
+  const elevLabels = runs => runs.flatMap(r => {
+    if (/^\d{2,5}'$/.test(r.t)) return [r];
+    const m = /^(\d{2,4}')\s+[^\d\s]/.exec(r.s) || /[^\d\s]\s+(\d{2,4}')$/.exec(r.s); if (!m || Math.abs(r.ang) >= 3 || r.x0 == null || r.s.length > 12 || /MHA|MAX|MNM|ALT|ELEV|TA\b|\(/i.test(r.s)) return [];
+    const len = r.len * m[1].length / r.s.length, x0 = m.index === 0 && r.s.startsWith(m[1]) ? r.x0 : r.x0 + r.len - len;
+    return [{ ...r, s: m[1], t: m[1], x0, len, x: x0 + len / 2 }];
+  });
   const roundUp5 = v => Math.floor(v + 0.5 + 1e-9); // 0,5 o más: hacia arriba (criterio de las guías)
   const ftTxt = v => v == null ? '—' : (Math.round(v * 100) / 100).toString().replace('.', ',') + ' ft';
   const altLabel = a => !a ? '—' : a.fl ? 'FL' + String(a.fl).padStart(3, '0') : roundUp5(a.ft) + "'";
@@ -2016,10 +2027,11 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       R.msa = { ref: lab(/^NAVAID\/ARP\/WPT$/i), ident: lab(/^Ident$/i), radius: (m = ms.text.replace(/\n/g, ' ').match(/NM\s*-\s*(\d+(?:[.,]\d+)?)\s*NM/i)) ? num(m[1]) : null, sectors, notes: (ms.text.match(/Magnetic Bearing[^\n]*/i) || [''])[0] };
     }
     // Obstáculos de control (con la altitud mínima de cada fila) y tramos (Cont.)
-    R.obstacles = gridRows(sec1(R, 'obst'), [['seg', /^Segment$/i], ['obst', /^Obst/i], ['coord', /^Latitude/i], ['elev', /^Elevation$/i], ['moc', /^MOC$/i], ['alt', /^Minimum$/i]], 'coord', /[NS]\s*\d/, 9).map(r => {
+    // La tabla puede seguir en «(Cont.)» con otra variante (LNAV y BARO VNAV): se leen todas
+    R.obstacles = secAll(R, 'obst').concat(secAll(R, 'obstCont')).flatMap(sec => { const v = (sec.lines.slice(0, 6).map(l => l.text.trim()).find(x => /^(LNAV(\s*\/\s*VNAV)?|BARO\s*-?\s*VNAV|LPV|LP|ILS|LOC|GLS)$/i.test(x)) || '').toUpperCase(); return gridRows(sec, [['seg', /^Segment$/i], ['obst', /^Obst/i], ['coord', /^Latitude/i], ['elev', /^Elevation$/i], ['moc', /^MOC$/i], ['alt', /^Minimum$/i]], 'coord', /[NS]\s*\d/, 9).map(r => ({ ...r, variant: v })); }).filter(r => parseCoordR(r.coord)).map(r => {
       const parts = (r.seg || '').split(/\s*-\s*/).map(x => x.trim()).filter(Boolean);
       const leg = [...parts].reverse().find(x => LEG_RE.test(x)) || '';
-      return { seg: (r.seg || '').replace(/\s+/g, ' '), name: (parts[0] || '').toUpperCase(), leg, obst: r.obst, dtm: /^(DTM|TERRAIN)$/i.test((r.obst || '').trim()), coord: parseCoordR(r.coord), elev: num(r.elev), moc: num(r.moc), alt: parseAlt(r.alt), altTxt: r.alt, page: r.page };
+      return { seg: (r.seg || '').replace(/\s+/g, ' '), name: (parts[0] || '').toUpperCase(), leg, obst: r.obst, dtm: /^(DTM|TERRAIN)$/i.test((r.obst || '').trim()), coord: parseCoordR(r.coord), elev: num(r.elev), moc: num(r.moc), alt: parseAlt(r.alt), altTxt: r.alt, page: r.page, variant: r.variant };
     });
     R.legs = [];
     for (const s of secAll(R, 'obstCont')) for (const l of s.lines) for (const it of l.items) {
@@ -2272,13 +2284,16 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return georefFix(pg, fixes);
   }
   function georefFix(pg, fixes) {
+    // plano local: longitud respecto de un meridiano del medio y coseno fijo (con la longitud entera y el coseno de cada punto el mapa queda inclinado)
+    const co = fixes.map(f => f.coord).filter(Boolean); if (co.length < 4) return null;
+    const mid = v => { const q = [...v].sort((a, b) => a - b); return q[q.length >> 1]; }, lon0 = mid(co.map(c => c.lon)), cos0 = Math.cos(mid(co.map(c => c.lat)) * DEG), east = c => (c.lon - lon0) * cos0;
     let pts = [];
     // los fijos dibujados en recuadros "FUERA DE ESCALA / OUT OF SCALE" no sirven para ajustar la escala
     const oos = pg.runs.filter(r => /FUERADEESCALA|OUTOFSCALE/.test(r.t));
     for (const f of fixes) {
       if (!f.coord) continue;
       const labs = pg.runs.filter(r => r.t === f.ident && Math.abs(r.ang) < 5 && !oos.some(o => Math.hypot(o.x - r.x, o.y - r.y) < 75));
-      if (labs.length === 1) pts.push({ id: f.ident, X: f.coord.lon * Math.cos(f.coord.lat * DEG), Y: f.coord.lat, x: labs[0].x, y: labs[0].y });
+      if (labs.length === 1) pts.push({ id: f.ident, X: east(f.coord), Y: f.coord.lat, x: labs[0].x, y: labs[0].y });
     }
     // Semejanza (escala + giro + traslación): las cartas son conformes, y con 4 parámetros los corrimientos
     // de los rótulos respecto del símbolo no deforman la escala como lo haría una afín completa.
@@ -2311,8 +2326,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     }
     if (!best) return null;
     const T = best.T; pts = best.inl;
-    const f = c => ({ x: T.a[0] * c.lon * Math.cos(c.lat * DEG) + T.a[1] * c.lat + T.a[2], y: T.b[0] * c.lon * Math.cos(c.lat * DEG) + T.b[1] * c.lat + T.b[2] });
-    f.ids = pts.map(p => p.id); f.src = 'fijos'; f.ptPerNM = Math.hypot(T.a[0], T.a[1]) / 60;
+    const f = c => ({ x: T.a[0] * east(c) + T.a[1] * c.lat + T.a[2], y: T.b[0] * east(c) + T.b[1] * c.lat + T.b[2] });
+    f.ids = pts.map(p => p.id); f.src = 'fijos'; f.err = best.err; f.ptPerNM = Math.hypot(T.a[0], T.a[1]) / 60;
     return f;
   }
   // Coordenada impresa en la carta: "325418.1S 0604653.0W"
@@ -2690,7 +2705,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       const top = R.highest && R.highest.elev != null && Math.abs(ob.elev - R.highest.elev) < 0.015;
       const exp = top ? (R.highest.label != null ? R.highest.label : Math.ceil(ob.elev)) : roundUp5(ob.elev), p = T(ob.coord), rule = top ? 'obstáculo más alto de la carta: siempre hacia arriba' : 'redondeo: 0,5 o más hacia arriba' + (R.highest && R.highest.label != null ? ` (no es el más alto de la carta, que es ${R.highest.label}')` : '');
       if (G && !inPage(p)) continue;
-      const labs = runs.filter(r => /^\d{2,5}'$/.test(r.t));
+      const labs = elevLabels(runs);
       // las cotas cercanas que son de otro obstáculo del reporte (561' junto al 278') no son una cota «equivocada» de este
       const at = p ? near(labs, p, 35, r => +r.t.replace("'", '') === exp || !obstLabels.has(+r.t.replace("'", ''))) : [];
       const hit = (p ? at : labs).find(r => +r.t.replace("'", '') === exp);
@@ -2711,7 +2726,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       }
     }
     if (R.highest && R.highest.label != null) {
-      const r = runs.find(x => x.t === R.highest.label + "'");
+      const r = elevLabels(runs).find(x => x.t === R.highest.label + "'");
       add({ ref: 'Obstáculo más alto', field: 'Cota máxima', expected: R.highest.label + "'", found: r ? r.s : '—', status: r ? 'OK' : 'NO ENCONTRADO', note: R.highest.elev != null ? 'Reporte: ' + ftTxt(R.highest.elev) : '', pos: on(r) });
     }
     // Textos: notas, texto de la SID/STAR, frustrada, cambios
@@ -2963,6 +2978,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   function whoOf(f) {
     if (f.kind === 'Reporte vs tabla' || f.kind === 'Consistencia' || f.field === 'ARINC vs altitud mínima') return 'tabla';
     if (f.kind === 'Carta vs tabla') return 'ambos';
+    if (f.kind === 'Obstáculos vs carta') return 'carta';
     if (/definir cuál vale/.test(f.note || '')) return 'ambos';
     return 'carta';
   }
@@ -2976,8 +2992,183 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         if (g) { const ok = g.status === 'OK'; out.push({ ...f, who: ok ? 'carta' : 'tabla', note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
       }
       // la diferencia puede ser del propio reporte: se ve con los dos filtros (carta y tabla) y dice dónde mirar
-      const txt = f.field === 'Consistencia del reporte' || f.field === 'Curso del tramo (reporte)' ? 'reporte' : /^Espera /.test(f.ref) && f.field === 'Viraje' && f.kind === 'Reporte vs tabla' && f.status !== 'OK' ? 'reporte o tabla' : null;
+      const txt = f.kind === 'Obstáculos vs reporte' || f.field === 'Consistencia del reporte' || f.field === 'Curso del tramo (reporte)' ? 'reporte' : /^Espera /.test(f.ref) && f.field === 'Viraje' && f.kind === 'Reporte vs tabla' && f.status !== 'OK' ? 'reporte o tabla' : null;
       out.push(txt ? { ...f, who: 'ambos', whoTxt: txt } : { ...f, who: whoOf(f) });
+    }
+    return out;
+  }
+
+  /* ---------- Obstáculos: XML (AIXM) y KMZ que exporta FPDAM ----------
+     El XML trae la base del proyecto con la precisión vertical de cada obstáculo; el KMZ, el determinante de cada tramo. */
+  const FT = 1 / 0.3048;
+  const unXml = t => String(t || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').trim();
+  // Lector por partes: el archivo del proyecto pasa los 100 MB y solo interesan los VerticalStructure. push(texto) las veces que haga falta y end().
+  function obstacleXmlReader() {
+    const OPEN = /<(?:([\w.-]+):)?VerticalStructure[\s>]/g, db = [];
+    let buf = '', skipped = 0, total = 0;
+    const tag = (b, k) => b.match(new RegExp('<(?:[\\w.-]+:)?' + k + '\\b([^>]*)>([^<]*)<'));
+    const ft = m => { if (!m || m[2].trim() === '' || !isFinite(+m[2])) return null; const u = (m[1].match(/uom="(\w+)"/) || [])[1] || 'FT'; return u === 'M' ? +m[2] * FT : u === 'FT' ? +m[2] : null; };
+    const block = b => {
+      total++;
+      const name = unXml((tag(b, 'name') || [])[2]), P = b.match(/<(?:[\w.-]+:)?VerticalStructurePart[\s>][\s\S]*?<\/(?:[\w.-]+:)?VerticalStructurePart>/g) || [b];
+      let ok = false;
+      for (const q of P) {
+        const pos = (tag(q, 'pos') || [])[2], n = pos ? pos.trim().split(/\s+/).map(Number) : [], el = ft(tag(q, 'elevation'));
+        if (n.length < 2 || n.some(v => !isFinite(v)) || el == null) continue;
+        const swap = /CRS:?84/i.test((q.match(/srsName="([^"]*)"/) || [])[1] || ''); // CRS84: longitud primero
+        db.push({ name: name || unXml((tag(q, 'designator') || [])[2]), lat: swap ? n[1] : n[0], lon: swap ? n[0] : n[1], ft: el, acc: ft(tag(q, 'verticalAccuracy')) || 0 }); ok = true;
+      }
+      if (!ok) skipped++;
+    };
+    return {
+      push(t) {
+        buf += t; let at = 0;
+        for (;;) {
+          OPEN.lastIndex = at; const m = OPEN.exec(buf);
+          if (!m) { buf = buf.slice(Math.max(at, buf.length - 80)); return; }
+          const close = `</${m[1] ? m[1] + ':' : ''}VerticalStructure>`, e = buf.indexOf(close, m.index);
+          if (e < 0) { buf = buf.slice(m.index); return; }
+          block(buf.slice(m.index, e)); at = e + close.length;
+        }
+      },
+      end() { buf = ''; return { kind: 'xml', db, total, skipped }; }
+    };
+  }
+  function parseObstacleKml(text) {
+    const db = [], ctrl = [], path = [], RE = /<(\/?)(Folder|Document|Placemark)\b[^>]*>|<name>([\s\S]*?)<\/name>/g;
+    let m, pm = -1, named = [];
+    while ((m = RE.exec(text))) {
+      if (m[3] != null) { if (pm < 0 && path.length && !named[path.length - 1]) { path[path.length - 1] = unXml(m[3]); named[path.length - 1] = true; } continue; }
+      if (m[2] === 'Placemark') {
+        if (!m[1]) { pm = m.index; continue; }
+        const b = text.slice(pm, m.index); pm = -1;
+        const c = b.match(/<Point\b[\s\S]*?<coordinates>\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)(?:\s*,\s*(-?[\d.]+))?/); if (!c) continue;
+        const isC = /controlling obstacle/i.test(path[path.length - 1] || ''), isDb = !isC && path.some(x => /^(Obstacles?|Obst[aá]culos)$/i.test(x)); if (!isDb && !isC) continue; // la base: «Obstacles», con una subcarpeta por obstáculo
+        const desc = unXml((b.match(/<description>([\s\S]*?)<\/description>/) || [])[1]).replace(/<[^>]+>/g, ' '), dft = desc.match(/(-?\d+(?:\.\d+)?)\s*ft\b/i);
+        // la altitud del punto sirve solo si es absoluta (sobre el nivel del mar); si no, la que dice la descripción, redondeada al pie
+        const abs = /<altitudeMode>\s*absolute/.test(b) && c[3] != null, ft = abs ? +c[3] * FT : dft ? +dft[1] : null;
+        const o = { name: unXml((b.match(/<name>([\s\S]*?)<\/name>/) || [])[1]), lat: +c[2], lon: +c[1], ft, rough: !abs, terrain: /^\s*(terrain|DTM)/i.test(desc) };
+        if (ft == null) continue;
+        if (isDb) db.push({ ...o, name: o.name.replace(/\s+(OTHER|NATURAL HIGHPOINT|ANTENNA|BUILDING|TOWER|TREE|POLE|STACK)$/i, ''), acc: null });
+        else {
+          const P = path.slice(0, -1).filter(x => x && !/controlling obstacle/i.test(x)), ph = P.findIndex(x => /^(Initial|Intermediate|Final|Missed Approach|Holding|Departure|En-?route|Arrival)\s*$/i.test(x) && !/^Arrival$/i.test(x));
+          ctrl.push({ ...o, proc: P.find(x => /RWY/i.test(x)) || P[0] || '', msa: P.some(x => /^MSA/i.test(x)), phase: ph >= 0 ? P[ph].toUpperCase() : '', leg: P[P.length - 1] || '' });
+        }
+      } else if (m[1]) { path.pop(); named = named.slice(0, path.length); } else { path.push(''); named[path.length - 1] = false; }
+    }
+    return { kind: 'kmz', db, ctrl, total: db.length, skipped: 0 };
+  }
+  // Junta los archivos cargados: la base sale del XML si está (tiene la precisión); si no, del KMZ
+  function mergeObstacles(list) {
+    const x = list.filter(d => d.kind === 'xml' && d.db.length), k = list.filter(d => d.kind === 'kmz'), uniq = l => [...new Map(l.map(o => [[o.name, o.lat.toFixed(6), o.lon.toFixed(6), o.ft.toFixed(1)].join('|'), o])).values()];
+    const src = x.length ? x : k;
+    return { exact: x.length > 0, src: x.length ? 'XML' : 'KMZ', db: uniq(src.flatMap(d => d.db)), ctrl: k.flatMap(d => d.ctrl), skipped: src.reduce((s, d) => s + (d.skipped || 0), 0) };
+  }
+  const obKey = v => String(v || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const mBetween = (a, b) => inverse(a.lat, a.lon, b.lat, b.lon).nm * 1852;
+  const nearBox = (l, c, d) => l.filter(o => Math.abs(o.lat - c.lat) < d && Math.abs(o.lon - c.lon) < d * 1.6);
+  // elevaciones que puede publicar el reporte: con el XML, elevación + precisión; con el KMZ no se sabe la precisión (0, 0,5 o 1 m)
+  const obElevs = o => o.acc != null ? [o.ft + o.acc] : [o.ft, o.ft + 0.5 * FT, o.ft + FT];
+  const f2 = v => v.toFixed(2).replace('.', ','), obTxt = o => o.acc != null ? (o.acc ? `${f2(o.ft)} + ${f2(o.acc)} = ${f2(o.ft + o.acc)} ft` : f2(o.ft) + ' ft') : `${f2(o.ft)} ft (sin la precisión)`;
+  const TOL_OB_M = 3, TOL_OB_FT = 0.1;
+  function compareReportObstacles(R, O) {
+    const out = [], base = { kind: 'Obstáculos vs reporte', proc: R.proc }, add = f => out.push(F({ ...base, ...f }));
+    const rows = R.obstacles.filter(o => o.coord && o.elev != null), seen = new Set();
+    if (O.db.length) for (const ob of rows) {
+      const k = [obKey(ob.obst), ob.elev, ob.coord.lat.toFixed(4), ob.coord.lon.toFixed(4)].join('|'); if (ob.dtm || seen.has(k)) continue; seen.add(k);
+      const ref = `Obstáculo ${String(ob.obst || '').replace(/\s+/g, ' ')}`.trim(), note0 = `${ob.seg} · ${ftTxt(ob.elev)}`;
+      const byD = l => l.map(o => ({ o, d: mBetween(o, ob.coord) })).sort((a, b) => a.d - b.d);
+      const same = byD(O.db.filter(o => obKey(o.name) === obKey(ob.obst)))[0], close = byD(nearBox(O.db, ob.coord, 0.002)).filter(x => x.d <= TOL_OB_M);
+      const fits = x => obElevs(x.o).some(v => Math.abs(v - ob.elev) <= TOL_OB_FT + (x.o.rough ? 0.5 : 0));
+      let hit = same && same.d <= TOL_OB_M ? same : null, renamed = false;
+      if (!hit && close.length) { hit = close.find(fits) || close[0]; renamed = true; }
+      if (!hit && same && same.d <= 1852 * 2) {
+        add({ ref, field: 'Posición del obstáculo', expected: fmtChartCoord(same.o, 2), found: ob.coord.txt || fmtChartCoord(ob.coord, 2), status: 'DIFERENCIA', note: `${note0} · el reporte lo ubica a ${Math.round(same.d)} m de donde está en la base` });
+        hit = same;
+      } else if (!hit) { add({ ref, field: 'Obstáculo en la base', expected: 'en la base de obstáculos', found: '—', status: O.skipped ? 'REVISAR' : 'NO ENCONTRADO', note: `${note0} · no hay un obstáculo con ese número ni a menos de ${TOL_OB_M} m de esa posición en el ${O.src}` + (O.skipped ? ` · ${O.skipped} obstáculos del XML son áreas o no tienen elevación y no se leyeron: puede ser uno de esos` : '') }); continue; }
+      else add({ ref, field: 'Posición del obstáculo', expected: fmtChartCoord(hit.o, 2), found: ob.coord.txt || fmtChartCoord(ob.coord, 2), status: renamed ? 'REVISAR' : 'OK', note: `${note0} · a ${hit.d.toFixed(1)} m` + (renamed ? ` · en esa posición la base tiene el «${hit.o.name}», no el «${String(ob.obst || '—').replace(/\s+/g, ' ')}»` : '') });
+      const ok = fits(hit), bare = !ok && Math.abs(hit.o.ft - ob.elev) <= TOL_OB_FT;
+      add({ ref, field: 'Elevación del obstáculo', expected: obTxt(hit.o), found: f2(ob.elev) + ' ft', status: ok ? 'OK' : bare ? 'REVISAR' : 'DIFERENCIA', note: ok ? (O.exact ? 'Elevación + precisión vertical del obstáculo' : 'Coincide sumando 0, 0,5 o 1 m de precisión; con el XML el control es exacto') : bare ? 'El reporte tiene la elevación sin sumar la precisión vertical' : `Diferencia de ${f2(ob.elev - obElevs(hit.o)[0])} ft · ${ob.seg}` });
+    }
+    // determinantes de cada tramo según el KMZ
+    const baro = t => /BARO|LNAV\s*\/\s*VNAV/i.test(t || ''), nrm = t => tok(String(t || '').replace(/[_\s-]*(BARO\s*-?\s*VNAV|copy\d*|clone\d*).*$/i, '')), all = O.ctrl.filter(c => !c.msa);
+    if (all.length) {
+      // el KMZ es de este procedimiento si no es de otra pista y coincide el nombre o los fijos de los tramos (hay reportes que solo dicen «RNP»)
+      const want = nrm(R.procBase || R.proc), rwOf = t => (String(t || '').toUpperCase().match(/(?:RWY|RW)\s*(\d{2}[LCR]?)/) || [])[1], ids = new Set(R.fixes.map(f => f.ident));
+      const rwy = rwOf(R.procBase) || rwOf([...ids].filter(x => /^RW\d{2}[LCR]?$/.test(x)).slice(0, 1).join('')), own = new Map();
+      for (const pr of new Set(all.map(c => c.proc))) {
+        const p = nrm(pr), w = rwOf(pr), fx = [...new Set(all.filter(c => c.proc === pr).flatMap(c => c.leg.replace(/^Holding\s+/i, '').toUpperCase().split(/\s*-\s*/)))].filter(x => /^[A-Z][A-Z0-9]{2,5}$/.test(x)), hits = fx.filter(x => ids.has(x)).length;
+        own.set(pr, !(rwy && w && rwy !== w) && ((!!w && !!p && !!want && (p === want || want.includes(p))) || (fx.length > 0 && hits >= fx.length / 2)));
+      }
+      const mine = all.filter(c => own.get(c.proc));
+      if (!mine.length) add({ ref: 'Obstáculos determinantes', field: 'Procedimiento del KMZ', expected: R.proc || '—', found: [...new Set(all.map(c => c.proc))].join(', '), status: 'REVISAR', note: 'El KMZ parece de otro procedimiento (otra pista u otros fijos): no se comparan los determinantes de cada tramo' });
+      const phaseOf = o => o.leg === 'HM' || /^HOLDING/.test(o.name) ? 'HOLDING' : o.name === 'VSS' ? 'FINAL' : o.name;
+      const twoV = rows.some(o => baro(o.variant)) && rows.some(o => !baro(o.variant));
+      for (const v of [false, true]) {
+        const K = mine.filter(c => baro(c.proc) === v); if (!K.length) continue;
+        const L = rows.filter(o => !twoV || baro(o.variant) === v), tag = twoV ? (v ? ' (Baro VNAV)' : ' (LNAV)') : '', used = new Set(), done = new Set();
+        if (!twoV && rows.some(o => o.variant) && !rows.some(o => baro(o.variant) === v)) { add({ ref: 'Obstáculos determinantes', field: 'Tabla del reporte', expected: v ? 'tabla Baro VNAV' : 'tabla LNAV', found: '—', status: 'REVISAR', note: 'El KMZ tiene esta variante y en el reporte no se encontró su tabla de obstáculos' }); continue; }
+        for (const c of K) {
+          const at = L.filter(o => mBetween(o.coord, c) <= TOL_OB_M), ph = at.filter(o => !c.phase || !phaseOf(o) || phaseOf(o) === c.phase || !/^(INITIAL|INTERMEDIATE|FINAL|MISSED APPROACH|HOLDING)$/.test(phaseOf(o)));
+          at.forEach(o => used.add(o));
+          const key = c.leg + '|' + c.lat + c.lon; if (done.has(key)) continue; done.add(key);
+          // en la base, el mismo punto con la misma elevación: da el nombre y (con el XML) la precisión que suma el reporte
+          const o0 = nearBox(O.db, c, 0.001).map(o => ({ o, d: mBetween(o, c) + Math.abs(o.ft - c.ft) })).filter(x => x.d <= TOL_OB_M).sort((a, b) => a.d - b.d)[0], bo = o0 && o0.o;
+          const nm = bo ? bo.name : c.terrain ? 'terreno (DTM)' : 'obstáculo', ex = !!bo && bo.acc != null, want = ex ? [c.ft + bo.acc] : c.terrain ? [c.ft] : [c.ft, c.ft + 0.5 * FT, c.ft + FT];
+          const r = ph[0] || at[0], el = r && want.some(x => Math.abs(x - r.elev) <= TOL_OB_FT + (c.rough ? 0.5 : 0));
+          add({ ref: `Determinante ${/^Holding/i.test(c.leg) ? c.leg.replace(/^Holding/i, 'espera') : c.leg}${tag}`, field: 'Obstáculo determinante', expected: `${nm} · ${f2(want[0])} ft${ex || c.terrain ? '' : ' (sin la precisión)'}`, found: r ? `${String(r.obst || '—').replace(/\s+/g, ' ')} · ${f2(r.elev)} ft` : 'no está en la tabla del reporte', status: !r ? 'NO ENCONTRADO' : !el ? 'DIFERENCIA' : ph.length ? 'OK' : 'REVISAR',
+            note: !r ? `El KMZ da este obstáculo como determinante (${fmtChartCoord(c, 2)}). El reporte puede ser de otra versión del diseño` : !el ? 'Misma posición, distinta elevación' : ph.length ? '' : `En el reporte figura en ${[...new Set(at.map(o => o.seg))].join(', ')} y en el KMZ en ${c.phase}` });
+        }
+        const extra = L.filter(o => !used.has(o)), tx = o => `${String(o.obst || '').replace(/\s+/g, ' ')} (${o.seg}, ${f2(o.elev)} ft)`;
+        if (extra.length) add({ ref: `Obstáculos determinantes${tag}`, field: 'Obstáculo determinante', expected: 'solo los del KMZ', found: extra.slice(0, 6).map(tx).join(' · ') + (extra.length > 6 ? ` y ${extra.length - 6} más` : ''), status: 'REVISAR', note: `${extra.length === 1 ? 'Está' : 'Están'} en la tabla de determinantes del reporte y no en el KMZ` });
+      }
+    }
+    return out;
+  }
+  // Cotas de la carta contra la base: el valor tiene que ser el de un obstáculo dibujado junto al rótulo
+  function compareChartObstacles(R, pg, O) {
+    const out = [], base = { kind: 'Obstáculos vs carta', proc: R.proc, page: pg.num }, add = f => out.push(F({ ...base, ...f }));
+    if (!O.db.length) return out;
+    const G = georef(pg, R.fixes);
+    if (!G) { add({ ref: 'Georreferencia', field: 'Cota contra la base', expected: 'carta ubicada por la grilla o los fijos', found: 'no se pudo ubicar', status: 'REVISAR', note: 'Sin eso no se sabe qué obstáculo es cada cota' }); return out; }
+    // solo la planta: entre los rótulos de la grilla (el perfil, los mínimos y el encabezado también tienen altitudes)
+    const g = pg.runs.filter(r => Math.abs(r.ang) < 3 && /^\d{2}'$/.test(r.t) && r.h < 4.5), fx = pg.runs.filter(r => (G.ids || []).includes(r.t));
+    const ref = g.length >= 3 ? g : fx, pad = g.length >= 3 ? 0 : 60, X = ref.map(r => r.x), Y = ref.map(r => r.y); if (!ref.length) return out;
+    const box = { x0: Math.min(...X) - pad, x1: Math.max(...X) + pad, y0: Math.min(...Y) - pad, y1: Math.max(...Y) + pad };
+    // sin grilla la carta se ubica por los rótulos de los fijos, con un error de 10 a 25 pt: no alcanza para afirmar que una cota está mal
+    const rough = G.src === 'fijos' && G.err > 3, ap = rough ? ' · posición aproximada: la grilla de la carta no se pudo leer' : '';
+    const names = pg.runs.filter(r => R.fixes.some(f => f.ident === r.t)), rnd = v => [roundUp5(v), Math.ceil(v - 1e-6)];
+    // el terreno (DTM) no está en la base del XML: se toma del reporte y de los determinantes del KMZ
+    const dtm = R.obstacles.filter(o => o.dtm && o.coord && o.elev != null).map(o => ({ name: 'terreno (DTM) del reporte', lat: o.coord.lat, lon: o.coord.lon, ft: o.elev, acc: 0 })).concat(O.ctrl.filter(c => c.terrain).map(c => ({ ...c, name: 'terreno (DTM) del KMZ', acc: 0 })));
+    const D = O.db.concat(dtm).map(o => ({ o, q: G(o) })).filter(d => d.q.x > box.x0 - 40 && d.q.x < box.x1 + 40 && d.q.y > box.y0 - 40 && d.q.y < box.y1 + 40);
+    for (const r of elevLabels(pg.runs)) {
+      if (!/^\d{2,4}'$/.test(r.t) || Math.abs(r.ang) >= 3 || !(r.h >= 4.6 && r.h <= 6.3)) continue;
+      if (r.x < box.x0 || r.x > box.x1 || r.y < box.y0 || r.y > box.y1) continue;
+      const v = +r.t.slice(0, -1);
+      // altitudes: debajo del nombre de un fijo, o redondas de 100 pies
+      if (names.some(n => Math.abs(n.x - r.x) <= 14 && r.y - n.y > 0 && r.y - n.y <= 14) || (v % 100 === 0 && !D.some(d => Math.hypot(d.q.x - r.x, d.q.y - r.y) <= 14 && obElevs(d.o).some(e => roundUp5(e) === v)))) continue;
+      const top = R.highest && R.highest.label === v, lim = rough ? 30 : top ? 24 : 14;
+      const near = D.map(d => ({ ...d, k: Math.hypot(d.q.x - r.x, d.q.y - r.y) })).filter(d => d.k <= 35).sort((a, b) => a.k - b.k);
+      const eq = near.filter(d => obElevs(d.o).some(e => (top ? rnd(e) : [roundUp5(e)]).includes(v))), pos = { x: r.x, y: r.y }, nmOf = d => (d.k / G.ptPerNM).toFixed(1).replace('.', ',');
+      const c = { ref: `Obstáculo ${v}'`, field: 'Cota contra la base', found: r.s, pos };
+      if (eq.length && eq[0].k <= lim) add({ ...c, expected: v + "'", status: 'OK', note: `${eq[0].o.name} · ${obTxt(eq[0].o)}` + (O.exact ? '' : ' · redondeo aproximado: el KMZ no trae la precisión') + ap });
+      else if (eq.length) add({ ...c, expected: `${v}' (${eq[0].o.name})`, status: 'REVISAR', note: `Ese obstáculo está a ${nmOf(eq[0])} NM del rótulo: verificar que la cota esté junto a su símbolo` + ap });
+      else {
+        // casi el mismo valor (redondeo o tipeo): error. Otro valor puede ser un punto de terreno, que no está en la base: a revisar
+        const val = d => obElevs(d.o).map(roundUp5).sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0], in14 = near.filter(d => d.k <= 14);
+        const cl = in14.filter(d => Math.abs(val(d) - v) <= 2).sort((a, b) => Math.abs(val(a) - v) - Math.abs(val(b) - v))[0], hi = cl || in14.sort((a, b) => b.o.ft - a.o.ft)[0];
+        add({ ...c, expected: hi ? `${val(hi)}' (${hi.o.name})` : 'un obstáculo de la base', status: cl && !rough ? 'DIFERENCIA' : 'REVISAR', note: (cl ? `En la base, ${cl.o.name}: ${obTxt(cl.o)}` : `Ningún obstáculo de la base cerca de la cota mide ${v}'${hi ? ` (el más alto es ${hi.o.name}: ${obTxt(hi.o)})` : ''}. Puede ser un punto de terreno (DTM), que no está en la base`) + ap });
+      }
+    }
+    return out;
+  }
+
+  // Todo el control de obstáculos. prev: hallazgos ya hechos (la misma cota marcada por reporte–carta no se repite: se agrega a su nota)
+  function compareObstacles(R, pg, O, prev = []) {
+    const out = compareReportObstacles(R, O);
+    for (const f of pg ? compareChartObstacles(R, pg, O) : []) {
+      const p = f.status !== 'OK' && f.pos && prev.find(x => x.field === 'Cota en la carta' && x.status !== 'OK' && x.pos && Math.hypot(x.pos.x - f.pos.x, x.pos.y - f.pos.y) < 3);
+      if (p) p.note = [p.note, 'Base de obstáculos: ' + f.note].filter(Boolean).join(' · '); else out.push(f);
     }
     return out;
   }
@@ -3069,7 +3260,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     if (r === 'Comunicaciones') return { keys: ['comm'] };
     if (r === 'MSA') return { keys: ['msa'] };
     if (/^Esperas?\b/.test(r)) return { keys: ['holding'] };
-    if (d === 'Cota en la carta') return { keys: ['obst'] };
+    if (d === 'Cota en la carta' || /^Obstáculos vs/.test(f.kind || '')) return { keys: ['obst'] };
     if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
     if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
     if (d === 'Velocidad (ARINC)') return { keys: ['legs', 'notes'] };
@@ -3101,11 +3292,11 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const secsOf = keys => keys.flatMap(k => k === 'segments' ? R.sections.filter(s => /^Segments/i.test(s.title)) : SEC[k] ? secAll(R, k) : []);
     for (const f of fs) {
       if (f.kind === 'Consistencia' || f.kind === 'Carta vs carta' || f.kind === 'Tabla vs tabla') continue;
-      const fromRep = /^Reporte/.test(f.kind || '');
+      const fromRep = /^Reporte/.test(f.kind || ''), obR = f.kind === 'Obstáculos vs reporte';
       const src = chkSource(f) || {};
       let secs = src.num ? R.sections.filter(s => parseInt(s.num, 10) === src.num) : secsOf((src.keys || []).flatMap(k => REP_SEC[k] || []));
-      const head = `${f.ref || ''} ${f.field || ''}`, exp = String(f.expected || '').replace(/\((coord\.|calc\.)[^)]*\)/g, '');
-      let ids = [...new Set(repToks(head).filter(t => known.has(t)))];
+      const head = `${f.ref || ''} ${f.field || ''}`, exp = String((obR && f.status !== 'NO ENCONTRADO' ? f.found : f.expected) || '').replace(/\((coord\.|calc\.)[^)]*\)/g, '');
+      let ids = obR ? [] : [...new Set(repToks(head).filter(t => known.has(t)))];
       if (!ids.length && fromRep) ids = [...new Set(repToks(exp).filter(t => known.has(t)))].slice(0, 4);
       const isText = !!src.num || /^Texto|text/i.test(f.ref || '');
       // valores del hallazgo: con decimales o de dos cifras o más (un «1» suelto coincide con cualquier cosa)
@@ -3180,7 +3371,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   const CHK_SECNUM = { procId: 'procId', adName: 'adName', icao: 'icao', adElev: 'adElev', comm: 'comm', rdhta: 'rdhta', variation: 'variation', fixes: 'fixes', thr: 'thr', msa: 'msa', obst: 'obst', holding: 'holding', remarks: 'remarks' };
   const BAD = s => s === 'DIFERENCIA' || s === 'NO ENCONTRADO';
   // en la observación de un ítem: cómo se llama cada lado del hallazgo (esperado, encontrado) según la comparación
-  const CHK_SIDES = { 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'], 'Reporte vs reporte': ['reporte A', 'reporte B'], Consistencia: ['publicado', 'calculado'] };
+  const CHK_SIDES = { 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'], 'Reporte vs reporte': ['reporte A', 'reporte B'], Consistencia: ['publicado', 'calculado'] };
   function checklistFill(items, findings, R, opt = {}) {
     const vi = !!opt.vi, RE = vi ? VI_RE : CHK_RE;
     const nums = it => (String(it.rep || '').match(/\d{1,2}/g) || []).map(Number);
@@ -3216,7 +3407,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -3246,13 +3437,13 @@ function renderSeg() {
   $('modes').innerHTML = MODES.map(([k, l]) => `<button type="button" data-m="${k}" aria-pressed="${S.mode === k}" ${S.type === 'wac' && k !== 'cc' && k !== 'all' ? 'disabled' : ''}>${l}</button>`).join('');
   const th = { iac: 'Cartas de aproximación con su tabla de codificación (ARINC). Probado con el ILS Z RWY 13 CAT II de SABE (reporte, carta y tabla).', sid: 'SID con su tabla de codificación. Probado con las SID de SASA (AIP AMDT 1/2027 y SUP A107/2025) y la SID RNP RWY 31 de SABE (reporte, carta y tabla).', star: 'STAR con su tabla de codificación. Probado con la STAR RNP RWY 02 de SASA (SUP A107/2025).', wac: 'Las WAC no tienen tabla de codificación: solo se comparan dos versiones de la carta (texto y gráfico).' };
   $('typeHint').textContent = th[S.type]; $('typeHint').className = 'hint';
-  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'Cargá lo que tengas del procedimiento (reporte de diseño, carta con su hoja de texto, tabla ARINC 424) y se compara lo que esté: reporte con carta, reporte con tabla, carta con tabla, o las tres en un solo resultado. Se pueden soltar todos juntos: cada PDF va solo a su casillero.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
+  const mh = { all: 'Compara A contra B de una vez: cada tabla con su par (fila por fila), cada carta con su par (texto y superposición gráfica), la consistencia interna de todas las tablas y las coordenadas de cada fijo en todas las tablas.', ct: 'Fijos, cursos magnéticos, distancias, altitudes, velocidades y texto de frustrada de la carta contra su tabla. La tabla puede estar en el mismo PDF (A) o en otro (B).', tt: 'Fila por fila: coordenadas, path terminator, cursos, distancias, altitudes, velocidades y especificación. A = referencia, B = a controlar.', cc: 'Dos versiones de la misma carta (p.ej. enviada vs publicada): textos cambiados, faltantes o desplazados y diferencias gráficas superpuestas.', rc: 'Cargá lo que tengas del procedimiento (reporte de diseño, carta con su hoja de texto, tabla ARINC 424) y se compara lo que esté: reporte con carta, reporte con tabla, carta con tabla, o las tres en un solo resultado. Con el XML o el KMZ de FPDAM se controlan además los obstáculos del reporte y las cotas de la carta. Se pueden soltar todos juntos: cada archivo va solo a su casillero.', rr: 'Dos versiones del reporte de diseño, sección por sección: fijos, obstáculos, altitud máxima por tramo, esperas, MSA, textos y el resto línea a línea.' };
   $('modeHint').textContent = mh[S.mode];
   const LA = { all: 'Archivo A · referencia (cartas, tablas o reportes)', ct: 'Archivo A · carta (y tabla)', tt: 'Archivo A · tabla de referencia', cc: 'Archivo A · carta de referencia', rc: 'A · Reporte de diseño', rr: 'Archivo A · reporte de referencia' };
   const LB = { all: 'Archivo B · a controlar (cartas, tablas o reportes)', ct: 'Archivo B · tabla (opcional)', tt: 'Archivo B · tabla a controlar', cc: 'Archivo B · carta a controlar', rc: 'B · Carta', rr: 'Archivo B · reporte a controlar' };
   $('labA').textContent = LA[S.mode]; $('labB').textContent = LB[S.mode];
   // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte - carta - tabla» (quedan 2 × 2)
-  $('slotT').hidden = $('slotC').hidden = S.mode !== 'rc';
+  $('slotT').hidden = $('slotC').hidden = $('slotO').hidden = S.mode !== 'rc';
 }
 $('types').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.type = b.dataset.t; if (S.type === 'wac') S.mode = 'cc'; reread(); });
 $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.mode = b.dataset.m; renderSeg(); distribute(); buildPairs(); });
@@ -3337,7 +3528,65 @@ function distribute() {
   if (changed && S.results.length) { S.results = []; S.sel = null; $('res').classList.remove('show'); }
   return changed;
 }
+/* Obstáculos (XML AIXM y KMZ/KML de FPDAM): S.obs, aparte de los PDF. El XML pasa los 100 MB: se lee de a 4 MB y solo se guarda
+   nombre, posición y elevación de cada obstáculo. Nada sale del navegador. Un XML reemplaza al anterior; los KMZ se suman
+   (LNAV y Baro VNAV vienen en archivos separados), salvo que sea el mismo archivo. */
+S.obs = [];
+const OBS_RE = /\.(xml|kmz|kml)$/i, nf = n => n.toLocaleString('es-AR');
+async function readObstacles(file) {
+  if (/\.xml$/i.test(file.name)) {
+    const rd = E.obstacleXmlReader(), STEP = 4 << 20, h = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const dec = new TextDecoder(h[0] === 0xFF && h[1] === 0xFE ? 'utf-16le' : h[0] === 0xFE && h[1] === 0xFF ? 'utf-16be' : 'utf-8');
+    for (let at = 0; at < file.size; at += STEP) {
+      rd.push(dec.decode(await file.slice(at, at + STEP).arrayBuffer(), { stream: true }));
+      $('busyTxt').textContent = `Leyendo ${file.name}… ${Math.min(100, Math.round((at + STEP) / file.size * 100))} %`;
+      await new Promise(r => setTimeout(r, 0));
+    }
+    const d = rd.end();
+    if (!d.db.length) throw new Error('no tiene obstáculos (se espera el XML AIXM que exporta FPDAM)');
+    return d;
+  }
+  let txt;
+  if (/\.kmz$/i.test(file.name)) {
+    if (!window.JSZip) throw new Error('no se pudo cargar el lector de KMZ (jszip)');
+    const zip = await JSZip.loadAsync(await file.arrayBuffer()), k = zip.file(/\.kml$/i);
+    if (!k.length) throw new Error('el KMZ no tiene un KML adentro');
+    txt = (await Promise.all(k.map(f => f.async('string')))).map(t => E.parseObstacleKml(t));
+  } else txt = [E.parseObstacleKml(await file.text())];
+  const d = { kind: 'kmz', db: txt.flatMap(t => t.db), ctrl: txt.flatMap(t => t.ctrl), skipped: 0 };
+  if (!d.db.length && !d.ctrl.length) throw new Error('no tiene obstáculos (se espera el «Flight Inspection File» que exporta FPDAM)');
+  return d;
+}
+async function loadObstacles(files) {
+  $('busy').classList.add('on'); let n = 0;
+  for (const file of files) {
+    $('busyTxt').textContent = 'Leyendo ' + file.name + '…';
+    try {
+      const data = await readObstacles(file);
+      S.obs = S.obs.filter(o => o.name !== file.name && !(data.kind === 'xml' && o.data.kind === 'xml')).concat({ name: file.name, data }); n++;
+    } catch (err) { console.warn(err); toast('No se pudo usar ' + file.name + ': ' + (err && err.message || err)); }
+  }
+  $('busy').classList.remove('on');
+  if (n) obsChanged(); else $('fileO').value = '';
+}
+function obsText() {
+  if (!S.obs.length) return 'XML y KMZ del diseño, juntos o por separado';
+  return S.obs.map(o => { const d = o.data, pr = [...new Set((d.ctrl || []).filter(c => !c.msa).map(c => c.proc))].join(', ');
+    return `${o.name} · ${nf(d.db.length)} obstáculos${d.skipped ? ` (${d.skipped} sin leer: áreas o sin elevación)` : ''}${pr ? ` · determinantes de ${pr}` : ''}`; }).join(' + ') + (S.obs.some(o => o.data.kind === 'xml') ? '' : '. Sin el XML no se conoce la precisión vertical y la elevación se controla con menos exactitud');
+}
+function obsChanged() {
+  $('nameO').textContent = obsText(); $('fileO').value = '';
+  $('dropO').classList.toggle('has', !!S.obs.length); $('delO').classList.toggle('on', !!S.obs.length);
+  $('delO').querySelector('span').textContent = S.obs.length > 1 ? `Eliminar los ${S.obs.length} archivos` : 'Eliminar archivo';
+  if (S.results.length) { S.results = []; S.sel = null; $('res').classList.remove('show'); }
+  buildPairs();
+}
 async function loadFile(side, files) {
+  files = [...(files || [])];
+  // XML y KMZ van solos a su casillero aunque se suelten en otro
+  const ob = files.filter(f => OBS_RE.test(f.name));
+  if (ob.length) { if (S.mode !== 'rc' && S.type !== 'wac') { S.mode = 'rc'; if (ROLE_SLOTS.rc) for (const f of S.files) if (slotOf(f, 'rc')) f.ver = 'A'; renderSeg(); distribute(); } await loadObstacles(ob); }
+  if (side === 'O') { side = 'A'; if (!ob.length && files.length && !files.some(f => /\.pdf$/i.test(f.name))) toast('En este casillero van el XML y los KMZ que exporta FPDAM.'); }
   files = [...(files || [])].filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
   if (!files.length) return;
   if (!window.pdfjsLib) { toast('No se pudo cargar el lector de PDF (pdf.js).'); return; }
@@ -3378,6 +3627,7 @@ async function reread() {
 }
 // Quita lo cargado en un casillero para poder cargar otro. Los resultados se borran porque dependen de ese archivo.
 function clearFile(side) {
+  if (side === 'O') { if (!S.obs.length) return; const n = S.obs.map(o => o.name).join(' + '); S.obs = []; obsChanged(); toast(`Obstáculos eliminados: ${n}. Podés cargar otros.`); $('fileO').focus(); return; }
   const had = S.docs[side]; if (!had) return;
   S.files = S.files.filter(f => !had.files.includes(f));
   distribute();
@@ -3386,7 +3636,7 @@ function clearFile(side) {
   $('file' + side).focus();
 }
 document.addEventListener('click', e => { if (!e.target.closest('#parkedDel')) return; S.files = S.files.filter(f => slotOf(f)); distribute(); buildPairs(); });
-for (const side of ['A', 'B', 'C', 'T']) {
+for (const side of ['A', 'B', 'C', 'T', 'O']) {
   const inp = $('file' + side), drop = $('drop' + side);
   $('del' + side).addEventListener('click', () => clearFile(side));
   inp.addEventListener('change', () => loadFile(side, inp.files));
@@ -3440,6 +3690,7 @@ function buildPairs() {
       for (const r of reps) {
         const m = tb.find(t => same(t.proc, r.proc)) || tb.find(t => same(baseProc(t.proc), r.base)) || (tb.length === 1 ? tb[0] : null);
         if (tb.length) P.push({ kind: 'rt', tag: 'Reporte + tabla · ', on: !!m, left: r, opts: tb, right: m });
+        else if (S.obs.length) { const x = { side: 'O', label: S.obs.map(o => o.name).join(' + ') }; P.push({ kind: 'ro', tag: 'Reporte + obstáculos · ', on: true, left: r, opts: [x], right: x }); }
       }
     } else for (const c of cs) {
       const t = tb.find(t => t.proc === c.proc && t.side === c.side) || tb.find(t => t.proc === c.proc) || tb.find(t => same(baseProc(t.proc), baseProc(c.proc))) || (tb.length === 1 ? tb[0] : null);
@@ -3458,7 +3709,7 @@ function renderPairs() {
   const el = $('pairs');
   if (!S.docs.A && !S.docs.B) { el.innerHTML = '<div class="empty">Cargá al menos un PDF para ver las cartas y tablas detectadas.</div>'; $('go').disabled = true; return; }
   if (!S.pairs.length) {
-    const need = S.mode === 'tt' ? 'Cargá en A y en B los PDF que contienen las tablas de codificación.' : S.mode === 'rc' ? 'Cargá al menos dos archivos del mismo procedimiento: reporte de diseño, carta o tabla ARINC 424 (en cualquier casillero: cada uno va solo al suyo).' : S.mode === 'rr' ? 'Cargá un reporte de diseño en A y otro en B.' : 'Cargá en A y en B los PDF de las cartas a comparar.';
+    const need = S.mode === 'tt' ? 'Cargá en A y en B los PDF que contienen las tablas de codificación.' : S.mode === 'rc' ? 'Cargá al menos dos archivos del mismo procedimiento: reporte de diseño, carta, tabla ARINC 424 u obstáculos (en cualquier casillero: cada uno va solo al suyo). Los obstáculos se comparan contra el reporte.' : S.mode === 'rr' ? 'Cargá un reporte de diseño en A y otro en B.' : 'Cargá en A y en B los PDF de las cartas a comparar.';
     el.innerHTML = `<div class="empty">${need}</div>`; $('go').disabled = true; return;
   }
   el.innerHTML = S.pairs.map((p, i) => `<div class="pair"><input type="checkbox" data-i="${i}" ${p.on ? 'checked' : ''} aria-label="Incluir"><div class="l">${p.tag || (p.kind ? ({ tt: 'Tabla · ', cc: 'Carta · ', rc: 'Reporte vs carta · ', rt: 'Reporte vs tabla · ', ct: 'Carta vs tabla · ', rr: 'Reporte · ' }[p.kind] || '') : '')}${esc(p.left.proc || 'Sin nombre')}<small>${esc(p.left.label)}</small></div>
@@ -3554,6 +3805,8 @@ const imgLabel = r => { const pg = getPage(r.img.side, r.img.num), d = S.docs[r.
 function opts() { return { ...E.DEFAULTS, tolDist: Math.max(0, +$('tolD').value || E.DEFAULTS.tolDist), tolCourse: Math.max(0, +$('tolC').value || E.DEFAULTS.tolCourse) }; }
 $('go').addEventListener('click', async () => {
   const o = opts(), R = [], doneT = new Set();
+  const OB = S.mode === 'rc' && S.obs.length ? E.mergeObstacles(S.obs.map(x => x.data)) : null;
+  const withObs = (rep, chart, fs) => OB ? fs.concat(E.arbitrate(E.compareObstacles(rep, chart, OB, fs)).map(f => ({ ...f, via: f.kind.toLowerCase() }))) : fs;
   $('busy').classList.add('on'); $('busyTxt').textContent = 'Comparando…';
   await new Promise(r => setTimeout(r, 30));
   try {
@@ -3591,6 +3844,7 @@ $('go').addEventListener('click', async () => {
           for (const f of fs) if (f.kind && f.kind !== 'Consistencia') f.via = f.kind.toLowerCase();
           res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side}, carta ${sd} y ${tc.length ? 'ARINC 424 C' : 'tabla ' + sd}: las tres comparaciones`;
         }
+        fs = withObs(R, chart, fs);
         E.locateInReport(R, fs); res.rep = { side: p.left.side }; // dónde está el dato de referencia en el reporte
       } else if (mode === 'rt') {
         const R = S.docs[p.left.side].data.reports.get(p.left.key), t = getTable(p.right.side, p.right.proc);
@@ -3598,6 +3852,12 @@ $('go').addEventListener('click', async () => {
         if ($('optCons').checked) fs = E.arbitrate(fs.concat(E.checkTable(t, { ...o, side: p.right.side })));
         res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side} vs tabla ARINC 424 ${p.right.side}`;
         res.tabs = { T: { side: p.right.side, t } };
+        fs = withObs(R, null, fs);
+        E.locateInReport(R, fs); res.rep = { side: p.left.side };
+      } else if (mode === 'ro') {
+        const R = S.docs[p.left.side].data.reports.get(p.left.key);
+        fs = withObs(R, null, []);
+        res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side} vs obstáculos de FPDAM`;
         E.locateInReport(R, fs); res.rep = { side: p.left.side };
       } else if (mode === 'rr') {
         const a = S.docs[p.left.side].data.reports.get(p.left.key), b = S.docs[p.right.side].data.reports.get(p.right.key);
@@ -3770,7 +4030,7 @@ function renderWho() {
   const bar = $('whoBar'), trio = S.results.some(r => r.trio);
   if (!trio) { bar.hidden = true; S.who = 'all'; return; }
   const fs = S.results.filter(r => r.trio).flatMap(r => r.findings).filter(f => MARKED.includes(f.status));
-  const n = k => fs.filter(f => k === 'all' || f.who === k || f.who === 'ambos').length, amb = fs.filter(f => f.who === 'ambos').length;
+  const n = k => fs.filter(f => k === 'all' || f.who === k || f.who === 'ambos').length, amb = fs.filter(f => f.who === 'ambos' && !f.whoTxt).length;
   bar.hidden = false;
   bar.innerHTML = `<b>Qué hay que corregir en:</b><div class="wseg" role="group" aria-label="Qué hay que corregir en">${Object.keys(WHO).map(k => `<button type="button" data-who="${k}" aria-pressed="${S.who === k}">${WHO[k]} <em>${n(k)}</em></button>`).join('')}</div>` +
     `<p>${S.who === 'all' ? 'Todo junto, para la checklist del procedimiento.' : `Solo lo que corrige quien hace la ${S.who}: la lista, los círculos, el PDF y el CSV siguen este filtro. La checklist usa siempre todo.`}${amb ? ` ${amb === 1 ? 'Una diferencia' : amb + ' diferencias'} carta–tabla que el reporte no puede desempatar ${amb === 1 ? 'aparece' : 'aparecen'} en los dos.` : ''}</p>`;
@@ -3929,7 +4189,7 @@ async function appendReport(v, r) {
 /* ---- detalle del hallazgo elegido en la lista: recortes ampliados de cada archivo en el lugar del dato ----
    Se recorta de la hoja ya dibujada a 1600 px (la misma que usan las tablas) y se marca solo ese hallazgo.
    Tocar un recorte abre el visor en esa hoja completa, en ese punto; ‹ › pasan entre los recortes. */
-const DOCS_OF = { 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'] };
+const DOCS_OF = { 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'] };
 // solo el área pedida de la hoja, dibujada directo del PDF con k px por pt (nítida aunque se vea grande)
 async function renderCrop(side, num, x, y, w, h, k) {
   const pg = getPage(side, num), page = await S.docs[side].pdfs[pg ? pg.src : 0].getPage(pg ? pg.pnum : num);
@@ -3997,6 +4257,7 @@ async function prependDetail(v, r) {
   sec.innerHTML = `<div class="dh"><span class="num">${f.n}</span><div><b>${esc(f.ref)}</b><span>${esc(f.field)} · ${esc(ST[f.status])}</span></div><button type="button" class="dx" aria-label="Cerrar el detalle">✕</button></div><div class="dg"></div>`;
   sec.querySelector('.dx').addEventListener('click', () => { S.sel = null; renderList(); renderView(); });
   const grid = sec.querySelector('.dg');
+  if (docs[0] === 'archivo de obstáculos') { const q = document.createElement('p'); q.className = 'dn'; q.innerHTML = `<b>Archivo de obstáculos:</b> ${esc(f.expected)}`; grid.before(q); }
   for (const t of T) {
     const o = await cropTile(r, t), fig = document.createElement('figure'); fig.className = 'dt';
     const v1 = val(t.doc);
@@ -4744,7 +5005,7 @@ async function buildPdf() {
   doc.setTextColor(...INK);
   let y = 44;
   doc.setFontSize(9.5);
-  const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name], ['B (hoja de texto)', S.mode === 'rc' && S.docs.T && S.docs.T.name], ['C (ARINC 424)', S.mode === 'rc' && S.docs.C && S.docs.C.name]].filter(f => f[1]);
+  const files = [['A', S.docs.A && S.docs.A.name], ['B', S.docs.B && S.docs.B.name], ['B (hoja de texto)', S.mode === 'rc' && S.docs.T && S.docs.T.name], ['C (ARINC 424)', S.mode === 'rc' && S.docs.C && S.docs.C.name], ['de obstáculos', S.mode === 'rc' && S.obs.map(o => o.name).join(' + ')]].filter(f => f[1]);
   files.forEach(([k, n]) => { doc.text(pdfSafe(`Archivo ${k}: ${n}`), M, y); y += 5; });
   doc.text(pdfSafe(`Tolerancias: distancia ${opts().tolDist} NM · curso verdadero ${opts().tolCourse}°`), M, y); y += 5;
   if (suspended().length) { const l = doc.splitTextToSize(pdfSafe(`Hojas con sello SUSPENDIDA, no comparadas: ${suspTxt()}.`), PW - 2 * M); doc.text(l, M, y); y += l.length * 4.2; }

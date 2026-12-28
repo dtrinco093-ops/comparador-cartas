@@ -4,3 +4,6 @@ reporte/
 test/out/
 web/eana.html
 web/assets/
+samples/*.xml
+samples/*.kmz
+samples/*.kml

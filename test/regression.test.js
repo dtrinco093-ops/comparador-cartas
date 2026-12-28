@@ -1014,3 +1014,96 @@ test('IAC RNP RWY 35 (SADP): tramo con viraje, espera con el nombre partido, WD 
   assert.ok(!fs_.some(f => f.ref === 'Tramo TIGSA→RW35' && f.field === 'Distancia del tramo' && f.status !== 'OK'));
   assert.strictEqual(one('Reporte vs carta', 'Escala', 'Escala gráfica vs grilla').status, 'OK');
 });
+
+/* Obstáculos: XML AIXM y KMZ de FPDAM. Archivos sintéticos, armados acá: los reales no se versionan (traen el nombre del usuario). */
+const OBS = [ // nombre, lat, lon, elevación (m), precisión (m)
+  ['T-1', -34.60, -58.60, 100, 1], ['T-2', -34.70, -58.50, 150, 0.5], ['T-2 bis', -34.700009, -58.50, 20, 0.5], ['T-3 ñ', -34.65, -58.40, 60, null]];
+const xmlOf = (l, pre = 'aixm:') => `<?xml version="1.0"?><root xmlns:aixm="http://www.aixm.aero/schema/5.1">` + l.map(([n, la, lo, m, a], i) => `<${pre}VerticalStructure gml:id="v${i}"><${pre}timeSlice><${pre}VerticalStructureTimeSlice gml:id="t${i}"><${pre}name>${n.replace('ñ', '&#241;')}</${pre}name><${pre}part><${pre}VerticalStructurePart gml:id="p${i}"><${pre}horizontalProjection_location><${pre}ElevatedPoint srsName="urn:ogc:def:crs:EPSG::4326"><gml:pos>${la} ${lo}</gml:pos><${pre}elevation uom="M">${m}</${pre}elevation>${a == null ? '' : `<${pre}verticalAccuracy uom="M">${a}</${pre}verticalAccuracy>`}</${pre}ElevatedPoint></${pre}horizontalProjection_location></${pre}VerticalStructurePart></${pre}part></${pre}VerticalStructureTimeSlice></${pre}timeSlice></${pre}VerticalStructure>`).join('\n') + '</root>';
+const readXml = (t, step = 97) => { const r = E.obstacleXmlReader(); for (let i = 0; i < t.length; i += step) r.push(t.slice(i, i + step)); return r.end(); };
+const pmk = (n, la, lo, m, d) => `<Placemark><name>${n}</name><description><![CDATA[${d || 'OTHER 10 ft'}]]></description><Point><altitudeMode>absolute</altitudeMode><coordinates>\n ${lo},${la},${m}\n</coordinates></Point></Placemark>`;
+const kmlOf = (l, ctrl, proc = 'RNP RWY 35') => `<kml><Document><name>x</name><Folder><name>${proc}</name>` + ctrl.map(([ph, leg, i, d]) => `<Folder><name>${ph}</name><Folder><name>${leg}</name><Folder><name>Controlling obstacle</name>${pmk('Point', ...l[i].slice(1, 4), d)}<Placemark><name>Area</name><LineString><coordinates>1,2,3</coordinates></LineString></Placemark></Folder></Folder></Folder>`).join('') + `</Folder><Folder><name>Obstacles</name>${l.map(o => `<Folder><name>${o[0]} OTHER</name>${pmk(o[0] + ' OTHER', ...o.slice(1, 4))}</Folder>`).join('')}</Folder></Document></kml>`;
+const FTm = 1 / 0.3048;
+const repOb = (i, seg, over = {}) => { const [n, lat, lon, m, a] = OBS[i], name = seg.split(' - ')[0].toUpperCase(); return { seg, name, leg: 'TF', obst: n.replace(' ', ''), dtm: false, coord: { lat, lon, txt: 'x' }, elev: Math.round((m + (a || 0)) * FTm * 100) / 100, variant: '', page: 1, ...over }; };
+const FIX = [['AAAAA', -34.5, -58.7], ['BBBBB', -34.8, -58.7], ['CCCCC', -34.8, -58.3], ['DDDDD', -34.5, -58.3], ['EEEEE', -34.66, -58.56]].map(([ident, lat, lon]) => ({ ident, coord: { lat, lon } }));
+const repOf = obstacles => ({ proc: 'RNP RWY 35', procBase: 'RNP RWY 35', fixes: FIX, obstacles, sections: [] });
+const xy = (lat, lon) => ({ x: 210 + (lon + 58.5) * Math.cos(34.65 * Math.PI / 180) * 540, y: 300 - (lat + 34.65) * 540 });
+const lab = (s, p, dx = 6, dy = -6, h = 5.1) => ({ s, t: s.replace(/\s+/g, ''), x: p.x + dx, y: p.y + dy, ang: 0, h, len: s.length * 4, x0: p.x + dx - s.length * 2, y0: p.y + dy });
+const chartOf = labels => ({ num: 1, W: 420, H: 600, kind: 'chart', runs: FIX.map(f => lab(f.ident, xy(f.coord.lat, f.coord.lon), 0, 0, 7)).concat(labels) });
+const obFail = l => l.filter(f => f.status !== 'OK').map(f => [f.status, f.field, f.ref]);
+
+test('obstáculos: el XML se lee por partes (cualquier corte) y el KMZ da la base y los determinantes de cada tramo', () => {
+  for (const step of [1, 97, 1e6]) {
+    const d = readXml(xmlOf(OBS), step);
+    assert.deepStrictEqual([d.db.length, d.total, d.skipped], [4, 4, 0], 'corte ' + step);
+    assert.strictEqual(d.db[3].name, 'T-3 ñ');
+    assert.ok(Math.abs(d.db[0].ft - 100 * FTm) < 1e-6 && Math.abs(d.db[0].acc - FTm) < 1e-6 && d.db[3].acc === 0);
+  }
+  assert.strictEqual(readXml(xmlOf(OBS, '')).db.length, 4, 'sin prefijo');
+  assert.strictEqual(readXml(xmlOf([OBS[0]]).replace(/<gml:pos>[^<]*<\/gml:pos>/, '')).skipped, 1);
+  assert.strictEqual(readXml('<html><body>otra cosa</body></html>').db.length, 0);
+  const k = E.parseObstacleKml(kmlOf(OBS, [['Initial', 'AAAAA-BBBBB', 0], ['Missed Approach', 'CCCCC-DDDDD', 1, 'Terrain 12 ft']]));
+  assert.strictEqual(k.db.length, 4); assert.strictEqual(k.db[0].name, 'T-1');
+  assert.deepStrictEqual(k.ctrl.map(c => [c.proc, c.phase, c.leg, c.terrain]), [['RNP RWY 35', 'INITIAL', 'AAAAA-BBBBB', false], ['RNP RWY 35', 'MISSED APPROACH', 'CCCCC-DDDDD', true]]);
+});
+
+test('obstáculos: reporte contra XML y KMZ (posición, elevación con la precisión, determinantes)', () => {
+  const xml = readXml(xmlOf(OBS)), kml = E.parseObstacleKml(kmlOf(OBS, [['Initial', 'AAAAA-BBBBB', 0], ['Final', 'BBBBB-CCCCC', 1]]));
+  const rows = () => [repOb(0, 'Initial - TF'), repOb(1, 'Final - TF')], cmp = (R, l) => E.compareObstacles(R, null, E.mergeObstacles(l));
+  for (const l of [[xml, kml], [xml], [kml]]) { const r = cmp(repOf(rows()), l); assert.deepStrictEqual(obFail(r), []); assert.ok(r.length >= 2); }
+  // T-2 bis está a 1 m de T-2: se elige por número y elevación, no por el más cercano
+  // elevación cambiada, elevación sin la precisión, posición corrida, obstáculo que no está
+  const ch = (over, l = [xml]) => obFail(cmp(repOf([{ ...repOb(0, 'Initial - TF'), ...over }]), l));
+  assert.deepStrictEqual(ch({ elev: 341.37 }), [['DIFERENCIA', 'Elevación del obstáculo', 'Obstáculo T-1']]);
+  assert.deepStrictEqual(ch({ elev: 328.08 }), [['REVISAR', 'Elevación del obstáculo', 'Obstáculo T-1']]);
+  assert.deepStrictEqual(ch({ elev: 341.37 }, [E.parseObstacleKml(kmlOf(OBS, []))]), [['DIFERENCIA', 'Elevación del obstáculo', 'Obstáculo T-1']]);
+  assert.deepStrictEqual(ch({ coord: { lat: -34.601, lon: -58.60, txt: 'x' } }), [['DIFERENCIA', 'Posición del obstáculo', 'Obstáculo T-1']]);
+  assert.deepStrictEqual(ch({ obst: 'Z-9' }), [['REVISAR', 'Posición del obstáculo', 'Obstáculo Z-9']]);
+  assert.deepStrictEqual(ch({ obst: 'Z-9', coord: { lat: -33, lon: -58, txt: 'x' } }), [['NO ENCONTRADO', 'Obstáculo en la base', 'Obstáculo Z-9']]);
+  // el terreno (DTM) no está en la base: no es un error
+  assert.deepStrictEqual(ch({ obst: 'DTM', dtm: true, coord: { lat: -34.62, lon: -58.6, txt: 'x' } }), []);
+  // determinante del KMZ que falta en el reporte, y al revés
+  assert.deepStrictEqual(obFail(cmp(repOf([repOb(0, 'Initial - TF')]), [xml, kml])), [['NO ENCONTRADO', 'Obstáculo determinante', 'Determinante BBBBB-CCCCC']]);
+  assert.deepStrictEqual(obFail(cmp(repOf(rows().concat(repOb(3, 'Final - TF'))), [xml, kml])), [['REVISAR', 'Obstáculo determinante', 'Obstáculos determinantes']]);
+  // KMZ de otra pista: un solo aviso, sin comparar tramos
+  const otra = E.parseObstacleKml(kmlOf(OBS, [['Initial', 'AAAAA-BBBBB', 0]], 'RNP RWY 17'));
+  assert.deepStrictEqual(obFail(cmp(repOf(rows()), [xml, otra])), [['REVISAR', 'Procedimiento del KMZ', 'Obstáculos determinantes']]);
+  // LNAV y Baro VNAV: cada KMZ contra su tabla del reporte
+  const baro = E.parseObstacleKml(kmlOf(OBS, [['Final', 'BBBBB-CCCCC', 3]], 'RNP RWY 35_BaroVNAV'));
+  const two = [repOb(0, 'Initial - TF', { variant: 'LNAV' }), repOb(1, 'Final - TF', { variant: 'LNAV' }), repOb(3, 'Final - TF', { variant: 'BARO VNAV' })];
+  assert.deepStrictEqual(obFail(cmp(repOf(two), [xml, kml, baro])), []);
+});
+
+test('obstáculos: cotas de la carta contra la base (valor y lugar)', () => {
+  const xml = readXml(xmlOf(OBS)), O = E.mergeObstacles([xml]), at = i => xy(OBS[i][1], OBS[i][2]);
+  const cmp = (labels, R = repOf([]), prev) => E.compareObstacles(R, chartOf(labels), O, prev);
+  const v = ['331\'', '494\'', null, '197\'']; // elevación + precisión, redondeada
+  const good = cmp([lab(v[0], at(0)), lab(v[1], at(1)), lab(v[3] + ' GND', at(3), 14), lab("3000'", at(0), 20, 20), lab("400'", at(1), 60, 60)]);
+  assert.deepStrictEqual(good.map(f => [f.status, f.ref]), [['OK', "Obstáculo 331'"], ['OK', "Obstáculo 494'"], ['OK', "Obstáculo 197'"]]);
+  assert.ok(good.every(f => f.pos && f.kind === 'Obstáculos vs carta'));
+  assert.deepStrictEqual(obFail(cmp([lab("332'", at(0))])), [['DIFERENCIA', 'Cota contra la base', "Obstáculo 332'"]]); // mal redondeada
+  assert.deepStrictEqual(obFail(cmp([lab("256'", at(0))])), [['REVISAR', 'Cota contra la base', "Obstáculo 256'"]]);
+  assert.match(cmp([lab(v[0], at(0), 22, 10)])[0].note, /NM del rótulo/); // valor bien, lugar corrido
+  assert.strictEqual(cmp([lab(v[0], at(0), 22, 10)])[0].status, 'REVISAR');
+  // terreno del reporte: vale como referencia aunque no esté en la base
+  assert.deepStrictEqual(obFail(cmp([lab("125'", xy(-34.6, -58.4))], repOf([{ ...repOb(0, 'Final - TF'), obst: 'DTM', dtm: true, elev: 124.67, coord: { lat: -34.6, lon: -58.4, txt: 'x' } }]))), []);
+  // el más alto redondea siempre hacia arriba y su cota puede estar más lejos (lleva flecha)
+  const T = readXml(xmlOf([['T-9', -34.70, -58.50, 243.5, 1]])), R = { ...repOf([]), highest: { elev: 802.17, label: 803 } };
+  assert.deepStrictEqual(obFail(E.compareObstacles(R, chartOf([lab("803'", xy(-34.70, -58.50), 18, 12)]), E.mergeObstacles([T]))), []);
+  // lo que ya marcó reporte vs carta no se repite: se agrega a su nota
+  const l = lab("332'", at(0)), prev = [{ field: 'Cota en la carta', status: 'DIFERENCIA', pos: { x: l.x, y: l.y }, note: 'n' }];
+  assert.strictEqual(cmp([l], repOf([]), prev).length, 0); assert.match(prev[0].note, /^n · Base de obstáculos: .*T-1/s);
+});
+
+test('obstáculos: el reporte de la RWY 35 trae las tablas LNAV y Baro VNAV, y la cota pegada a otro texto se reconoce', { skip: !fs.existsSync(S('dp35-iac-reporte.pdf')) }, async () => {
+  const D = await readPdf(S('dp35-iac-reporte.pdf')), R = [...D.reports.values()][0], n = v => R.obstacles.filter(o => o.variant === v).length;
+  assert.deepStrictEqual([n('LNAV'), n('BARO VNAV')], [10, 10]);
+  if (!fs.existsSync(S('dp35-iac-carta.pdf'))) return;
+  const pg = (await readPdf(S('dp35-iac-carta.pdf'))).pages.find(p => p.kind === 'chart');
+  const c = E.compareReportChart(R, { pages: [pg], tables: [] }, E.DEFAULTS).filter(f => f.field === 'Cota en la carta'), st = v => c.find(f => f.ref === `Obstáculo ${v}'`).status;
+  assert.deepStrictEqual([st(561), st(225), st(253)], ['OK', 'REVISAR', 'REVISAR']);
+});
+
+test('ubicación por fijos: el mapa no se inclina con la longitud', () => {
+  const G = E.georef(chartOf([]), FIX); assert.strictEqual(G.src, 'fijos');
+  for (const [la, lo] of [[-34.5, -58.7], [-34.8, -58.3], [-34.55, -58.35]]) { const a = G({ lat: la, lon: lo }), b = xy(la, lo); assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.5, JSON.stringify([a, b])); }
+});

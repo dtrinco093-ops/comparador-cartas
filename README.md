@@ -345,6 +345,27 @@ La vista y el PDF muestran la tabla con un círculo numerado en cada celda con h
 
 Lo que el reporte no trae no se controla contra él: curso magnético (el reporte de SID/STAR no lo publica), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF, la SID RNP RWY 31 de SABE (4 transiciones con tramo CA inicial), el ILS Z RWY 13 CAT II y el ILS X RWY 13 de SABE (frustrada y espera).
 
+## Obstáculos: XML y KMZ de FPDAM
+
+En **Reporte - carta - tabla** hay un casillero opcional para los obstáculos del diseño. Acepta el **XML** (AIXM 5.1) y los **KMZ/KML** («Flight Inspection File», uno por variante: LNAV y Baro VNAV), juntos o por separado. Se leen en el navegador: no se suben ni se guardan. El XML pasa los 100 MB y se procesa de a 4 MB.
+
+| Control | Contra qué | Tolerancia |
+|---|---|---|
+| Posición de cada obstáculo del reporte | base del XML (o del KMZ) | 3 m |
+| Elevación de cada obstáculo del reporte | elevación **+ precisión vertical** de la base | 0,1 ft |
+| Obstáculo determinante de cada tramo | carpetas «Controlling obstacle» del KMZ, por fase y variante | mismo punto y elevación |
+| Cada cota de la planta de la carta | obstáculo de ese valor junto al rótulo (o punto de terreno del reporte) | 14 pt; 24 pt la cota máxima |
+
+- **Solo con KMZ** la elevación es menos exacta: el KMZ no trae la precisión vertical, así que se acepta la elevación sola, + 0,5 m o + 1 m.
+- Los puntos de **terreno (DTM)** no están en la base: no se marcan como error. Una cota que no es de ningún obstáculo queda en *Revisar*, porque puede ser terreno.
+- Una cota a 1 o 2 pies del valor de la base es *Diferencia*; el redondeo es el de siempre (la más alta, hacia arriba).
+- Si la grilla de la carta no se puede leer, la posición es aproximada y las cotas dudosas quedan en *Revisar*.
+- La tabla «Controlling Obstacles (Cont.)» del reporte también se lee: sus determinantes tienen que tener cota en la carta.
+- **No detecta** un obstáculo mal cargado en FPDAM (el error está en el XML, el KMZ y el reporte a la vez) ni busca obstáculos más altos dentro de las áreas de protección. Tampoco lee los obstáculos cargados como polígono: avisa cuántos son.
+- Probado con archivos reales de una sola aproximación (RNP RWY 35 de SADP). No hay todavía un KMZ de SID o STAR.
+
+El diseño y las alternativas están en [docs/obstaculos-xml-kmz.md](docs/obstaculos-xml-kmz.md).
+
 ## Márgenes
 
 Los textos de margen se leen como **campos con nombre**, no como rótulos sueltos:

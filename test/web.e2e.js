@@ -383,6 +383,48 @@ const shots = process.argv[2];
       }
     } else console.log('(sin plantilla STAR en plantillas/: se prueba solo el aviso)');
   } else console.log('(sin muestras SADF: se salta reporte vs carta)');
+  // Obstáculos: XML y KMZ de FPDAM. Se arman acá con los obstáculos del propio reporte (los archivos reales no se versionan)
+  const dp = ['reporte', 'carta', 'tabla'].map(n => path.join(root, 'samples', `dp35-iac-${n}.pdf`));
+  if (dp.every(f => require('fs').existsSync(f))) {
+    const E = require('../src/engine.js'), pdfjs = require('pdfjs-dist/legacy/build/pdf.js'), fsx = require('fs');
+    const D = await E.readDocument(await pdfjs.getDocument({ data: new Uint8Array(fsx.readFileSync(dp[0])), isEvalSupported: false, verbosity: 0 }).promise, 'iac');
+    const ob = [...new Map([...D.reports.values()][0].obstacles.filter(o => !o.dtm).map(o => [o.obst, o])).values()];
+    const el = (o, plus) => (o.elev / 3.280839895 - 1 + (plus && /^47$/.test(o.obst) ? 5 : 0)).toFixed(4); // al obstáculo 47 se le cambia la elevación en el XML «malo»
+    const xml = plus => '<x xmlns:aixm="http://www.aixm.aero/schema/5.1">' + ' '.repeat(5 << 20) + ob.map(o => `<aixm:VerticalStructure><aixm:name>${o.obst}</aixm:name><gml:pos>${o.coord.lat} ${o.coord.lon}</gml:pos><aixm:elevation uom="M">${el(o, plus)}</aixm:elevation><aixm:verticalAccuracy uom="M">1</aixm:verticalAccuracy></aixm:VerticalStructure>`).join('') + '</x>';
+    const pt = o => `<Placemark><name>${o.obst} OTHER</name><description>OTHER</description><Point><altitudeMode>absolute</altitudeMode><coordinates>${o.coord.lon},${o.coord.lat},${el(o)}</coordinates></Point></Placemark>`;
+    const kml = '<kml><Document><Folder><name>Obstacles</name>' + ob.map(o => `<Folder><name>${o.obst} OTHER</name>${pt(o)}</Folder>`).join('') + '</Folder></Document></kml>';
+    const Z = new (require('jszip'))(); Z.file('doc.kml', kml);
+    const F = { ok: { name: 'obst.xml', mimeType: 'text/xml', buffer: Buffer.from(xml(false)) }, mal: { name: 'obst.xml', mimeType: 'text/xml', buffer: Buffer.from(xml(true)) }, kmz: { name: 'obst.kmz', mimeType: 'application/vnd.google-earth.kmz', buffer: await Z.generateAsync({ type: 'nodebuffer' }) }, nada: { name: 'otro.xml', mimeType: 'text/xml', buffer: Buffer.from('<a/>') } };
+    const idle = () => p.waitForFunction(() => !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 });
+    const go = async () => { await p.click('#go'); await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 120000 }); return p.textContent('#list'); };
+    await p.reload(); await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 });
+    await p.click('#types button[data-t=iac]');
+    // un XML que no es de obstáculos se rechaza con aviso
+    await p.setInputFiles('#fileO', F.nada); await p.waitForFunction(() => /no tiene obstáculos/.test(document.querySelector('#toast').textContent), null, { timeout: 30000 });
+    // reporte solo + KMZ (soltado en el casillero del reporte: va solo al suyo)
+    await p.setInputFiles('#fileA', dp[0]); await p.waitForFunction(() => /reporte/.test(document.querySelector('#nameA').textContent), null, { timeout: 60000 });
+    await p.setInputFiles('#fileA', F.kmz); await p.waitForFunction(() => /obst\.kmz/.test(document.querySelector('#nameO').textContent), null, { timeout: 30000 }); await idle();
+    if (!(await p.textContent('#nameA')).includes('dp35-iac-reporte')) throw new Error('el KMZ pisó el reporte');
+    if (!(await p.textContent('#pairs')).includes('Reporte + obstáculos ·')) throw new Error('reporte y obstáculos no se emparejaron');
+    await go(); if (await p.textContent('#resTitle') !== 'Todo coincide') throw new Error('reporte vs KMZ: ' + await p.textContent('#resTitle'));
+    // los tres PDF + XML con un obstáculo distinto
+    await p.setInputFiles('#fileB', dp.slice(1)); await p.waitForFunction(() => /carta/.test(document.querySelector('#nameB').textContent) && /tabla/.test(document.querySelector('#nameC').textContent), null, { timeout: 60000 }); await idle();
+    await p.setInputFiles('#fileO', F.mal); await p.waitForFunction(() => /obst\.xml/.test(document.querySelector('#nameO').textContent), null, { timeout: 30000 }); await idle();
+    let l = await go();
+    if (!/Obstáculos vs reporte/.test(l) || !/Obstáculos vs carta/.test(l) || !/Elevación del obstáculo/.test(l)) throw new Error('falta el control de obstáculos en la lista');
+    const bad = await p.$$eval('#list tr.f', x => x.map(r => r.textContent).filter(t => /obstáculos vs reporte/.test(t)));
+    if (bad.length !== 1 || !/Obstáculo 47/.test(bad[0]) || !/reporte/.test(bad[0])) throw new Error('la elevación cambiada del obstáculo 47: ' + bad.join(' | '));
+    await p.locator('#list tr.f', { hasText: 'Elevación del obstáculo' }).first().click(); await p.waitForSelector('#view .det .dt canvas', { timeout: 30000 });
+    if (!/Archivo de obstáculos:/.test(await p.textContent('#view .det'))) throw new Error('el detalle no dice qué trae el archivo de obstáculos');
+    if (shots) await p.screenshot({ path: path.join(shots, 'web-obst.png') });
+    const d = p.waitForEvent('download', { timeout: 60000 }); await p.click('#dlPdf'); await d;
+    // el XML corregido reemplaza al anterior, y los obstáculos se pueden quitar
+    await p.setInputFiles('#fileO', F.ok); await idle(); await p.waitForFunction(() => !document.querySelector('#res').classList.contains('show')); l = await go();
+    if (/Elevación del obstáculo/.test(l)) throw new Error('el XML nuevo no reemplazó al anterior');
+    await p.click('#delO'); l = await go(); if (/Obstáculos vs/.test(l) || /obst\./.test(await p.textContent('#nameO'))) throw new Error('eliminar los obstáculos no los sacó de la comparación');
+    await p.click('#modes button[data-m=cc]'); if (await p.isVisible('#slotO')) throw new Error('el casillero de obstáculos solo va en «Reporte - carta - tabla»');
+    console.log('obstáculos XML / KMZ: ok');
+  } else console.log('(sin muestras de la RWY 35: se saltan los obstáculos)');
   console.log('errores de consola:', errs.length ? errs : 'ninguno');
   await b.close();
   if (errs.length) process.exit(1);
