@@ -1246,3 +1246,35 @@ test('cotas: el pico distingue el obstáculo de la altitud y del punto de terren
   // sin la cota no se ofrece la altitud 4000' en su lugar, y se avisa que el pico está
   const no = go(rest); assert.strictEqual(no.status, 'REVISAR'); assert.doesNotMatch(no.note, /4000/);
 });
+
+const have3 = n => ['reporte', 'carta', 'tabla'].every(k => fs.existsSync(S(`${n}-${k}.pdf`)));
+const trio3 = async n => {
+  const D = {}; for (const k of ['reporte', 'carta', 'tabla']) D[k] = await readPdf(S(`${n}-${k}.pdf`));
+  const R = [...D.reporte.reports.values()][0], pg = D.carta.pages.find(p => p.kind === 'chart' && !p.textSheet);
+  return { R, pg, F: E.compareReportChart(R, { pages: [pg], tables: [...D.tabla.tables.values()] }) };
+};
+
+test('SID RWY 17 SS (SADP): cota pegada a un espacio aéreo, y rótulos de fijo sobre otro punto', { skip: !have3('dp17ss-sid') }, async () => {
+  const { pg, F } = await trio3('dp17ss-sid'), one = (r, f) => F.find(x => x.ref === r && x.field === f);
+  assert.ok(pg.runs.some(r => r.t === "463'SAR01"), 'el PDF entrega la cota pegada');
+  assert.strictEqual(one("Obstáculo 463'", 'Cota en la carta').status, 'OK');
+  const o = one("Obstáculo 431'", 'Cota en la carta'); assert.strictEqual(o.status, 'REVISAR'); assert.match(o.note, /no hay cota en esa posición/);
+  // «ESLIGDF238» son dos rótulos; DF238 está escrito junto a ESLIG, y en su punto dice DF239
+  assert.strictEqual(one('ESLIG', 'Fijo en la carta').status, 'OK');
+  const a = one('DF238', 'Rótulo sobre su punto'), b = one('DF239', 'Rótulo sobre su punto');
+  assert.deepStrictEqual([a.status, b.status], ['DIFERENCIA', 'DIFERENCIA']);
+  assert.match(a.found, /junto a la posición de ESLIG/); assert.match(a.note, /la carta dice «DF239»/); assert.match(b.found, /junto a la posición de DF238/);
+  assert.strictEqual(F.filter(x => x.field === 'Rótulo sobre su punto').length, 2);
+  // el rótulo mal puesto no arrastra a los tramos
+  assert.ok(!F.some(x => /^Tramo /.test(x.ref) && x.status !== 'OK'));
+});
+
+test('SID RWY 35 NN (SADP): el título de la carta no es el texto del procedimiento', { skip: !have3('dp35nn-sid') }, async () => {
+  const { R, F } = await trio3('dp35nn-sid');
+  assert.strictEqual(R.desig, 'URINO 1K - NEPIS 1K - ATOVO 1K - BIVAM 1K - KUKEN 1K', 'el reporte lo parte en dos renglones');
+  const d = F.find(f => f.field === 'Designadores'); assert.deepStrictEqual([d.status, d.found], ['OK', 'URINO1K - NEPIS1K - ATOVO1K - BIVAM1K - KUKEN1K']);
+  const T = F.filter(f => /^13\./.test(f.ref) && f.status !== 'OK');
+  assert.deepStrictEqual(T.map(f => f.found), ['sobra «RNP» después de «SID»', '«GRADIENTE MINIMO» en vez de «PENDIENTE MINIMA»', 'sobra «RNP» después de «SID»']);
+  assert.ok(T.every(f => f.status === 'DIFERENCIA' && f.pos && f.pos.y > 400), 'se marcan en el bloque de texto, no en el título');
+  assert.ok(T[2].pos.y > T[0].pos.y, 'español e inglés: cada uno con su renglón');
+});

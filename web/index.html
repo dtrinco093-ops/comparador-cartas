@@ -390,6 +390,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   const mul = (p, q) => [p[0] * q[0] + p[2] * q[1], p[1] * q[0] + p[3] * q[1], p[0] * q[2] + p[2] * q[3], p[1] * q[2] + p[3] * q[3], p[0] * q[4] + p[2] * q[5] + p[4], p[1] * q[4] + p[3] * q[5] + p[5]];
 
   // Une caracteres sueltos (texto rotado de MicroStation) en "runs" de texto.
+  const FIX_NAME = /^(?:[A-Z]{5}|[A-Z]{2}\d{3})$/;
   function buildRuns(items) {
     const N = items.length, parent = items.map((_, i) => i);
     const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
@@ -412,6 +413,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         if (perp > 1 && Math.max(A.h || 7, B.h || 7) > Math.min(A.h || 7, B.h || 7) * 1.2) continue;
         // B empieza cerca del final de A, o A empieza cerca del final de B
         const gap1 = along - A.len, gap2 = -along - B.len;
+        // dos nombres de fijo que se tocan («ESLIG» y «DF238» → «ESLIGDF238»): son dos rótulos
+        if (FIX_NAME.test(A.s.trim()) && FIX_NAME.test(B.s.trim())) continue;
         if ((gap1 > -cw * 0.9 && gap1 < cw * 0.9) || (gap2 > -cw * 0.9 && gap2 < cw * 0.9)) parent[find(j)] = find(i);
       }
     }
@@ -451,6 +454,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   // Sin el designador, dos SID de la misma pista (LIVUL 2C y USIXU 2C) se mezclaban en una sola tabla.
   const SIDSTAR_RE = /\b((?:SID|STAR)(?:\s+(?:RNP|RNAV|GNSS))?\s+RWY\s*\d{2}[LRC]?)\b/i;
   const DESIG_RE = /^[A-Z]{3,5}\s\d[A-Z](?:\s*[-\/]\s*(?:[A-Z]{3,5}\s)?\d[A-Z])*$/;
+  const DESIG_T = /^[A-Z]{3,5}\d[A-Z](?:[-\/](?:[A-Z]{3,5})?\d[A-Z])*[-\/]?$/; // lo mismo sin espacios: solo designadores, sin nada más
   function procName(pg) {
     const top = pg.items.filter(i => i.y < pg.H * 0.2 && Math.abs(i.ang) < 3).sort((a, b) => a.y - b.y || a.x - b.x);
     let base = '';
@@ -602,6 +606,21 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     // tapado: adentro del recuadro. Con la carta ubicada por los fijos (error de 10 a 25 pt) hace falta que esté bien adentro
     const m = G && G.src === 'fijos' ? 15 : 3;
     return { gl, frame, insets, under: p => insets.find(b => inRect(b, p, m)) || null };
+  }
+  // Fijos cuyo nombre está escrito lejos de su posición (carta ubicada por la grilla). Los que van corridos en un recuadro no cuentan
+  function misplacedLabels(pg, G, fixes, runs) {
+    const out = new Map(); if (!G || G.src !== 'grilla') return out;
+    const { frame, insets } = mapFrame(pg, G, fixes); if (!frame) return out;
+    const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), own = (r, p) => d(r, p) < 40 || (p.y - r.y >= 0 && p.y - r.y <= 65 && Math.abs(p.x - r.x) <= 35);
+    const J = fixes.filter(f => f.coord && FIX_NAME.test(f.ident) && !/LTP|FTP/i.test(f.type || '')).map(f => ({ f, p: G(f.coord), L: runs.filter(r => r.t === f.ident && Math.abs(r.ang) < 5 && inRect(frame, r)) }));
+    for (const j of J) {
+      if (!inRect(frame, j.p, 3) || insets.some(b => inRect(b, j.p, -3)) || !j.L.length || j.L.some(r => own(r, j.p) || insets.some(b => inRect(b, r)))) continue;
+      const r = [...j.L].sort((a, b) => d(a, j.p) - d(b, j.p))[0], q = J.filter(k => k !== j && d(k.p, r) < 40).sort((a, b) => d(a.p, r) - d(b.p, r))[0];
+      if (d(r, j.p) < 60 && !(q && !q.L.some(x => own(x, q.p)))) continue; // corrido, pero no en el punto de otro
+      const at = J.find(k => k !== j && k.L.some(x => own(x, j.p)) && !k.L.some(x => own(x, k.p)));
+      out.set(j.f.ident, { f: j.f, r, d: d(r, j.p), o: q && q.f, at: at && at.f });
+    }
+    return out;
   }
   const insetName = b => 'el recuadro «fuera de escala»' + (b.ids.length ? ' de ' + b.ids.join(', ') : '');
 
@@ -2090,7 +2109,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     R.kind = head ? head[1].trim().toUpperCase() : '';
     // 5 · identificación (+ designadores en SID/STAR)
     const pid = sec1(R, 'procId');
-    if (pid) { const ls = pid.lines.map(l => l.text.replace(/\s{2,}/g, ' ').trim()).filter(Boolean); R.procBase = normProc(ls[0] || ''); R.desig = normProc(ls.slice(1).join(' - ')); }
+    if (pid) { const ls = pid.lines.map(l => l.text.replace(/\s{2,}/g, ' ').trim()).filter(Boolean); R.procBase = normProc(ls[0] || ''); R.desig = normProc(ls.slice(1).reduce((a, l) => !a ? l : /-\s*$/.test(a) || /^-/.test(l) || (/^\d[A-Z]\b/.test(l) && /(^|[\s-])[A-Z]{3,5}$/.test(a)) ? a + ' ' + l : a + ' - ' + l, '')); }
     R.proc = (R.procBase || '') + (R.desig ? ' · ' + R.desig : '');
     R.adName = normProc(txt('adName'));
     R.icao = (txt('icao').match(/\b[A-Z]{4}\b/) || [''])[0];
@@ -2505,7 +2524,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     // para ubicar la carta (georreferencia y grilla) también sirven los fijos DME, por su rótulo de distancia
     const fixesG = R.fixes.map(f => { if (/NAVAID/i.test(f.cat || '') || runs.some(r => r.t === f.ident)) return f; const m = dmeMatch(f); return m && m.exact && m.labs.length === 1 ? { ...f, ident: m.labs[0].t } : f; });
     const G = georef(pg, fixesG);
-    const T = c => (G && c ? G(c) : null);
+    const T = c => (G && c ? G(c) : null), badLab = misplacedLabels(pg, G, R.fixes, runs);
     const inPage = p => p && p.x > 0 && p.y > 0 && p.x < pg.W && p.y < pg.H;
 
     // Identificación
@@ -2515,7 +2534,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     }
     if (R.desig) {
       const want = R.desig.split(/\s*-\s*/).map(tok).filter(Boolean);
-      const got = runs.map(r => r.t).filter(t => /^[A-Z]{3,5}\d[A-Z]/.test(t) && /-/.test(t) || /^[A-Z]{3,5}\d[A-Z]$/.test(t)).flatMap(t => t.split('-'));
+      const got = runs.map(r => r.t).filter(t => DESIG_T.test(t)).flatMap(t => t.split('-'));
       const miss = want.filter(w => !got.includes(w)), extra = got.filter(g => !want.includes(g) && /^[A-Z]{3,5}\d[A-Z]$/.test(g));
       add({ ref: 'Título', field: 'Designadores', expected: R.desig, found: got.length ? [...new Set(got)].join(' - ') : '—', status: miss.length ? (got.length ? 'DIFERENCIA' : 'NO ENCONTRADO') : 'OK', note: miss.length ? 'Faltan en la carta: ' + miss.join(', ') + (extra.length ? ' · de más: ' + extra.join(', ') : '') : '' });
     }
@@ -2781,7 +2800,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     }
     function labsOrGeo(id) {
       const f = R.fixes.find(x => x.ident === id), g = f && T(f.coord);
-      if (g && inPage(g) && (!G.ids || G.ids.includes(id) || !runs.some(r => r.t === id))) return g;
+      if (g && inPage(g) && (badLab.has(id) || !G.ids || G.ids.includes(id) || !runs.some(r => r.t === id))) return g;
       const lab = runs.find(r => r.t === id); return lab ? { x: lab.x, y: lab.y, lab: true } : (g && inPage(g) ? g : null);
     }
     // Cursos y distancias de cada tramo: los publicados en el reporte (IAC, 28. Segments) se comparan exactos;
@@ -2865,7 +2884,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       else if (p && labs.some(r => +r.t.replace("'", '') === exp)) {
         // el valor está en la carta pero no donde lo ubica la georreferencia (zona del aeródromo fuera de escala, rótulo desplazado)
         const r = labs.filter(r => +r.t.replace("'", '') === exp).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
-        add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: r.s + ` (a ${(Math.hypot(r.x - p.x, r.y - p.y) / (G.ptPerNM || 1)).toFixed(1)} NM de la posición del reporte)`, status: 'REVISAR', note: note + ' · el valor coincide; verificar la ubicación de la cota', pos: on(r) });
+        add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: r.s + ` (a ${(Math.hypot(r.x - p.x, r.y - p.y) / (G.ptPerNM || 1)).toFixed(1)} NM de la posición del reporte)`, status: 'REVISAR', note: note + (() => { const h = byPeak && marks.filter(q => q.peak && !q.alt && Math.hypot(q.peak.x - p.x, q.peak.y - p.y) <= 12).sort((a, b) => Math.hypot(a.peak.x - p.x, a.peak.y - p.y) - Math.hypot(b.peak.x - p.x, b.peak.y - p.y))[0]; return h ? ` · en la posición del reporte la carta tiene ${h.s}: ver si esa cota está mal o si es otro obstáculo` : ' · el valor coincide; verificar la ubicación de la cota'; })(), pos: on(r) });
       }
       // DIFERENCIA solo si la cota cercana parece la misma con otro valor (redondeo, dígito); si es muy distinta es otra cota
       else if (at.length && Math.abs(+at[0].t.replace("'", '') - exp) <= (cov ? 2 : Math.max(20, exp * 0.1))) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: at[0].s, status: 'DIFERENCIA', note: note + ' · ' + rule, pos: on(at[0]) });
@@ -2891,6 +2910,22 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     // aparecen se juntan en un solo aviso en vez de un NO ENCONTRADO por renglón
     const nextRef = allRuns.find(r => /VERP[AÁ]GINASIGUIENTE|SEENEXTPAGE/.test(r.t));
     const elsewhere = [];
+    // Bloques de la carta: el título (procedimiento y designadores, arriba) no es el texto. «URINO 1K - … - KUKEN 1K» está en los dos lados
+    const isTitle = r => r.pg === pg && Math.abs(r.ang || 0) < 3 && r.y < pg.H * 0.15 && (DESIG_T.test(r.t) || (R.procBase && r.t === tok(R.procBase)) || (R.adName && r.t.startsWith(tok(R.adName))));
+    const txtRuns = allRuns.filter(r => !isTitle(r)), usedLike = new Set();
+    // el renglón que es ese párrafo con alguna palabra cambiada: comparte la mayoría de las palabras, en orden
+    const likeOf = body => {
+      const W = words(body); if (W.length < 3) return null; let b = null;
+      for (const r of txtRuns) {
+        if (usedLike.has(r)) continue; const Q = words(r.s); if (Q.length < W.length * 0.6 || Q.length > W.length * 1.6) continue;
+        const df = wordDiff(body, r.s), lost = df.reduce((n, [a]) => n + (a ? a.split(' ').length : 0), 0), more = df.reduce((n, [, x]) => n + (x ? x.split(' ').length : 0), 0), k = 1 - Math.max(lost, more) / Math.max(W.length, Q.length);
+        // con varios números, la mayoría tiene que coincidir: «133 ft, 250 m» y «131 ft, 618 m» son renglones de obstáculos distintos
+        const nP = W.filter(w => /^\d/.test(w)), nQ = Q.filter(w => /^\d/.test(w)); if (nP.length && nP.filter(w => nQ.includes(w)).length < nP.length / 2) continue;
+        if (df.length && df.length <= 4 && k >= (W.length < 6 ? 0.75 : 0.7) && (!b || k > b.k + 1e-9 || (k > b.k - 1e-9 && r.pg === b.r.pg && r.y < b.r.y - 1))) b = { r, df, k };
+      }
+      return b;
+    };
+    const diffTxt = d => d.map(([a, b, c]) => a && b ? `«${b}» en vez de «${a}»` : a ? `falta «${a}»${c ? ` después de «${c}»` : ''}` : `sobra «${b}»${c ? ` después de «${c}»` : ''}`).join(' · ');
     // numeración del párrafo («1) …», «a) …»): en la hoja de texto suele ir en un texto aparte, separado por una tabulación.
     // Se compara aparte del cuerpo: número distinto o separación más grande que un espacio → REVISAR (no es el texto lo que cambió)
     const MK = /^\s*(\d{1,2}|[a-zA-Z])\s*[).]\s+(?=\S)/;
@@ -2914,7 +2949,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       if (normTxt(t.text).length < 4) continue;
       // «Change:» y «Changes:» son el mismo rótulo de la carta: lo que se controla es el texto que sigue
       const mk = t.text.match(MK), body = (mk ? t.text.slice(mk[0].length) : t.text).replace(/^Change\s*:/i, 'Changes:');
-      let m = textMatch(body, allRuns);
+      let m = textMatch(body, txtRuns);
       // el reporte corta el renglón en otro lugar que la carta («… join ILRAR IAF» / «HLDG until being cleared by ATC.»):
       // se prueba unido al renglón de al lado de la misma sección; si así está entero, es el mismo texto
       let joined = '';
@@ -2922,7 +2957,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         const pv = pars[ti - 1], nx = pars[ti + 1], tries = [];
         if (pv && pv.ref === t.ref && !/[.:;]\s*$/.test(pv.text) && !MK.test(t.text)) tries.push([pv.text + ' ' + body, pv.text]);
         if (nx && nx.ref === t.ref && !/[.:;]\s*$/.test(t.text) && !MK.test(nx.text)) tries.push([body + ' ' + nx.text, nx.text]);
-        for (const [jt, other] of tries) { const mj = textMatch(jt, allRuns); if (mj.cov >= 0.999) { m = mj; joined = other; break; } }
+        for (const [jt, other] of tries) { const mj = textMatch(jt, txtRuns); if (mj.cov >= 0.999) { m = mj; joined = other; break; } }
       }
       if (nextRef && m.cov < 0.9 && !(m.best && m.cand.some(c => c.r === m.best && c.bl >= normTxt(body).length * 0.4))) { elsewhere.push(t); continue; }
       // «Árboles, Elev 131 ft, a 251 m»: cada pedazo está en la carta, pero en renglones distintos (133 a 251 m, 131 a 618 m). Si el mismo
@@ -2945,6 +2980,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         else add({ ref: t.ref, field: 'Texto', expected: t.text, found: 'igual (' + where + ')', status: 'OK', note: jn.replace(/^ · /, ''), pos: on(m.best), at: off(m.best) });
         continue;
       }
+      const lk = likeOf(body); let whole = false;
+      if (lk) m.best = lk.r;
       const src = m.cand.filter(c => c.used || c.r === m.best).sort((a, b) => a.from - b.from).map(c => c.r.s).filter((s, i, a) => a.indexOf(s) === i).join(' ');
       let diff = src ? wordDiff(body, src).filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4) : [];
       // el párrafo de la carta suele ocupar el renglón mejor encontrado y los de al lado: comparar contra ese bloque
@@ -2954,7 +2991,12 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         const blk = allRuns.filter(r => r.pg === b0.pg && Math.abs((r.ang || 0) - (b0.ang || 0)) < 3 && Math.abs(r.y - b0.y) <= hh).sort((x, y) => x.y - y.y || x.x - y.x).map(r => r.s).join(' ');
         const d2 = wordDiff(body, blk), miss = d2.filter(([a, b]) => a && !b), rep = d2.filter(([a, b]) => a && b && a.split(' ').length <= 4 && b.split(' ').length <= 4);
         if (miss.length + rep.length && miss.length + rep.length <= 4 && d2.filter(([a]) => a).length === miss.length + rep.length)
-          diff = rep.concat(miss.map(([a, , c]) => [a, '', c]));
+          { diff = rep.concat(miss.map(([a, , c]) => [a, '', c])); whole = true; }
+      }
+      if (lk) {
+        usedLike.add(lk.r); const nk = numCheck(mk, lk.r);
+        add({ ref: t.ref, field: 'Texto', expected: t.text, found: diffTxt(whole && diff.length <= lk.df.length ? diff : lk.df), status: 'DIFERENCIA', note: `Texto de la ${lk.r.pg === pg ? 'carta' : pgName(lk.r.pg)}: ${lk.r.s.trim().slice(0, 220)}${nk ? ' · ' + nk.txt : ''}`, pos: on(lk.r), at: off(lk.r) });
+        continue;
       }
       if (m.cov < 0.5) add({ ref: t.ref, field: 'Texto', expected: t.text, found: '—', status: 'NO ENCONTRADO', note: 'No se encontró este texto en la carta ni en las páginas de texto cargadas' });
       else add({ ref: t.ref, field: 'Texto', expected: t.text, found: diff.length ? diff.map(([a, b, c]) => b ? `«${b}» en vez de «${a}»` : `falta «${a}»${c ? ` después de «${c}»` : ''}`).join(' · ') : 'falta: ' + m.gaps.join(' / '), status: 'DIFERENCIA', note: `Texto de la ${where}: ${src.slice(0, 220)}${nc ? ' · ' + nc.txt : ''}`, pos: on(m.best), at: off(m.best) });
@@ -2979,6 +3021,12 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
           add({ ref: 'Escala', field: 'Escala gráfica vs grilla', expected: `${last.t} NM = ${(G.ptPerNM * +last.t).toFixed(0)} pt (según la grilla)`, found: `${last.t} NM = ${(bar * +last.t).toFixed(0)} pt`, status: Math.abs(rel) <= 0.1 ? 'OK' : 'REVISAR', note: Math.abs(rel) <= 0.1 ? '' : `La escala gráfica no coincide con los paralelos/meridianos rotulados (${(rel * 100).toFixed(0)} %). Medición aproximada: confirmar con la carta.`, pos: on(nm) });
         }
       }
+    }
+    // Rótulo sobre otro punto: con la grilla se sabe dónde va cada fijo; si su nombre está escrito lejos, está mal puesto
+    for (const m of badLab.values()) {
+      const nm = (m.d / G.ptPerNM).toFixed(1).replace('.', ',');
+      add({ ref: m.f.ident, field: 'Rótulo sobre su punto', expected: `${m.f.ident} en ${m.f.coord.txt || 'su posición'}`, found: m.o ? `«${m.f.ident}» escrito junto a la posición de ${m.o.ident}` : `«${m.f.ident}» escrito a ${nm} NM`, status: 'DIFERENCIA',
+        note: `El rótulo está a ${nm} NM de la posición que da el reporte` + (m.at ? ` · en el punto de ${m.f.ident} la carta dice «${m.at.ident}»` : ` · el punto de ${m.f.ident} no tiene rótulo`), pos: on(m.r) });
     }
     // Grilla LAT/LONG: paralelos y meridianos rotulados que ubican a los fijos donde dice el reporte
     {
@@ -3355,7 +3403,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const marks = elevMarks(pg), byPeak = marks.some(r => r.peak);
     for (const r of marks) {
       if (r.alt && !(R.highest && R.highest.label === +r.t.slice(0, -1))) continue;
-      if (!/^\d{2,4}'$/.test(r.t) || Math.abs(r.ang) >= 3 || !(r.h >= 4.6 && r.h <= 6.3)) continue;
+      if (!/^\d{2,4}'$/.test(r.t) || Math.abs(r.ang) >= 3 || !(r.peak || (r.h >= 4.55 && r.h <= 6.3))) continue;
       if (r.x < box.x0 || r.x > box.x1 || r.y < box.y0 || r.y > box.y1) continue;
       const v = +r.t.slice(0, -1);
       // altitudes: debajo del nombre de un fijo, o redondas de 100 pies
@@ -3374,17 +3422,17 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
         continue;
       }
       if (eq.length && eq[0].k <= lim) add({ ...c, expected: v + "'", status: 'OK', note: `${eq[0].o.name} · ${obTxt(eq[0].o)}` + (O.exact ? '' : ' · redondeo aproximado: el KMZ no trae la precisión') + ap });
-      else if (eq.length) add({ ...c, expected: `${v}' (${eq[0].o.name})`, status: 'REVISAR', note: `Ese obstáculo está a ${nmOf(eq[0])} NM del rótulo: verificar que la cota esté junto a su símbolo` + ap });
       // sin pico no es un obstáculo: es un punto de terreno, que no está en la base; se busca entre los DTM del reporte
       else if (byPeak && !r.peak) {
         const t = R.obstacles.find(o => o.dtm && o.elev != null && roundUp5(o.elev) === v);
-        add({ ...c, expected: t ? v + "'" : 'un punto de terreno (DTM) del reporte', status: t ? 'OK' : 'REVISAR', note: 'La cota no lleva pico: es un punto de terreno, que no está en la base de obstáculos' + (t ? ` · DTM del reporte: ${ftTxt(t.elev)}` : ` · ningún DTM del reporte mide ${v}'`) + ap });
+        add({ ...c, expected: t ? v + "'" : 'un punto de terreno (DTM) del reporte', status: t ? 'OK' : 'REVISAR', note: 'La cota no lleva pico: es un punto de terreno, que no está en la base de obstáculos' + (t ? ` · DTM del reporte: ${ftTxt(t.elev)}` : ` · ningún DTM del reporte mide ${v}'` + (eq.length ? `; el obstáculo ${eq[0].o.name} de la base mide eso, a ${nmOf(eq[0])} NM` : '')) + ap });
       }
+      else if (eq.length) add({ ...c, expected: `${v}' (${eq[0].o.name})`, status: 'REVISAR', note: `Ese obstáculo está a ${nmOf(eq[0])} NM del rótulo: verificar que la cota esté junto a su símbolo` + ap });
       else {
         // casi el mismo valor (redondeo o tipeo): error. Otro valor puede ser un punto de terreno, que no está en la base: a revisar
         const val = d => obElevs(d.o).map(roundUp5).sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0], in14 = near.filter(d => d.k <= 14);
         const cl = in14.filter(d => Math.abs(val(d) - v) <= 2).sort((a, b) => Math.abs(val(a) - v) - Math.abs(val(b) - v))[0], hi = cl || in14.sort((a, b) => b.o.ft - a.o.ft)[0];
-        add({ ...c, expected: hi ? `${val(hi)}' (${hi.o.name})` : 'un obstáculo de la base', status: cl && !rough ? 'DIFERENCIA' : 'REVISAR', note: (cl ? `En la base, ${cl.o.name}: ${obTxt(cl.o)}` : `Ningún obstáculo de la base cerca de la cota mide ${v}'${hi ? ` (el más alto es ${hi.o.name}: ${obTxt(hi.o)})` : ''}. Puede ser un punto de terreno (DTM), que no está en la base`) + ap });
+        add({ ...c, expected: hi ? `${val(hi)}' (${hi.o.name})` : 'un obstáculo de la base', status: cl && !rough ? 'DIFERENCIA' : 'REVISAR', note: (cl ? `En la base, ${cl.o.name}: ${obTxt(cl.o)}` : `Ningún obstáculo de la base cerca de la cota mide ${v}'${hi ? ` (el más alto es ${hi.o.name}: ${obTxt(hi.o)})` : ''}${r.peak ? '. Lleva pico, así que es un obstáculo: ver si es de otra versión del diseño' : '. Puede ser un punto de terreno (DTM), que no está en la base'}`) + ap });
       }
     }
     return out;
@@ -3489,7 +3537,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     if (/^Esperas?\b/.test(r)) return { keys: ['holding'] };
     if (d === 'Cota en la carta' || /^Obstáculos vs/.test(f.kind || '')) return { keys: ['obst'] };
     if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
-    if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
+    if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Rótulo sobre su punto|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
     if (d === 'Velocidad (ARINC)') return { keys: ['legs', 'notes'] };
     if (/^Tramos?\b/.test(r)) return { keys: ['legs'] };
     // carta vs tabla, tabla vs tabla y consistencia: tramos (cursos y distancias) y altitudes de los fijos
