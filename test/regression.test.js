@@ -768,16 +768,17 @@ test('Reporte vs tabla (SADF): tramos, esperas y altitudes contra la ARINC 424, 
   assert.ok(h.includes('DIFERENCIA Espera LANDA Viraje') && h.includes('DIFERENCIA Espera LANDA Velocidad de la espera') && !h.some(x => /LANDA (Altitud de la espera|Distancia|Rumbo)/.test(x)), h.join(' | '));
 });
 
-test('Reporte vs tabla: distancia y curso de la tabla con las coordenadas del reporte, y el reporte desempata carta vs tabla', { skip: !fs.existsSync(S('sadf-reporte.pdf')) || !fs.existsSync(S('sadf-tabla.pdf')) }, async () => {
+test('Reporte vs tabla: distancia de la tabla con las coordenadas del reporte (el curso lo manda la ARINC), y el reporte desempata carta vs tabla', { skip: !fs.existsSync(S('sadf-reporte.pdf')) || !fs.existsSync(S('sadf-tabla.pdf')) }, async () => {
   const R = [...(await readPdf(S('sadf-reporte.pdf'))).reports.values()][0], t = [...(await readPdf(S('sadf-tabla.pdf'))).tables.values()][0];
   const run = tt => E.compareReportTable(R, tt, { full: true, side: 'C' });
   const legs = run(t).filter(f => /^(Distancia \(NM\)|Curso verdadero \(°\))$/.test(f.field));
-  // la ARINC real: todas las distancias y cursos verdaderos coinciden con el reporte (aunque LANDA y DF423 tengan la coordenada copiada)
-  assert.ok(legs.length >= 24 && legs.every(f => f.status === 'OK'), legs.filter(f => f.status !== 'OK').map(f => f.ref + ' ' + f.field).join(' | '));
-  // distancia y curso cambiados en la tabla, coherentes o no con sus coordenadas: se marcan en su celda
+  // la ARINC real: todas las distancias coinciden con el reporte (aunque LANDA y DF423 tengan la coordenada copiada)
+  assert.ok(legs.length >= 12 && legs.every(f => f.status === 'OK' && f.field === 'Distancia (NM)'), legs.filter(f => f.status !== 'OK').map(f => f.ref + ' ' + f.field).join(' | '));
+  // distancia cambiada en la tabla: la marca el reporte; curso cambiado en un tramo recto: lo marca la propia tabla
   const rows = t.rows.map(r => ({ ...r })), r = rows.find(x => x.fix === 'ORUPA' && x.dist === '50.7'); r.dist = '51.7'; r.crsT = '356.6';
   const bad = run({ ...t, rows }).filter(f => f.status !== 'OK' && /Distancia|Curso/.test(f.field));
-  assert.deepStrictEqual(bad.map(f => `${f.status} ${f.ref} ${f.field}`), ['DIFERENCIA TENIL → ORUPA Distancia (NM)', 'DIFERENCIA TENIL → ORUPA Curso verdadero (°)']);
+  assert.deepStrictEqual(bad.map(f => `${f.status} ${f.ref} ${f.field}`), ['DIFERENCIA TENIL → ORUPA Distancia (NM)']);
+  assert.ok(E.checkTable({ ...t, rows }, { ...E.DEFAULTS, side: 'C' }).some(f => f.ref === 'TENIL → ORUPA' && f.field === 'Curso verdadero (°)' && f.status === 'DIFERENCIA'));
   assert.ok(bad.every(f => f.cells && f.cells.length && f.side === 'C'));
   // desempate: carta vs tabla en distancia → la nota dice cuál corregir; la consistencia de la misma celda se omite
   const fsx = (rtStatus) => [
@@ -1001,7 +1002,7 @@ test('IAC RNP RWY 35 (SADP): tramo con viraje, espera con el nombre partido, WD 
   const c = one('Carta vs tabla', 'DP900 → DP902', 'Curso magnético');
   assert.deepStrictEqual([c.status, c.expected, c.found, !!c.pos], ['DIFERENCIA', '167º', '175º', true]);
   assert.strictEqual(one('Carta vs tabla', 'DP902 → GETMO', 'Curso magnético').status, 'OK');
-  assert.strictEqual(one('Reporte vs tabla', 'DP900 → DP902', 'Curso verdadero (°)').status, 'OK');
+  assert.ok(!fs_.some(f => f.kind !== 'Carta vs tabla' && /DP900/.test(f.ref) && /^Curso/.test(f.field)), 'el curso lo manda la ARINC');
   // «GETM O» en el reporte: la espera se controla (viraje R en el reporte, L en la ARINC; 230 y 210 kt en el mismo reporte)
   const v = one('Reporte vs tabla', 'Espera GETMO', 'Viraje'); assert.deepStrictEqual([v.status, v.expected, v.found, v.whoTxt], ['DIFERENCIA', 'R', 'L', 'reporte o tabla']);
   assert.strictEqual(one('Reporte vs tabla', 'Espera GETMO', 'Velocidad de la espera').status, 'OK');
@@ -1162,4 +1163,28 @@ test('obstáculos: KMZ reales de una STAR y una SID, con sus determinantes por t
     // el 295' no está en el reporte: no se señala el renglón de otro obstáculo con un nombre parecido
     for (const x of f.filter(x => x.kind === 'Obstáculos vs carta')) assert.strictEqual(!!x.rep, R.obstacles.some(o => Math.round(o.elev) === parseInt(x.found, 10)) || (R.highest && R.highest.label === parseInt(x.found, 10)), n + ' ' + x.ref);
   }
+});
+
+test('SID RNP RWY 17 (SADP): los cursos los manda la ARINC, no las coordenadas del reporte', { skip: !['dp17-sid-reporte.pdf', 'dp17-sid-carta.pdf', 'dp17-sid-tabla.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const fs_ = await trio('dp17-sid-reporte.pdf', 'dp17-sid-carta.pdf', 'dp17-sid-tabla.pdf');
+  // tramos CF que salen de ASDAR (se sobrevuela): el curso no es el rumbo entre los dos fijos
+  assert.ok(!fs_.some(f => /^Reporte/.test(f.kind) && /^Curso/.test(f.field)), 'ningún curso controlado con el reporte');
+  for (const x of ['NEPIS', 'URINO', 'ATOVO', 'BIVAM']) for (const c of ['Curso magnético', 'Distancia (NM)'])
+    assert.deepStrictEqual(fs_.filter(f => f.kind === 'Carta vs tabla' && f.ref === 'ASDAR → ' + x && f.field === c).map(f => f.status), ['OK'], x + ' ' + c);
+  assert.ok(!fs_.some(f => f.ref === 'JORGE'), '«AEROPARQUE JORGE NEWBERY» no es un fijo');
+  // Elev 131 ft en el reporte y 133 ft en la carta: los dos números están en la carta, en renglones distintos
+  const t = fs_.find(f => f.field === 'Texto' && /^Árboles, Elev 131 ft, a 251 m/.test(f.expected));
+  assert.deepStrictEqual([t.status, t.found], ['DIFERENCIA', '«133» en vez de «131»']);
+  assert.strictEqual(fs_.find(f => f.field === 'Texto' && /^Árboles, Elev 131 ft, a 618 m/.test(f.expected)).status, 'OK');
+  // el reporte no trae ASDAR → BIVAM en «21. Controlling Obstacles»
+  assert.strictEqual(fs_.find(f => f.kind === 'Reporte vs tabla' && f.field === 'Tramo' && /BIVAM/.test(f.ref)).whoTxt, 'reporte o tabla');
+  // la consistencia de la ARINC tampoco los marca, salvo un curso que ningún viraje explica; en la carta, un curso cambiado sigue saliendo
+  const D = await readPdf(S('dp17-sid-tabla.pdf')), T = [...D.tables.values()][0], o = { ...E.DEFAULTS, side: 'C' };
+  const cur = tt => E.checkTable(tt, o).filter(f => /^Curso/.test(f.field) && f.status !== 'OK').map(f => f.ref);
+  assert.deepStrictEqual(cur(T), []);
+  assert.deepStrictEqual(cur({ ...T, rows: T.rows.map(r => r.fix === 'ATOVO' ? { ...r, crsT: '314.1' } : r) }), ['ASDAR → ATOVO']);
+  assert.deepStrictEqual(cur({ ...T, rows: T.rows.map(r => r.fix === 'ATOVO' ? { ...r, crsM: '341' } : r) }), ['ASDAR → ATOVO']); // 344 → 341: no cierra con el verdadero
+  assert.deepStrictEqual(cur({ ...T, rows: T.rows.map(r => r.fix === 'DF238' ? { ...r, crsT: '045.3' } : r) }), ['DF237 → DF238']);
+  const pg = clone((await readPdf(S('dp17-sid-carta.pdf'))).pages.find(p => p.kind === 'chart' && !p.textSheet)); setRun(pg, '344º', '340º', 'ATOVO');
+  assert.strictEqual(E.compareChartTable(pg, T, E.DEFAULTS).find(f => f.ref === 'ASDAR → ATOVO' && f.field === 'Curso magnético').status, 'DIFERENCIA');
 });

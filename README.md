@@ -223,7 +223,7 @@ La hoja de texto de la carta (descripción, falla de comunicaciones) tiene el r�
 | Remarks (Highest Point, cambios, fecha de diseño) | Cota máxima, margen | Igual |
 | Textos (STAR/SID text, notas, frustrada) | Notas de la carta y página de texto | Se cubre el texto sin espacios ni signos con los textos de la carta: no importa dónde corta la línea. Una diferencia se muestra palabra por palabra (p.ej. «CURSE» en vez de «COURSE») |
 | Segments (IAC: curso magnético y distancia de cada tramo) | Rótulos sobre el tramo | Igual: curso al grado, distancia a 0,1 NM |
-| Coordenadas de los fijos + DEC MAG (SID/STAR, sin tabla de tramos) | Rótulos sobre el tramo | Distancia geodésica (WGS-84) a 0,1 NM ± 0,1; curso magnético ± 2º (la declinación real en cada fijo no es la redondeada de la carta). Un curso a más de 5º es Diferencia |
+| Coordenadas de los fijos + DEC MAG (SID/STAR, sin tabla de tramos) | Rótulos sobre el tramo | Distancia geodésica (WGS-84) a 0,1 NM ± 0,1; curso magnético ± 2º (la declinación real en cada fijo no es la redondeada de la carta). Un curso a más de 5º es Diferencia. **Con la ARINC cargada el curso no se controla con el reporte:** lo manda la tabla |
 | Variation | Flecha del norte magnético | Valor del rótulo inclinado («10ºW»); la orientación se mira a ojo |
 | — | Nota de unidades | «ALT, ELEV & HGT: FT», «DIST: NM», «BRG: MAG» |
 | — (IAC) | Círculo de 10 NM | Rótulo «10 NM» + ARP o identificación de la radioayuda |
@@ -263,6 +263,7 @@ Criterios agregados con la NDB RWY 31 de SABE:
 - **Esperas:** el óvalo se ubica por el par de rumbos de la espera (los dos rótulos a menos de 75 pt, el par más cercano al fijo). La MHA, la velocidad y el tiempo se buscan dentro del óvalo, no junto al nombre del fijo, que puede estar lejos (UVLIN tiene su espera debajo del bloque de nombre y coordenadas).
 - **Fijos sin nombre en la carta** (BE001, BE004…): se aceptan rotulados por su distancia DME («D16.2 FDO»). La distancia sale del tipo del fijo en el reporte («NDB N304.0209º DME FDO 11.0485NM») o se calcula con las coordenadas del fijo y de la radioayuda DME. Coincide redondeada a 0,1 NM: OK. Si difiere en 0,1, como BE001 (11,0485 NM y la carta dice D11.1), el resultado es Revisar. La altitud del FAF y la MDA del MAPt se buscan también en el perfil. Esos rótulos DME sirven además para la georreferencia.
 - **Radioayuda de una letra** (NDB «N»): se lee del reporte y se controlan su posición, sus coordenadas, su frecuencia en kHz («N 375») y el rótulo «10 NM N» del círculo.
+- **Texto con números de otro renglón:** «Elev 131 ft, a 251 m» en el reporte y «Elev 133 ft, a 251 m» en la carta sale Diferencia aunque «131 ft» exista en otro renglón de la carta.
 - **28. Segments contra las coordenadas del propio reporte:** si el curso publicado de un tramo recto difiere en más de 1º del rumbo entre las coordenadas de sus fijos, sale Revisar; si difiere en más de 5º, sale Diferencia. Es un control interno del reporte. El ruido normal en las muestras es de 0,3º como máximo. Si la carta coincide con el rumbo calculado y no con el publicado, el curso del tramo sale como Revisar con esa aclaración.
 - **Rótulos inclinados de un tramo:** tienen que estar paralelos a ese tramo, con 20º de tolerancia. Así el «314º» de BE006 → BE056 no se toma como curso de UVLIN → BE006, que pasa cerca.
 - **Obstáculos repetidos:** un obstáculo que figura en dos segmentos (164, Final y Missed Approach) se controla una sola vez.
@@ -299,7 +300,7 @@ Con reporte y carta en **Reporte - carta - tabla**, si además hay una tabla, se
 - Si coincide con la tabla, la nota dice «corregir la carta».
 - Si no coincide, la nota dice «revisar la tabla».
 
-Donde el reporte ya controló la distancia o el curso de una celda, la consistencia interna de esa misma celda no se repite. Ejemplo de SADF: LANDA y DF423 tienen la coordenada de DF422 copiada. La distancia publicada está bien y el error está en las coordenadas, que ya salen marcadas, así que los dos avisos de «longitud cero» desaparecen.
+Donde el reporte ya controló la distancia de una celda, la consistencia interna de esa misma celda no se repite. Ejemplo de SADF: LANDA y DF423 tienen la coordenada de DF422 copiada. La distancia publicada está bien y el error está en las coordenadas, que ya salen marcadas, así que los dos avisos de «longitud cero» desaparecen.
 
 Cada fila de la lista dice de qué comparación viene, y el registro en PDF también.
 
@@ -329,7 +330,7 @@ En **Reporte - carta - tabla** con reporte y tabla y sin carta: A = reporte de d
   - Los tramos de la tabla que el reporte no tiene salen **Revisar**. La primera fila (IF) no cuenta como tramo.
   - Una transición de la tabla que no está en el reporte sale **Revisar**.
 - **Esperas**: si la tabla tiene la fila HM/HA/HF del fijo, se comparan viraje, altitud, velocidad, distancia de alejamiento y rumbo. El rumbo se da por bueno si coincide con cualquiera de los dos del reporte. Si la tabla no codifica la espera, sale un aviso **Revisar** por fijo («Espera LANDA», etc.), porque puede estar en otra tabla de esperas; el aviso marca en la tabla la fila del fijo, que es donde tendría que seguir la fila de la espera.
-- **Tramo que empieza con un viraje** (CF después de sobrevolar un fijo): la carta rotula solo la recta que llega al fijo siguiente, así que curso y distancia se buscan ahí. Si el rótulo tiene otro valor se muestra cuál es. En la tabla, el curso verdadero de ese tramo se compara con el publicado en «28. Segments», no con el rumbo entre los dos fijos.
+- **Tramo que empieza con un viraje** (CF después de sobrevolar un fijo): la carta rotula solo la recta que llega al fijo siguiente, así que curso y distancia se buscan ahí. Si el rótulo tiene otro valor se muestra cuál es. Un rótulo con el valor de la tabla pegado al otro ya asociado (39.1 junto a 002º) es del mismo tramo, aunque la recta se aparte de la línea entre los dos fijos.
 - **Espera con dos velocidades en el reporte** (columna Max IAS y notas): se avisa la contradicción, y carta y ARINC se comparan con la de las notas.
 - **Mapa girado**: si el norte de la carta no va justo hacia arriba, el giro se mide con los rótulos de la grilla repetidos en los bordes antes de ubicar fijos, cotas y escala.
 - **Tabla repartida en varias hojas**: si la ARINC se carga en un PDF por hoja, o si una hoja de continuación no trae el nombre completo del procedimiento, las partes se unen y se comparan como una sola tabla. Antes cada parte se comparaba con todo el reporte y salían como faltantes los fijos de la otra. Dos copias o versiones de la misma tabla no se unen. Un fijo se avisa como faltante solo si no está en ninguna de las tablas cargadas del procedimiento.
@@ -338,12 +339,13 @@ En **Reporte - carta - tabla** con reporte y tabla y sin carta: A = reporte de d
 - **Altitudes**:
   - Ninguna restricción de la tabla puede quedar por debajo de la altitud mínima del reporte («−» no cuenta como piso).
   - La altitud que el reporte manda a la carta (azul) tiene que estar codificada en la tabla. Si no lo está, o tiene otro valor, sale **Revisar**.
-- **Distancia y curso verdadero de cada tramo**, calculados con las coordenadas **del reporte** (geodésica WGS-84), contra los de la tabla. Esto marca la celda aunque la tabla sea coherente consigo misma, por ejemplo si coordenada y distancia se copiaron mal juntas. En los tramos CF, una diferencia de curso sale Revisar.
+- **Distancia de cada tramo**, calculada con las coordenadas **del reporte** (geodésica WGS-84), contra la de la tabla. Esto marca la celda aunque la tabla sea coherente consigo misma, por ejemplo si coordenada y distancia se copiaron mal juntas.
+- **Los cursos los manda la ARINC.** Ni el curso de la tabla ni el de la carta se comparan con las coordenadas del reporte: el de la carta se compara con la tabla, y el de la tabla se controla con sus propias coordenadas. En un tramo CF que sale de un fijo que se sobrevuela, el curso no es el rumbo entre los dos fijos (ASDAR → ATOVO en SADP: 334,1° contra 330,0°); ahí solo se avisa si la recta del curso pasa a más de 6 NM del fijo de salida, que ningún viraje explica, o si magnético menos verdadero se aparta más de 1° del resto de la tabla (número mal copiado). Los 6 NM y el 1° son criterios de la herramienta, no de una norma.
 - Con «Consistencia interna» marcada, también la consistencia de la tabla: distancias y cursos verdaderos recalculados desde las coordenadas de la tabla, y coordenadas repetidas. No se repite en las celdas que ya controló el reporte.
 
 La vista y el PDF muestran la tabla con un círculo numerado en cada celda con hallazgo, una hoja por página. La **verificación independiente** se completa igual que con la carta. La checklist cartográfica también se ofrece, pero sin carta los ítems de cartografía quedan para el revisor.
 
-Lo que el reporte no trae no se controla contra él: curso magnético (el reporte de SID/STAR no lo publica), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF, la SID RNP RWY 31 de SABE (4 transiciones con tramo CA inicial), el ILS Z RWY 13 CAT II y el ILS X RWY 13 de SABE (frustrada y espera).
+Lo que el reporte no trae no se controla contra él: cursos (los manda la ARINC), velocidades fuera de las esperas, fly-over, RNP y especificación de navegación. Probado con la STAR SADF, la SID RNP RWY 31 de SABE (4 transiciones con tramo CA inicial), el ILS Z RWY 13 CAT II y el ILS X RWY 13 de SABE (frustrada y espera).
 
 ## Obstáculos: XML y KMZ de FPDAM
 

@@ -534,6 +534,9 @@
   function checkTable(t, opt) {
     const out = [];
     const tolD = opt.tolDist, tolC = opt.tolCourse;
+    // variación de cada fila (magnético − verdadero, −180 a 180) y la mediana de la tabla
+    const mt = r => /^\d{3}/.test(r.crsM || '') && /^\d/.test(r.crsT || '') ? angDiff(parseInt(r.crsM, 10), +r.crsT) : null;
+    const vars = t.rows.map(mt).filter(v => v != null).sort((a, b) => a - b), vMed = vars[vars.length >> 1];
     for (const seg of segments(t.rows)) {
       for (let i = 1; i < seg.length; i++) {
         const p = seg[i - 1], r = seg[i];
@@ -556,6 +559,14 @@
         }
         if (r.crsT && /^\d/.test(r.crsT)) {
           const c1 = Math.abs(angDiff(g.az1, +r.crsT)), c2 = Math.abs(angDiff(g.az2, +r.crsT)), cd = Math.min(c1, c2);
+          // CF después de sobrevolar un fijo: el avión sale virando y toma el curso más adelante, así que no es el rumbo entre los dos
+          // fijos. Solo se avisa si la recta del curso pasa a más de 6 NM del fijo de salida: ningún viraje se abre tanto
+          if (r.pt === 'CF' && /^Y/i.test(p.fo || '') && cd > tolC && Math.abs(Math.sin(cd * DEG)) * g.nm <= 6 && cd < 120) {
+            // un número mal copiado se ve igual: magnético menos verdadero tiene que dar lo mismo que en el resto de la tabla
+            const v = mt(r);
+            if (v != null && vars.length >= 4 && Math.abs(angDiff(v, vMed)) > 1.05) out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Curso magnético y verdadero', expected: `diferencia de ${vMed.toFixed(1)}° (resto de la tabla)`, found: `${r.crsM} − ${r.crsT} = ${v.toFixed(1)}°`, status: 'REVISAR', note: 'Uno de los dos cursos de este tramo puede estar mal copiado', page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'crsM', opt.side), cellOf(r, 'crsT', opt.side)) }));
+            continue;
+          }
           out.push(F({ proc: t.proc, kind: 'Consistencia', ref, seq: r.seq, field: 'Curso verdadero (°)', expected: r.crsT, found: g.az1.toFixed(1) + ' (calc.)',
             status: cd <= tolC ? 'OK' : (r.pt === 'CF' || cd <= tolC * 3 ? 'REVISAR' : 'DIFERENCIA'),
             note: cd <= tolC ? '' : `Diferencia ${cd.toFixed(1)}° con el rumbo geodésico entre fijos` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: opt.side, cells: cellsOf(cellOf(r, 'crsT', opt.side)) }));
@@ -680,8 +691,10 @@
         note: o.length ? '' : thrPos.has(fx) ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales): se ubica con la grilla de la carta y las coordenadas de la tabla para controlar sus tramos' : isRw ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales)' : (anyText ? 'El identificador aparece en un texto pero no como rótulo de fijo' : 'El fijo de la tabla no figura en la carta'), pos: o[0] || null }));
     }
     // 2) Fijos de la carta que no están en la tabla
-    const seen = new Set();
+    const seen = new Set(), hFix = Math.min(...L.fixes.filter(f => tableFixes.has(f.t)).map(f => f.h || 0));
     for (const f of L.fixes) {
+      // «AEROPARQUE / JORGE / NEWBERY»: renglón de un topónimo, en letra bastante más chica que la de los fijos
+      if (!tableFixes.has(f.t) && f.h < hFix * 0.75) continue;
       // FAP y MAPt son la función del punto (van junto al fijo que la cumple), no un identificador de la tabla
       if (tableFixes.has(f.t) || seen.has(f.t) || f.t === 'FAP' || f.t === 'MAPT') continue; seen.add(f.t);
       const twin = [...tableFixes].filter(x => x.length === f.t.length && [...x].filter((ch, k) => ch !== f.t[k]).length === 1).sort((a, b) => occ(a).length - occ(b).length)[0]; // si hay varios candidatos, el que quedó sin rótulo
@@ -753,6 +766,14 @@
         for (const d of dq.labels) { if (d.v !== dq.val || used.has(d) || Math.abs((c.ang || 0) - (d.ang || 0)) > 4 || Math.hypot(c.x - d.x, c.y - d.y) > 16) continue;
           for (const cb of q.combos) { const sd = segDist((c.x + d.x) / 2, (c.y + d.y) / 2, cb[0].x, cb[0].y, cb[1].x, cb[1].y); if (sd.d < opt.corridor * 2 && sd.t > -0.6 && sd.t < 1.6 && (!best || sd.d < best.d)) best = { c, d, d: sd.d }; } } }
       if (best) { got.set(qi, best.c); got.set(di, best.d); used.add(best.c); used.add(best.d); }
+    });
+    // 3.ª pasada: uno de los dos ya está asociado y el otro, con el valor de la tabla, va pegado a él (mismo giro): es del mismo tramo.
+    // Pasa en los tramos que salen virando: la recta dibujada se aparta de la línea entre los dos rótulos.
+    pending.forEach((q, qi) => {
+      if (got.has(qi) || /^H[MAF]$/.test(q.row.pt)) return;
+      const mi = pending.findIndex((x, i) => i !== qi && x.row === q.row && got.has(i)); if (mi < 0) return;
+      const a = got.get(mi), b = q.labels.filter(l => l.v === q.val && !used.has(l) && Math.abs((l.ang || 0) - (a.ang || 0)) <= 4 && Math.hypot(l.x - a.x, l.y - a.y) <= 16).sort((x, y) => Math.hypot(x.x - a.x, x.y - a.y) - Math.hypot(y.x - a.x, y.y - a.y))[0];
+      if (b) { got.set(qi, b); used.add(b); }
     });
     // Tramos que salen de un fijo sin rótulo (inicio fuera de escala, solo en un texto): su rótulo no se puede ubicar,
     // pero tampoco puede ser "el valor equivocado" de otro tramo. Se reservan los rótulos libres con su valor.
@@ -2142,7 +2163,9 @@
     const arinc = (() => {
       const rows = (side.tables || []).flatMap(t => t.rows || []).filter(r => r.fix);
       if (!rows.length) return null;
-      const A = { fixes: new Set(), alt: new Map(), spd: new Map(), rows: new Map(), spdRow: new Map() };
+      const A = { fixes: new Set(), alt: new Map(), spd: new Map(), rows: new Map(), spdRow: new Map(), crs: new Set() };
+      // tramos con curso en la tabla: ese es el que vale para la carta (Carta vs tabla)
+      for (const t of side.tables) for (const sg of segments(t.rows || [])) sg.forEach((r, i) => { if (i && /^\d{3}/.test(r.crsM || '')) A.crs.add(sg[i - 1].fix + '→' + r.fix); });
       for (const r of rows) {
         A.fixes.add(r.fix); if (!A.rows.has(r.fix)) A.rows.set(r.fix, []); A.rows.get(r.fix).push(r);
         const raw = String(r.alt || '').replace(/\s+/g, '').toUpperCase(), vals = /^RW\d/.test(r.fix) ? [] : raw.match(/FL\d{3}|\d{3,5}/g) || [];
@@ -2376,7 +2399,7 @@
         const exp = (Math.floor(nm * 10 + 0.5 + 1e-9) / 10).toFixed(1), hit = cands.find(r => Math.abs(+r.t - +exp) <= (l.pub ? 0.001 : 0.1001));
         if (cands.length) add({ ref: 'Tramo ' + k, field: 'Distancia del tramo', expected: exp + ' NM', found: hit ? hit.s : cands.map(r => r.s).join(', '), status: hit ? 'OK' : 'DIFERENCIA', note: `${src}: ${nm.toFixed(2)} NM`, pos: on(hit || cands[0]) });
       }
-      if (crs != null) {
+      if (crs != null && !(arinc && arinc.crs.has(k))) {
         const cands = runs.filter(r => /^\d{3}º$/.test(r.t) && on2(r));
         const exp = Math.floor(crs + 0.5) % 360, tol = l.pub ? 0 : 2;
         const hit = cands.find(r => cdiff(parseInt(r.t, 10), exp) <= tol);
@@ -2476,6 +2499,18 @@
         for (const [jt, other] of tries) { const mj = textMatch(jt, allRuns); if (mj.cov >= 0.999) { m = mj; joined = other; break; } }
       }
       if (nextRef && m.cov < 0.9 && !(m.best && m.cand.some(c => c.r === m.best && c.bl >= normTxt(body).length * 0.4))) { elsewhere.push(t); continue; }
+      // «Árboles, Elev 131 ft, a 251 m»: cada pedazo está en la carta, pero en renglones distintos (133 a 251 m, 131 a 618 m). Si el mismo
+      // renglón está solo con otros números, el que vale es ese
+      let swap = null;
+      if (m.cov >= 0.999 && !joined && /\d/.test(body)) {
+        const sk = x => normTxt(x).replace(/\d+/g, '#'), P = normTxt(body), K = sk(body);
+        if (K.length >= 12 && !allRuns.some(r => normTxt(r.s).includes(P))) {
+          const nP = words(body).filter(w => /^\d/.test(w)), same = r => words(r.s).filter((w, i, a) => /^\d/.test(w)).filter((w, i) => w === nP[i]).length;
+          const alt = allRuns.filter(r => sk(r.s) === K).sort((a, b) => same(b) - same(a))[0];
+          if (alt) swap = alt;
+        }
+      }
+      if (swap) { const d = wordDiff(body, swap.s); add({ ref: t.ref, field: 'Texto', expected: t.text, found: d.map(([a, b]) => `«${b}» en vez de «${a}»`).join(' · '), status: 'DIFERENCIA', note: `Texto de la ${swap.pg === pg ? 'carta' : pgName(swap.pg)}: ${swap.s.trim().slice(0, 220)}`, pos: on(swap), at: off(swap) }); continue; }
       const where = m.best ? (m.best.pg === pg ? 'carta' : pgName(m.best.pg)) : '';
       const nc = m.cov >= 0.5 ? numCheck(mk, m.best) : null;
       if (m.cov >= 0.999) {
@@ -2655,10 +2690,11 @@
       }
     }
 
-    // 4) distancia y curso verdadero de cada tramo, calculados con las coordenadas del REPORTE (la fuente del diseño).
+    // 4) distancia de cada tramo, calculada con las coordenadas del REPORTE (la fuente del diseño). El curso no: lo manda la ARINC
+    // (en un tramo que sale de un viraje no es el rumbo entre los dos fijos) y se controla dentro de la propia tabla (checkTable).
     // Así un error de la tabla se marca en su celda aunque la tabla sea coherente consigo misma
     // (coordenada y distancia copiadas juntas mal), y sirve para decidir quién tiene razón cuando carta y tabla no coinciden.
-    const tolD = opt.tolDist != null ? opt.tolDist : DEFAULTS.tolDist, tolC = opt.tolCourse != null ? opt.tolCourse : DEFAULTS.tolCourse;
+    const tolD = opt.tolDist != null ? opt.tolDist : DEFAULTS.tolDist;
     const cRep = new Map(R.fixes.filter(f => f.coord).map(f => [f.ident, f.coord])), doneL = new Set();
     for (const sg of segs) for (let i = 1; i < sg.length; i++) {
       const p = sg[i - 1], r = sg[i];
@@ -2671,22 +2707,13 @@
         const dd = Math.abs(g.nm - +r.dist);
         out.push(F({ ...base, ref, seq: r.seq, field: 'Distancia (NM)', expected: g.nm.toFixed(2) + ' (coord. del reporte)', found: r.dist, status: dd <= tolD ? 'OK' : dd <= tolD * 3 ? 'REVISAR' : 'DIFERENCIA', note: dd <= tolD ? '' : `Diferencia de ${dd.toFixed(2)} NM con la distancia entre las coordenadas del reporte`, page: r.page, side: sd, cells: cells(r, 'dist') }));
       }
-      if (/^\d/.test(r.crsT || '') && Number.isFinite(+r.crsT) && !doneL.has(ref + '|c|' + r.crsT)) {
-        doneL.add(ref + '|c|' + r.crsT);
-        const cd = Math.min(Math.abs(angDiff(g.az1, +r.crsT)), Math.abs(angDiff(g.az2, +r.crsT)));
-        // tramo CF con viraje: el curso no es el rumbo entre los dos fijos; vale el que publica el reporte para ese tramo
-        const sl = r.pt === 'CF' && cd > tolC && R.variation && (R.segLegs || []).find(x => x.from === p.fix && x.to === r.fix && x.crs != null);
-        const st = sl ? (sl.crs - (R.variation.dir === 'W' ? 1 : -1) * R.variation.deg + 360) % 360 : null;
-        if (st != null && Math.abs(angDiff(st, +r.crsT)) <= 0.5) { out.push(F({ ...base, ref, seq: r.seq, field: 'Curso verdadero (°)', expected: st.toFixed(1) + ' (28. Segments del reporte)', found: r.crsT, status: 'OK', note: 'Tramo CF con viraje: se compara con el curso publicado en el reporte', page: r.page, side: sd, cells: cells(r, 'crsT') })); continue; }
-        out.push(F({ ...base, ref, seq: r.seq, field: 'Curso verdadero (°)', expected: g.az1.toFixed(1) + ' (coord. del reporte)', found: r.crsT, status: cd <= tolC ? 'OK' : (r.pt === 'CF' || cd <= tolC * 3 ? 'REVISAR' : 'DIFERENCIA'), note: cd <= tolC ? '' : `Diferencia de ${cd.toFixed(1)}° con el rumbo geodésico entre las coordenadas del reporte` + (r.pt === 'CF' ? ' (tramo CF: el curso puede no ser el geodésico desde el fijo anterior)' : ''), page: r.page, side: sd, cells: cells(r, 'crsT') }));
-      }
     }
     return out;
   }
 
   /* ---------- Carta, reporte y tabla juntos: el reporte desempata ----------
      - Carta vs tabla en distancia: si el reporte coincide con la tabla, el error está en la carta; si no, en la tabla.
-     - La consistencia interna de distancia/curso se omite cuando el reporte ya controló esa celda (es la fuente). */
+     - La consistencia interna de distancia se omite cuando el reporte ya controló esa celda (es la fuente). */
   // Qué archivo hay que corregir: 'carta', 'tabla' o 'ambos' (carta vs tabla sin desempate del reporte, o «definir cuál vale»).
   function whoOf(f) {
     if (f.kind === 'Reporte vs tabla' || f.kind === 'Consistencia' || f.field === 'ARINC vs altitud mínima') return 'tabla';
@@ -2696,7 +2723,7 @@
     return 'carta';
   }
   function arbitrate(fs) {
-    const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^(Distancia \(NM\)|Curso verdadero \(°\))$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
+    const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^Distancia \(NM\)$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
     const out = [];
     for (const f of fs) {
       if (f.kind === 'Consistencia' && rt.has(f.ref + '|' + f.field)) continue;
@@ -2705,7 +2732,7 @@
         if (g) { const ok = g.status === 'OK'; out.push({ ...f, who: ok ? 'carta' : 'tabla', note: [f.note, ok ? 'El reporte coincide con la tabla: corregir la carta' : `El reporte tampoco coincide con la tabla (${g.expected}): revisar la tabla`].filter(Boolean).join(' · ') }); continue; }
       }
       // la diferencia puede ser del propio reporte: se ve con los dos filtros (carta y tabla) y dice dónde mirar
-      const txt = f.kind === 'Obstáculos vs reporte' || f.field === 'Consistencia del reporte' || f.field === 'Curso del tramo (reporte)' || (f.status !== 'OK' && /^El reporte se contradice/.test(f.note || '')) ? 'reporte' : /^Espera /.test(f.ref) && f.field === 'Viraje' && f.kind === 'Reporte vs tabla' && f.status !== 'OK' ? 'reporte o tabla' : null;
+      const txt = f.kind === 'Obstáculos vs reporte' || f.field === 'Consistencia del reporte' || f.field === 'Curso del tramo (reporte)' || (f.status !== 'OK' && /^El reporte se contradice/.test(f.note || '')) ? 'reporte' : f.kind === 'Reporte vs tabla' && f.status !== 'OK' && ((/^Espera /.test(f.ref) && f.field === 'Viraje') || /^Tramo de la tabla que no figura/.test(f.note || '')) ? 'reporte o tabla' : null;
       out.push(txt ? { ...f, who: 'ambos', whoTxt: txt } : { ...f, who: whoOf(f) });
     }
     return out;
