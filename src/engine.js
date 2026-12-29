@@ -2563,6 +2563,15 @@
         add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: close ? close.s + ' (¿este obstáculo?)' : '—', status: 'REVISAR', note: note + (p ? (bare ? ' · en esa posición hay un pico de obstáculo, pero no se pudo leer su cota: mirarla en la carta' : ' · no hay cota en esa posición') : close ? ` · la carta tiene ${close.s}: si es este obstáculo, está redondeado distinto (0,5 o más hacia arriba da ${exp}'); sin georreferencia no se puede confirmar la posición` : ''), pos: p ? { x: p.x, y: p.y } : close ? on(close) : null });
       }
     }
+    // Al revés: cota dibujada en el mapa que no es de ningún obstáculo ni punto de terreno del reporte. Suele ser de otra versión del diseño y hay que borrarla
+    if (frame && byPeak && R.obstacles.some(x => x.elev != null)) {
+      const V = R.obstacles.filter(x => x.elev != null).map(x => x.elev), hi = R.highest && R.highest.label, hs = marks.filter(r => r.peak && r.h < 5.4).map(r => r.h).sort((a, b) => a - b), h0 = hs[hs.length >> 1];
+      for (const r of marks) {
+        const v = +r.t.slice(0, -1); if (r.alt || !inBox(frame, r) || gl.some(q => Math.hypot(q.x - r.x, q.y - r.y) < 0.1) || v === hi || V.some(e => v === Math.floor(e) || v === Math.ceil(e))) continue;
+        if (!r.peak && !(h0 && Math.abs(r.h - h0) < 0.15)) continue; // sin pico: solo si está en la letra de las cotas (punto de terreno)
+        add({ ref: `Obstáculo ${v}'`, field: 'Cota en la carta', expected: 'no está en el reporte', found: r.s, status: 'REVISAR', extra: v, note: `Ningún ${r.peak ? 'obstáculo' : 'punto de terreno'} del reporte mide ${v}': borrarla de la carta, o ver si falta en el reporte`, pos: on(r.src) });
+      }
+    }
     if (outMap.length) add({ ref: 'Obstáculos fuera del mapa', field: 'Cota en la carta', expected: 'no se dibujan', found: outMap.map(o => o.exp + "'").join(', '), status: 'OK', note: 'Su posición cae fuera del marco del mapa a escala: ' + outMap.map(o => `${o.exp}' ${o.ob.obst || ''} (${o.ob.seg})`.replace(/\s+/g, ' ')).join(' · ') });
     if (covered.length) add({ ref: 'Obstáculos bajo un recuadro', field: 'Cota en la carta', expected: 'no se aprecian en la carta', found: covered.map(o => o.exp + "'").join(', '), status: 'OK', note: 'Hay un fijo fuera de escala y su recuadro tapa el lugar del obstáculo: ' + covered.map(o => `${o.exp}' ${o.ob.obst || ''} (${o.ob.seg}), bajo ${insetName(o.b)}`.replace(/\s+/g, ' ')).join(' · ') });
     if (R.highest && R.highest.label != null) {
@@ -3106,6 +3115,11 @@
   // Todo el control de obstáculos. prev: hallazgos ya hechos (la misma cota marcada por reporte–carta no se repite: se agrega a su nota)
   function compareObstacles(R, pg, O, prev = []) {
     const out = compareReportObstacles(R, O);
+    // cota que no está en el reporte pero es el determinante de un tramo en el KMZ: el que está incompleto es el reporte, no hay que borrarla
+    for (const x of prev) if (x.extra != null && x.status === 'REVISAR') {
+      const legs = [...new Set(O.ctrl.filter(k => !k.msa && !(mOutside(k, k.area) > FUERA_M) && (k.terrain ? [k.ft] : obElevs(nearBox(O.db, k, 0.001).find(o => mBetween(o, k) <= TOL_OB_M && Math.abs(o.ft - k.ft) < 1) || { ...k, acc: null })).some(e => roundUp5(e) === x.extra)).map(k => k.leg))];
+      if (legs.length) { x.note = `Es el determinante de ${legs.join(', ')} en el KMZ y falta en el reporte: no borrarla; corregir el reporte`; x.who = 'ambos'; x.whoTxt = 'reporte'; }
+    }
     for (const f of pg ? compareChartObstacles(R, pg, O) : []) {
       const p = f.status !== 'OK' && f.pos && prev.find(x => x.field === 'Cota en la carta' && x.status !== 'OK' && x.pos && Math.hypot(x.pos.x - f.pos.x, x.pos.y - f.pos.y) < 3);
       if (p) p.note = [p.note, 'Base de obstáculos: ' + f.note].filter(Boolean).join(' · '); else out.push(f);
@@ -3232,6 +3246,7 @@
     const secsOf = keys => keys.flatMap(k => k === 'segments' ? R.sections.filter(s => /^Segments/i.test(s.title)) : SEC[k] ? secAll(R, k) : []);
     for (const f of fs) {
       if (f.kind === 'Consistencia' || f.kind === 'Carta vs carta' || f.kind === 'Tabla vs tabla') continue;
+      if (f.extra != null) continue; // cota que justamente no está en el reporte: no hay renglón para señalar
       const fromRep = /^Reporte/.test(f.kind || ''), obR = f.kind === 'Obstáculos vs reporte', obC = f.kind === 'Obstáculos vs carta';
       const src = chkSource(f) || {};
       let secs = src.num ? R.sections.filter(s => parseInt(s.num, 10) === src.num) : secsOf((src.keys || []).flatMap(k => REP_SEC[k] || []));

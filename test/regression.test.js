@@ -872,7 +872,7 @@ test('reporte: cada hallazgo se ubica en el renglón del reporte que tiene su da
   // controles de cartografía (escala, grilla) no tienen dato en el reporte
   assert.ok(!F.find(f => f.ref === 'Escala').rep);
   // cobertura: todo hallazgo «Reporte vs …» que no es de cartografía queda ubicado
-  const sinUbicar = F.filter(f => /^Reporte/.test(f.kind) && !f.rep && !/^(Escala|Grilla|DEC MAG|Unidades|Círculo 10 NM|Georreferencia)$/.test(f.ref));
+  const sinUbicar = F.filter(f => /^Reporte/.test(f.kind) && !f.rep && f.extra == null && !/^(Escala|Grilla|DEC MAG|Unidades|Círculo 10 NM|Georreferencia)$/.test(f.ref));
   assert.deepStrictEqual(sinUbicar.map(f => `${f.ref} | ${f.field}`), []);
 });
 
@@ -1141,7 +1141,8 @@ test('STAR RWY 17 (SAEZ): rótulos encimados, espera con FL, WD en curva, «En c
   const v = one('Espera ASADA', 'Velocidad máxima'); assert.deepStrictEqual([v.status, v.expected], ['DIFERENCIA', 'MAX 220 KT']);
   assert.ok(!rc.some(f => f.field === 'Texto en otra página' || /^EN (CARTA|OTRA HOJA)$/.test(f.expected)));
   assert.ok(rc.filter(f => f.ref === 'Cambios (Remarks)').every(f => f.status === 'OK'), '«Change:» y «Changes:» son el mismo rótulo');
-  assert.deepStrictEqual(rc.filter(f => f.field === 'Cota en la carta' && f.status !== 'OK').map(f => f.ref), ["Obstáculo 597'"]);
+  assert.deepStrictEqual(rc.filter(f => f.field === 'Cota en la carta' && f.status !== 'OK' && f.extra == null).map(f => f.ref), ["Obstáculo 597'"]);
+  assert.deepStrictEqual(rc.filter(f => f.extra != null).map(f => f.extra).sort(), [295, 548], 'cotas que no están en el reporte');
   const tap = one('Obstáculos bajo un recuadro', 'Cota en la carta'); assert.deepStrictEqual([tap.status, tap.found], ['OK', "271'"]); assert.match(tap.note, /de GAXAV, MULIL, VURID/);
   assert.strictEqual(one('Obstáculos fuera del mapa', 'Cota en la carta').found, "630', 515', 266'");
   // «-FL 160» del reporte = «-FL160» de la ARINC; con otro signo es una diferencia
@@ -1277,4 +1278,17 @@ test('SID RWY 35 NN (SADP): el título de la carta no es el texto del procedimie
   assert.deepStrictEqual(T.map(f => f.found), ['sobra «RNP» después de «SID»', '«GRADIENTE MINIMO» en vez de «PENDIENTE MINIMA»', 'sobra «RNP» después de «SID»']);
   assert.ok(T.every(f => f.status === 'DIFERENCIA' && f.pos && f.pos.y > 400), 'se marcan en el bloque de texto, no en el título');
   assert.ok(T[2].pos.y > T[0].pos.y, 'español e inglés: cada uno con su renglón');
+});
+
+test('cotas de más: las que no están en el reporte se avisan (las que el revisor marcó «borrar»)', { skip: !have3('dp35nn-sid') || !fs.existsSync(S('dp35nn-sid.kmz')) }, async () => {
+  const { R, pg } = await trio3('dp35nn-sid'), F = E.locateInReport(R, E.arbitrate(E.compareReportChart(R, { pages: [pg], tables: [] }))), X = () => F.filter(f => f.extra != null);
+  // 249, 272, 299, 322, 433, 571 y 739 llevan el comentario «borrar» en el PDF
+  assert.deepStrictEqual(X().map(f => f.extra).sort((a, b) => a - b), [95, 249, 269, 272, 299, 322, 433, 571, 739]);
+  assert.ok(X().every(f => f.status === 'REVISAR' && f.who === 'carta' && f.pos && /borrarla de la carta/.test(f.note) && !f.rep));
+  // con el KMZ: 269' es el determinante de ASDAR-NEPIS, que falta en el reporte
+  const zip = await require('jszip').loadAsync(fs.readFileSync(S('dp35nn-sid.kmz'))), O = E.mergeObstacles([E.parseObstacleKml(await zip.file(/\.kml$/i)[0].async('string'))]);
+  const B = E.compareObstacles(R, pg, O, F), k = X().find(f => f.extra === 269);
+  assert.match(k.note, /ASDAR-NEPIS en el KMZ y falta en el reporte: no borrarla/); assert.strictEqual(k.whoTxt, 'reporte');
+  assert.strictEqual(X().filter(f => f.whoTxt === 'reporte').length, 1);
+  assert.ok(!B.some(f => f.field === 'Cota contra la base' && f.status !== 'OK'), 'la misma cota no se repite en dos filas');
 });
