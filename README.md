@@ -355,9 +355,10 @@ En **Reporte - carta - tabla** hay un casillero opcional para los obstáculos de
 |---|---|---|
 | Posición de cada obstáculo del reporte | base del XML (o del KMZ) | 3 m |
 | Elevación de cada obstáculo del reporte | elevación **+ precisión vertical** de la base | 0,1 ft |
-| Obstáculo determinante de cada tramo | carpetas «Controlling obstacle» del KMZ, por fase y variante | mismo punto y elevación |
+| Obstáculo determinante de cada tramo | carpetas «Controlling obstacle» del KMZ, por fase y variante | mismo punto y elevación, dentro del área del tramo |
 | Cada cota de la planta de la carta | obstáculo de ese valor junto al rótulo (o punto de terreno del reporte) | 14 pt; 35 pt la cota máxima, que lleva flecha |
 
+- **Determinante fuera del área del tramo:** el KMZ dibuja el área de protección de cada tramo. Si su propio determinante cae a más de 500 m de esa área, sale *Diferencia* con «corrige: KMZ», la distancia y el obstáculo que da el reporte para ese tramo. En la SID RNP RWY 17 de SADP pasa en 7 tramos, a entre 20 y 31 km; en los otros cuatro KMZ probados, en ninguno. Los 500 m son un criterio de la herramienta.
 - **Solo con KMZ** la elevación es menos exacta: el KMZ no trae la precisión vertical, así que se acepta la elevación sola, + 0,5 m o + 1 m.
 - Los puntos de **terreno (DTM)** no están en la base: no se marcan como error. Una cota que no es de ningún obstáculo queda en *Revisar*, porque puede ser terreno.
 - Una cota a 1 o 2 pies del valor de la base es *Diferencia*; el redondeo es el de siempre (la más alta, hacia arriba).

@@ -1188,3 +1188,23 @@ test('SID RNP RWY 17 (SADP): los cursos los manda la ARINC, no las coordenadas d
   const pg = clone((await readPdf(S('dp17-sid-carta.pdf'))).pages.find(p => p.kind === 'chart' && !p.textSheet)); setRun(pg, '344º', '340º', 'ATOVO');
   assert.strictEqual(E.compareChartTable(pg, T, E.DEFAULTS).find(f => f.ref === 'ASDAR → ATOVO' && f.field === 'Curso magnético').status, 'DIFERENCIA');
 });
+
+test('obstáculos: determinante del KMZ fuera del área de protección de su propio tramo', { skip: !['.kmz', '-reporte.pdf', '-carta.pdf'].every(x => fs.existsSync(S('dp17-sid' + x))) }, async () => {
+  const zip = await require('jszip').loadAsync(fs.readFileSync(S('dp17-sid.kmz'))), O = E.parseObstacleKml(await zip.file(/\.kml$/i)[0].async('string'));
+  assert.ok(O.ctrl.filter(c => !c.msa).every(c => c.area.length === 3));
+  const R = [...(await readPdf(S('dp17-sid-reporte.pdf'))).reports.values()][0], pg = (await readPdf(S('dp17-sid-carta.pdf'))).pages.find(p => p.kind === 'chart');
+  const f = E.arbitrate(E.locateInReport(R, E.compareObstacles(R, pg, E.mergeObstacles([O])))).filter(x => x.kind === 'Obstáculos vs reporte' && x.status !== 'OK');
+  assert.deepStrictEqual(f.map(x => x.ref.replace('Determinante ', '')).sort(), ['ASDAR-ATOVO', 'ASDAR-BIVAM', 'ASDAR-DF237', 'ASDAR-NEPIS', 'ASDAR-URINO', 'DF237-DF238', 'PAL-ASDAR']);
+  assert.ok(f.every(x => x.status === 'DIFERENCIA' && x.whoTxt === 'KMZ' && /km del área/.test(x.note)));
+  const p = f.find(x => /PAL-ASDAR/.test(x.ref)); assert.ok(/^reporte: 57 · 731,63 ft$/.test(p.found) && /a 20,\d km/.test(p.note) && p.rep, p.found + ' ' + p.note);
+  const b = f.find(x => /BIVAM/.test(x.ref)); assert.ok(b.found === '—' && !b.rep && /El reporte no trae el determinante de este tramo/.test(b.note), 'no se señala un renglón cualquiera');
+});
+
+test('obstáculos: el área del tramo se lee aunque venga después del determinante, y el borde tiene margen', () => {
+  const box = (a, b, c, d) => `<Folder><name>Protection Areas</name><Placemark><name>Primary Area</name><Polygon><outerBoundaryIs><LinearRing><coordinates>${[[a, b], [c, b], [c, d], [a, d], [a, b]].map(p => p.join(',') + ',0').join(' ')}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark></Folder>`;
+  const [, lat, lon] = OBS[0], R = repOf([repOb(0, 'Initial - TF')]);
+  const go = area => { const k = E.parseObstacleKml(kmlOf(OBS, [['Initial', 'AAAAA-BBBBB', 0]]).replace('</Folder></Folder></Folder></Folder><Folder><name>Obstacles', '</Folder>' + area + '</Folder></Folder></Folder><Folder><name>Obstacles')); assert.strictEqual(k.ctrl[0].area.length, 1); return E.compareObstacles(R, chartOf([]), E.mergeObstacles([k])).find(f => /^Determinante/.test(f.ref)).status; };
+  assert.strictEqual(go(box(lon - 0.1, lat - 0.1, lon + 0.1, lat + 0.1)), 'OK');
+  assert.strictEqual(go(box(lon + 0.003, lat - 0.1, lon + 0.1, lat + 0.1)), 'OK'); // a unos 270 m del borde
+  assert.strictEqual(go(box(lon + 0.05, lat - 0.1, lon + 0.1, lat + 0.1)), 'DIFERENCIA');
+});

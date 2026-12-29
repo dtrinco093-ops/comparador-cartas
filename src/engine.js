@@ -2733,7 +2733,7 @@
       }
       // la diferencia puede ser del propio reporte: se ve con los dos filtros (carta y tabla) y dice dónde mirar
       const txt = f.kind === 'Obstáculos vs reporte' || f.field === 'Consistencia del reporte' || f.field === 'Curso del tramo (reporte)' || (f.status !== 'OK' && /^El reporte se contradice/.test(f.note || '')) ? 'reporte' : f.kind === 'Reporte vs tabla' && f.status !== 'OK' && ((/^Espera /.test(f.ref) && f.field === 'Viraje') || /^Tramo de la tabla que no figura/.test(f.note || '')) ? 'reporte o tabla' : null;
-      out.push(txt ? { ...f, who: 'ambos', whoTxt: txt } : { ...f, who: whoOf(f) });
+      out.push(txt ? { ...f, who: 'ambos', whoTxt: f.whoTxt || txt } : { ...f, who: whoOf(f) });
     }
     return out;
   }
@@ -2776,12 +2776,18 @@
   }
   function parseObstacleKml(text) {
     const db = [], ctrl = [], path = [], RE = /<(\/?)(Folder|Document|Placemark)\b[^>]*>|<name>([\s\S]*?)<\/name>/g;
+    // áreas de protección: las trae la carpeta «Protection Areas» de cada tramo, antes o después del determinante
+    const areas = [];
     let m, pm = -1, named = [];
     while ((m = RE.exec(text))) {
       if (m[3] != null) { if (pm < 0 && path.length && !named[path.length - 1]) { path[path.length - 1] = unXml(m[3]); named[path.length - 1] = true; } continue; }
       if (m[2] === 'Placemark') {
         if (!m[1]) { pm = m.index; continue; }
         const b = text.slice(pm, m.index); pm = -1;
+        if (/^Protection Areas?$/i.test(path[path.length - 1] || '')) {
+          for (const q of b.matchAll(/<outerBoundaryIs>[\s\S]*?<coordinates>([^<]*)</g)) { const P = q[1].trim().split(/\s+/).map(x => x.split(',').map(Number)).filter(x => isFinite(x[0]) && isFinite(x[1])); if (P.length > 2 && areas[path.length - 2]) areas[path.length - 2].push(P); }
+          continue;
+        }
         const c = b.match(/<Point\b[\s\S]*?<coordinates>\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)(?:\s*,\s*(-?[\d.]+))?/); if (!c) continue;
         const isC = /controlling obstacle/i.test(path[path.length - 1] || ''), isDb = !isC && path.some(x => /^(Obstacles?|Obst[aá]culos)$/i.test(x)); if (!isDb && !isC) continue; // la base: «Obstacles», con una subcarpeta por obstáculo
         const desc = unXml((b.match(/<description>([\s\S]*?)<\/description>/) || [])[1]).replace(/<[^>]+>/g, ' '), dft = desc.match(/(-?\d+(?:\.\d+)?)\s*ft\b/i);
@@ -2792,9 +2798,9 @@
         if (isDb) db.push({ ...o, name: o.name.replace(/\s+(OTHER|NATURAL HIGHPOINT|ANTENNA|BUILDING|TOWER|TREE|POLE|STACK)$/i, ''), acc: null });
         else {
           const P = path.slice(0, -1).filter(x => x && !/controlling obstacle/i.test(x)), ph = P.findIndex(x => /^(Initial|Intermediate|Final|Missed Approach|Holding|Departure|En-?route|Arrival)\s*$/i.test(x) && !/^Arrival$/i.test(x));
-          ctrl.push({ ...o, proc: P.find(x => /RWY/i.test(x)) || P[0] || '', msa: P.some(x => /^MSA/i.test(x)), phase: ph >= 0 ? P[ph].toUpperCase() : '', leg: P[P.length - 1] || '' });
+          ctrl.push({ ...o, proc: P.find(x => /RWY/i.test(x)) || P[0] || '', msa: P.some(x => /^MSA/i.test(x)), phase: ph >= 0 ? P[ph].toUpperCase() : '', leg: P[P.length - 1] || '', area: areas[path.map(x => !!x && !/controlling obstacle/i.test(x)).lastIndexOf(true)] || [] });
         }
-      } else if (m[1]) { path.pop(); named = named.slice(0, path.length); } else { path.push(''); named[path.length - 1] = false; }
+      } else if (m[1]) { path.pop(); areas.length = path.length; named = named.slice(0, path.length); } else { path.push(''); areas[path.length - 1] = []; named[path.length - 1] = false; }
     }
     return { kind: 'kmz', db, ctrl, total: db.length, skipped: 0 };
   }
@@ -2811,6 +2817,22 @@
   const obElevs = o => o.acc != null ? [o.ft + o.acc] : [o.ft, o.ft + 0.5 * FT, o.ft + FT];
   const f2 = v => v.toFixed(2).replace('.', ','), obTxt = o => o.acc != null ? (o.acc ? `${f2(o.ft)} + ${f2(o.acc)} = ${f2(o.ft + o.acc)} ft` : f2(o.ft) + ' ft') : `${f2(o.ft)} ft (sin la precisión)`;
   const TOL_OB_M = 3, TOL_OB_FT = 0.1;
+  // Metros entre un punto y el área de protección del tramo (0 si está dentro de alguno de sus polígonos; null si el KMZ no la trae)
+  function mOutside(c, area) {
+    if (!area || !area.length) return null;
+    const kx = 111320 * Math.cos(c.lat * DEG), ky = 110950; let best = Infinity;
+    for (const P of area) {
+      let ins = false;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+        const ax = (P[j][0] - c.lon) * kx, ay = (P[j][1] - c.lat) * ky, bx = (P[i][0] - c.lon) * kx, by = (P[i][1] - c.lat) * ky, dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+        if ((ay > 0) !== (by > 0) && 0 < ax - ay * dx / dy) ins = !ins;
+        const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0; best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+      }
+      if (ins) return 0;
+    }
+    return best;
+  }
+  const FUERA_M = 500; // margen por la precisión horizontal de los obstáculos del borde
   function compareReportObstacles(R, O) {
     const out = [], base = { kind: 'Obstáculos vs reporte', proc: R.proc }, add = f => out.push(F({ ...base, ...f }));
     const rows = R.obstacles.filter(o => o.coord && o.elev != null), seen = new Set();
@@ -2846,7 +2868,7 @@
       const twoV = rows.some(o => baro(o.variant)) && rows.some(o => !baro(o.variant));
       for (const v of [false, true]) {
         const K = mine.filter(c => baro(c.proc) === v); if (!K.length) continue;
-        const L = rows.filter(o => !twoV || baro(o.variant) === v), tag = twoV ? (v ? ' (Baro VNAV)' : ' (LNAV)') : '', used = new Set(), done = new Set();
+        const L = rows.filter(o => !twoV || baro(o.variant) === v), tag = twoV ? (v ? ' (Baro VNAV)' : ' (LNAV)') : '', used = new Set(), done = new Set(), told = new Set();
         if (!twoV && rows.some(o => o.variant) && !rows.some(o => baro(o.variant) === v)) { add({ ref: 'Obstáculos determinantes', field: 'Tabla del reporte', expected: v ? 'tabla Baro VNAV' : 'tabla LNAV', found: '—', status: 'REVISAR', note: 'El KMZ tiene esta variante y en el reporte no se encontró su tabla de obstáculos' }); continue; }
         for (const c of K) {
           const at = L.filter(o => mBetween(o.coord, c) <= TOL_OB_M), ph = at.filter(o => !c.phase || !phaseOf(o) || phaseOf(o) === c.phase || !/^(INITIAL|INTERMEDIATE|FINAL|MISSED APPROACH|HOLDING)$/.test(phaseOf(o)));
@@ -2856,10 +2878,20 @@
           const o0 = nearBox(O.db, c, 0.001).map(o => ({ o, d: mBetween(o, c) + Math.abs(o.ft - c.ft) })).filter(x => x.d <= TOL_OB_M).sort((a, b) => a.d - b.d)[0], bo = o0 && o0.o;
           const nm = bo ? bo.name : c.terrain ? 'terreno (DTM)' : 'obstáculo', ex = !!bo && bo.acc != null, want = ex ? [c.ft + bo.acc] : c.terrain ? [c.ft] : [c.ft, c.ft + 0.5 * FT, c.ft + FT];
           const r = ph[0] || at[0], el = r && want.some(x => Math.abs(x - r.elev) <= TOL_OB_FT + (c.rough ? 0.5 : 0));
+          // el determinante de un tramo está dentro de su área de protección: si no, el KMZ le puso el de otro lado (no es el reporte el que está mal)
+          const off = mOutside(c, c.area);
+          if (off > FUERA_M) {
+            const of = L.filter(o => o.legRef && (`${o.legRef.from}-${o.legRef.to}` === c.leg.toUpperCase().replace(/\s+/g, '') || `CF ${o.legRef.to}` === c.leg.toUpperCase())), rs = [...new Map(of.map(o => [o.obst + '|' + o.elev, o])).values()];
+            const inA = rs.length > 0 && rs.every(o => mOutside(o.coord, c.area) <= FUERA_M);
+            if (inA) of.forEach(o => told.add(o));
+            add({ ref: `Determinante ${c.leg}${tag}`, field: 'Obstáculo determinante', expected: `KMZ: ${nm} · ${f2(want[0])} ft`, found: rs.length ? `reporte: ${rs.map(o => `${String(o.obst || '—').replace(/\s+/g, ' ')} · ${f2(o.elev)} ft`).join(' / ')}` : '—', status: 'DIFERENCIA', whoTxt: inA ? 'KMZ' : rs.length ? 'KMZ y reporte' : 'KMZ',
+              note: `El determinante del KMZ (${fmtChartCoord(c, 2)}) está a ${(off / 1000).toFixed(1).replace('.', ',')} km del área de protección que el mismo KMZ dibuja para ${c.leg}: no puede ser el de este tramo.` + (inA ? ' El del reporte sí está dentro del área.' : rs.length ? ' El del reporte tampoco está dentro del área.' : ' El reporte no trae el determinante de este tramo.') });
+            continue;
+          }
           add({ ref: `Determinante ${/^Holding/i.test(c.leg) ? c.leg.replace(/^Holding/i, 'espera') : c.leg}${tag}`, field: 'Obstáculo determinante', expected: `${nm} · ${f2(want[0])} ft${ex || c.terrain ? '' : ' (sin la precisión)'}`, found: r ? `${String(r.obst || '—').replace(/\s+/g, ' ')} · ${f2(r.elev)} ft` : 'no está en la tabla del reporte', status: !r ? 'NO ENCONTRADO' : !el ? 'DIFERENCIA' : ph.length ? 'OK' : 'REVISAR',
             note: !r ? `El KMZ da este obstáculo como determinante (${fmtChartCoord(c, 2)}). El reporte puede ser de otra versión del diseño` : !el ? 'Misma posición, distinta elevación' : ph.length ? '' : `En el reporte figura en ${[...new Set(at.map(o => o.seg))].join(', ')} y en el KMZ en ${c.phase}` });
         }
-        const extra = L.filter(o => !used.has(o)), tx = o => `${String(o.obst || '').replace(/\s+/g, ' ')} (${o.seg}, ${f2(o.elev)} ft)`;
+        const extra = L.filter(o => !used.has(o) && !told.has(o)), tx = o => `${String(o.obst || '').replace(/\s+/g, ' ')} (${o.seg}, ${f2(o.elev)} ft)`;
         if (extra.length) add({ ref: `Obstáculos determinantes${tag}`, field: 'Obstáculo determinante', expected: 'solo los del KMZ', found: extra.slice(0, 6).map(tx).join(' · ') + (extra.length > 6 ? ` y ${extra.length - 6} más` : ''), status: 'REVISAR', note: `${extra.length === 1 ? 'Está' : 'Están'} en la tabla de determinantes del reporte y no en el KMZ` });
       }
     }
