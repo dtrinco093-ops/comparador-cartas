@@ -11,6 +11,7 @@
 - Se busca por número y, si no aparece cerca, por posición. Los puntos de terreno (DTM) no están en la base: se comparan con el KMZ.
 - Determinantes: los del KMZ de cada fase tienen que estar en la tabla del reporte (LNAV y Baro VNAV por separado) y al revés.
 - El determinante del KMZ tiene que estar dentro del área de protección que el mismo KMZ dibuja para el tramo (margen de 500 m). Si no, el error es del KMZ, no del reporte.
+- Fijos fuera de escala: si el lugar del obstáculo queda tapado por un recuadro «FUERA DE ESCALA» o fuera del marco, la carta no lo puede mostrar y no se reclama. Una cota dibujada adentro de un recuadro se compara por valor, no por posición.
 - Carta: cada cota tiene que ser un obstáculo de la base ubicado a 14 pt o menos del rótulo (35 pt la cota máxima, que lleva flecha). Medido en 8 cartas: 4 a 13 pt, y 27 pt como mucho la máxima. Si el valor no corresponde a ninguno queda en «Revisar», porque puede ser terreno; si difiere 1 o 2 pies, «Diferencia».
 
 **Alternativas descartadas:** solo reporte (sale del mismo FPDAM, coincide casi siempre) y buscar obstáculos más altos dentro de las áreas de protección (falsos avisos en áreas secundarias y tramos con pendiente; queda para otra etapa).

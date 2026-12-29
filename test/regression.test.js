@@ -674,7 +674,7 @@ test('sin ARINC: las altitudes no marcadas para la carta van en un solo aviso (B
 // PDF con la página girada (/Rotate): la carta queda «acostada», como una carta horizontal impresa en una hoja vertical
 const readRotated = async (f, deg) => {
   const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(f)), isEvalSupported: false, verbosity: 0 }).promise;
-  const wrap = { numPages: doc.numPages, getPage: async n => { const p = await doc.getPage(n), q = Object.create(p); Object.defineProperty(q, 'rotate', { value: ((p.rotate || 0) + deg) % 360 }); return q; } };
+  const wrap = { numPages: doc.numPages, getPage: async n => { const p = await doc.getPage(n), q = Object.create(p); Object.defineProperty(q, 'rotate', { value: ((p.rotate || 0) + deg) % 360 }); q.getOperatorList = () => p.getOperatorList(); return q; } };
   return E.readDocument(wrap, 'auto');
 };
 const haveSadfTx = ['sadf-reporte.pdf', 'sadf-carta.pdf', 'sadf-texto.pdf'].every(f => fs.existsSync(S(f)));
@@ -691,6 +691,7 @@ test('carta girada 90°, 180° o 270°: se endereza sola y da lo mismo que la or
       assert.strictEqual(pg.turn, (360 - deg) % 360, `${carta} girada ${deg}°: giro para leerla`);
       assert.strictEqual(pg.orient, orient, `${carta} girada ${deg}°`);
       assert.deepStrictEqual(sig(pg), sig(orig), `${carta} girada ${deg}°`);
+      const rec = q => q.insets.map(b => [b.x0, b.y0, b.x1, b.y1].map(Math.round).join()).sort(); assert.ok(rec(orig).length); assert.deepStrictEqual(rec(pg), rec(orig), `${carta} girada ${deg}°: recuadros`);
     }
   }
 });
@@ -1140,8 +1141,8 @@ test('STAR RWY 17 (SAEZ): rótulos encimados, espera con FL, WD en curva, «En c
   const v = one('Espera ASADA', 'Velocidad máxima'); assert.deepStrictEqual([v.status, v.expected], ['DIFERENCIA', 'MAX 220 KT']);
   assert.ok(!rc.some(f => f.field === 'Texto en otra página' || /^EN (CARTA|OTRA HOJA)$/.test(f.expected)));
   assert.ok(rc.filter(f => f.ref === 'Cambios (Remarks)').every(f => f.status === 'OK'), '«Change:» y «Changes:» son el mismo rótulo');
-  assert.deepStrictEqual(rc.filter(f => f.field === 'Cota en la carta' && f.status !== 'OK').map(f => f.ref), ["Obstáculo 597'", "Obstáculo 271'"]);
-  assert.match(one("Obstáculo 271'", 'Cota en la carta').note, /fuera de escala/);
+  assert.deepStrictEqual(rc.filter(f => f.field === 'Cota en la carta' && f.status !== 'OK').map(f => f.ref), ["Obstáculo 597'"]);
+  const tap = one('Obstáculos bajo un recuadro', 'Cota en la carta'); assert.deepStrictEqual([tap.status, tap.found], ['OK', "271'"]); assert.match(tap.note, /de GAXAV, MULIL, VURID/);
   assert.strictEqual(one('Obstáculos fuera del mapa', 'Cota en la carta').found, "630', 515', 266'");
   // «-FL 160» del reporte = «-FL160» de la ARINC; con otro signo es una diferencia
   const t = [...T.tables.values()][0], az = tb => E.compareReportTable(R, tb, { ...E.DEFAULTS, full: true, side: 'C' }).filter(f => f.ref === 'ASADA' && f.field === 'Altitud para la carta (azul)').map(f => f.status);
@@ -1207,4 +1208,41 @@ test('obstáculos: el área del tramo se lee aunque venga después del determina
   assert.strictEqual(go(box(lon - 0.1, lat - 0.1, lon + 0.1, lat + 0.1)), 'OK');
   assert.strictEqual(go(box(lon + 0.003, lat - 0.1, lon + 0.1, lat + 0.1)), 'OK'); // a unos 270 m del borde
   assert.strictEqual(go(box(lon + 0.05, lat - 0.1, lon + 0.1, lat + 0.1)), 'DIFERENCIA');
+});
+
+test('recuadros «fuera de escala»: el rectángulo sale del dibujo y los determinantes tapados no se reclaman', { skip: !['dp17-sid-carta.pdf', 'ez17-star-carta.pdf', 'ez17-star-reporte.pdf', 'ez17-star.kmz'].every(f => fs.existsSync(S(f))) }, async () => {
+  const box = pg => pg.insets.map(b => [b.x0, b.y0, b.x1, b.y1].map(Math.round).join(',')).sort();
+  const ch = async f => (await readPdf(S(f))).pages.find(p => p.kind === 'chart' && !p.textSheet);
+  assert.deepStrictEqual(box(await ch('dp17-sid-carta.pdf')), ['211,108,279,150', '334,217,394,275', '53,318,110,394']);
+  const pg = await ch('ez17-star-carta.pdf'); assert.deepStrictEqual(box(pg), ['260,291,382,394', '33,177,105,248', '399,154,487,258', '88,327,181,394']);
+  const zip = await require('jszip').loadAsync(fs.readFileSync(S('ez17-star.kmz'))), O = E.mergeObstacles([E.parseObstacleKml(await zip.file(/\.kml$/i)[0].async('string'))]);
+  const R = [...(await readPdf(S('ez17-star-reporte.pdf'))).reports.values()][0], f = E.compareObstacles(R, pg, O).find(x => x.ref === 'Determinantes que la carta no muestra');
+  assert.strictEqual(f.status, 'OK');
+  assert.match(f.note, /4674 CArga3 1019 \(MULIL-GAXAV\): bajo el recuadro/); assert.match(f.note, /2469 base 3345 \(TENIL-PANOB\): fuera del marco/);
+});
+
+test('recuadros «fuera de escala»: una cota dibujada adentro se compara por valor, no por posición', () => {
+  const kml = E.parseObstacleKml(kmlOf(OBS, [['Initial', 'AAAAA-BBBBB', 0]])), xml = readXml(xmlOf(OBS)), a = xy(FIX[0].coord.lat, FIX[0].coord.lon), v = Math.round((OBS[0][3] + (OBS[0][4] || 0)) * FTm);
+  const R = repOf([repOb(0, 'Initial - TF', { legRef: { from: 'AAAAA', to: 'BBBBB' } })]);
+  const go = (n, insets) => { const pg = chartOf([lab(n + "'", a, 25, 25)]); pg.insets = insets; return E.compareObstacles(R, pg, E.mergeObstacles([xml, kml])).find(f => f.ref === `Obstáculo ${n}'`); };
+  const ins = [{ x0: a.x - 60, x1: a.x + 60, y0: a.y - 60, y1: a.y + 60 }];
+  const ok = go(v, ins); assert.strictEqual(ok.status, 'OK'); assert.match(ok.note, /se compara el valor, no el lugar/);
+  const no = go(v + 40, ins); assert.strictEqual(no.status, 'REVISAR'); assert.match(no.note, /ningún determinante de esos tramos/);
+  const sin = go(v, []); assert.ok(!sin || !/recuadro/.test(sin.note));
+});
+
+test('cotas: el pico distingue el obstáculo de la altitud y del punto de terreno', { skip: !['dp17-sid-carta.pdf', 'dp17-sid-reporte.pdf', 'df23-carta.pdf', 'b22-star-carta.pdf'].every(f => fs.existsSync(S(f))) }, async () => {
+  const ch = async f => (await readPdf(S(f))).pages.find(p => p.kind === 'chart' && !p.textSheet);
+  const pk = pg => E.elevMarks(pg).filter(l => l.peak && !l.alt).map(l => l.s).sort();
+  assert.deepStrictEqual(pk(await ch('df23-carta.pdf')), ["226'", "236'", "253'", "308'", "716'"], 'las cotas con punto (125, 82, 79…) son de terreno');
+  assert.ok(pk(await ch('b22-star-carta.pdf')).includes("353'"), 'cota que el PDF entrega pegada a otro rótulo');
+  const pg = await ch('dp17-sid-carta.pdf'), R = [...(await readPdf(S('dp17-sid-reporte.pdf'))).reports.values()][0];
+  assert.deepStrictEqual(pk(pg), ["131'", "272'", "358'", "431'", "463'", "596'", "732'", "739'", "751'"]);
+  const go = runs => E.compareReportChart(R, { pages: [{ ...pg, runs, items: pg.items.filter(i => i.s !== "463'") }], tables: [] }).find(f => f.ref === "Obstáculo 463'");
+  const r = pg.runs.find(x => x.t === "463'"), rest = pg.runs.filter(x => x !== r);
+  // «463'SAR 01»: el PDF junta la cota con el rótulo de al lado
+  const w = r.len / 5, len = w * 11, ok = go(rest.concat({ ...r, s: "463'SAR 01", t: "463'SAR01", len, x: r.x0 + len / 2 }));
+  assert.deepStrictEqual([ok.status, ok.found], ['OK', "463'"]); assert.ok(ok.pos);
+  // sin la cota no se ofrece la altitud 4000' en su lugar, y se avisa que el pico está
+  const no = go(rest); assert.strictEqual(no.status, 'REVISAR'); assert.doesNotMatch(no.note, /4000/);
 });

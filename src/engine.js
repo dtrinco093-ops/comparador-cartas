@@ -180,6 +180,96 @@
   }
   const normProc = s => (s || '').toUpperCase().replace(/[“”"']/g, '').replace(/\s+/g, ' ').trim();
 
+  /* Recuadros «FUERA DE ESCALA / OUT OF SCALE»: tapan el mapa y lo de adentro no está en su posición. El rectángulo se saca del dibujo
+     del PDF: el menor formado por cuatro líneas que encierra la leyenda. */
+  const OOS_RE = /FUERADEESCALA|OUTOFSCALE/;
+  const inRect = (b, p, m = 0) => p.x >= b.x0 + m && p.x <= b.x1 - m && p.y >= b.y0 + m && p.y <= b.y1 - m;
+  function readDrawing(ol, tr, runs) {
+    const O = OPS_DEF, H = [], V = [], up = [], down = [], st = [], mul = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+    let m = tr;
+    const T = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+    const seg = (p, q) => {
+      if (!p || !q) return; const dx = Math.abs(p[0] - q[0]), dy = Math.abs(p[1] - q[1]);
+      if (dy < 0.3 && dx > 20) H.push([Math.min(p[0], q[0]), Math.max(p[0], q[0]), (p[1] + q[1]) / 2]); else if (dx < 0.3 && dy > 20) V.push([Math.min(p[1], q[1]), Math.max(p[1], q[1]), (p[0] + q[0]) / 2]);
+      else if (dy > 3.6 && dy < 5.4 && dx > 1.2 && dx < 2.2) { const [t, b] = p[1] < q[1] ? [p, q] : [q, p]; (b[0] < t[0] ? up : down).push([t, b]); }
+    };
+    for (let i = 0; i < ol.fnArray.length; i++) {
+      const f = ol.fnArray[i], a = ol.argsArray[i];
+      if (f === O.save) st.push(m);
+      else if (f === O.restore || f === O.paintFormXObjectEnd) m = st.pop() || m;
+      else if (f === O.transform) m = mul(m, a);
+      else if (f === O.paintFormXObjectBegin) { st.push(m); if (a && a[0]) m = mul(m, a[0]); }
+      else if (f === O.constructPath) {
+        const A = a[1]; let k = 0, cur = null, s0 = null;
+        for (const o of a[0]) {
+          if (o === O.moveTo) { cur = s0 = T(A[k], A[k + 1]); k += 2; }
+          else if (o === O.lineTo) { const q = T(A[k], A[k + 1]); seg(cur, q); cur = q; k += 2; }
+          else if (o === O.curveTo) { cur = T(A[k + 4], A[k + 5]); k += 6; }
+          else if (o === O.curveTo2 || o === O.curveTo3) { cur = T(A[k + 2], A[k + 3]); k += 4; }
+          else if (o === O.rectangle) { const [x, y, w, h] = A.slice(k, k + 4), P = [T(x, y), T(x + w, y), T(x + w, y + h), T(x, y + h)]; P.forEach((q, j) => seg(q, P[(j + 1) % 4])); k += 4; }
+          else if (o === O.closePath) { seg(cur, s0); cur = s0; }
+        }
+      }
+    }
+    const out = [], e = 1.5;
+    for (const r of runs.filter(q => OOS_RE.test(q.t))) {
+      // lados que pasan junto a la leyenda, del más cercano al más lejano; para cada par izquierda-derecha, el primer techo y el primer piso que cierran
+      const uq = (l, k) => [...new Map(l.map(q => [q.map(x => Math.round(x * 2)).join(), q])).values()].sort((a, b) => Math.abs(a[2] - k) - Math.abs(b[2] - k));
+      const v = uq(V.filter(q => q[0] < r.y && q[1] > r.y), r.x), h = uq(H.filter(q => q[0] < r.x && q[1] > r.x), r.y), L = v.filter(q => q[2] < r.x), D = v.filter(q => q[2] > r.x), U = h.filter(q => q[2] < r.y), W = h.filter(q => q[2] > r.y); let b = null;
+      for (const l of L) for (const d of D) {
+        if (b && (d[2] - l[2]) * 20 >= b.area) break; // más ancho que el mejor: no puede ser menor (alto mínimo 20 pt)
+        const fit = q => q[0] <= l[2] + e && q[1] >= d[2] - e, t = U.find(q => fit(q) && Math.max(l[0], d[0]) <= q[2] + e), u = t && W.find(q => fit(q) && Math.min(l[1], d[1]) >= q[2] - e);
+        if (!u || u[2] - t[2] < 20) continue;
+        const area = (d[2] - l[2]) * (u[2] - t[2]); if (!b || area < b.area) b = { x0: l[2], x1: d[2], y0: t[2], y1: u[2], area };
+      }
+      if (b && !out.some(q => Math.abs(q.x0 - b.x0) + Math.abs(q.x1 - b.x1) + Math.abs(q.y0 - b.y0) + Math.abs(q.y1 - b.y1) < 4)) out.push(b);
+    }
+    // picos «^» de los obstáculos: dos trazos simétricos que comparten la punta. En todas las cartas miden 3,4 × 4,5 pt (los de otros símbolos, 1,9 × 2,6 o 5,9 × 5,1)
+    const peaks = [];
+    for (const [t, b] of up) for (const [u, c] of down) if (Math.hypot(t[0] - u[0], t[1] - u[1]) < 0.4 && Math.abs(b[1] - c[1]) < 0.6 && Math.abs((t[0] - b[0]) - (c[0] - u[0])) < 0.6 && !peaks.some(q => Math.hypot(q.x - t[0], q.y - t[1]) < 0.8)) peaks.push({ x: t[0], y: t[1] });
+    return { insets: out, peaks };
+  }
+  /* Cotas de la carta. Regla de la carta: el obstáculo lleva un pico «^» al lado; el punto de terreno (DTM), un punto; la altitud de vuelo, nada.
+     Con los picos leídos del dibujo, cada cota sale con `peak` (su pico) y las altitudes redondas quedan afuera. También se recupera la cota que el
+     PDF entrega pegada a otro rótulo («463'SAR 01»). Sin picos legibles se devuelven los textos, como antes. */
+  function elevMarks(pg) {
+    const L = elevLabels(pg.runs).map(r => ({ ...r, src: pg.runs.includes(r) ? r : pg.runs.find(q => q.x0 != null && q.y0 === r.y0 && q.x0 <= r.x0 + 0.1 && q.x0 + q.len >= r.x0 + r.len - 0.1) || r })); if (!pg.peaks || !pg.peaks.length) return L;
+    const EL = /^\d{2,5}'$/, d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    for (const r of pg.runs) {
+      if (Math.abs(r.ang) >= 3 || r.x0 == null || EL.test(r.t) || /\d\s*º|\(/.test(r.s) || L.some(l => l.src === r)) continue;
+      const its = (pg.items || []).filter(i => EL.test(i.s.trim()) && Math.abs(i.ang) < 3 && Math.abs(i.y - r.y0) < 4 && i.x >= r.x0 - 1 && i.x + i.len <= r.x0 + r.len + 1).map(i => ({ s: i.s.trim(), x0: i.x, len: i.len, h: i.h }));
+      const m = its.length ? null : /(^|[^\dA-Z.,])\s*(\d{2,4}')/.exec(r.s), w = r.len / r.s.length;
+      for (const t of its.length ? its : m ? [{ s: m[2], x0: r.x0 + w * (m.index + m[0].length - m[2].length), len: w * m[2].length, h: r.h }] : []) {
+        const c = { ...r, s: t.s, t: t.s, x0: t.x0, len: t.len, h: t.h, x: t.x0 + t.len / 2, src: r, glued: true };
+        if (pg.peaks.some(k => d(k, c) <= 14)) L.push(c);
+      }
+    }
+    // cada pico es de una sola cota: se reparten de la más cercana a la más lejana (la cota más alta va en un cuadro, más lejos de su pico)
+    const pr = L.flatMap(l => pg.peaks.map(k => ({ l, k, d: d(l, k) }))).filter(x => x.d <= (x.l.h > 5.4 ? 28 : 16)).sort((a, b) => a.d - b.d), used = new Set();
+    for (const x of pr) if (!x.l.peak && !used.has(x.k)) { x.l.peak = x.k; used.add(x.k); }
+    const hs = L.filter(l => l.peak && d(l, l.peak) <= 14).map(l => l.h).sort((a, b) => a - b), h0 = hs[hs.length >> 1] || 5.1;
+    // altitud de vuelo: redonda de 100 ft y en letra más grande que las cotas
+    for (const l of L) l.alt = +l.t.slice(0, -1) % 100 === 0 && l.h > h0 * 1.06;
+    return L;
+  }
+  // Marco del mapa a escala (los rótulos de la grilla van por dentro, a unos 11 pt) y recuadros que lo tapan, con los fijos que muestra cada uno
+  function mapFrame(pg, G, fixes) {
+    const gl = G && G.src === 'grilla' ? pg.runs.filter(r => Math.abs(r.ang) < 3 && r.h < 4.5 && /^(\d{2,3}º)?\d{2}'$/.test(r.t)) : [];
+    const frame = gl.length >= 4 ? { x0: Math.min(...gl.map(r => r.x)) - 11, x1: Math.max(...gl.map(r => r.x)) + 11, y0: Math.min(...gl.map(r => r.y)) - 11, y1: Math.max(...gl.map(r => r.y)) + 11 } : null;
+    let insets = (pg.insets || []).map(b => ({ ...b, real: true }));
+    // sin el dibujo: la extensión sale de la leyenda y de los fijos que contiene
+    if (!insets.length && frame) insets = pg.runs.filter(r => /FUERADEESCALA/.test(r.t)).map(o => {
+      const P = fixes.filter(f => f.coord).flatMap(f => { const q = G(f.coord); return pg.runs.filter(r => r.t === f.ident && Math.hypot(r.x - q.x, r.y - q.y) > 40 && Math.hypot(r.x - o.x, r.y - o.y) < 110); });
+      const X = P.map(r => r.x).concat(o.x), Y = P.map(r => r.y).concat(o.y);
+      return { x0: Math.min(...X) - 12, x1: Math.max(...X) + 12, y0: Math.min(...Y) - 12, y1: Math.max(...Y) + 12 };
+    });
+    for (const b of insets) b.ids = [...new Set(pg.runs.filter(r => inRect(b, r) && fixes.some(f => f.ident === r.t)).map(r => r.t))];
+    // tapado: adentro del recuadro. Con la carta ubicada por los fijos (error de 10 a 25 pt) hace falta que esté bien adentro
+    const m = G && G.src === 'fijos' ? 15 : 3;
+    return { gl, frame, insets, under: p => insets.find(b => inRect(b, p, m)) || null };
+  }
+  const insetName = b => 'el recuadro «fuera de escala»' + (b.ids.length ? ' de ' + b.ids.join(', ') : '');
+
   async function readDocument(pdfDoc, chartType) {
     const pages = [];
     for (let n = 1; n <= pdfDoc.numPages; n++) {
@@ -190,6 +280,9 @@
       // En los reportes de diseño el color importa: lo que va a la carta está en azul o celeste.
       if (pg.kind === 'report' && typeof page.getOperatorList === 'function') {
         try { applyTextColors(await page.getOperatorList(), pg.items); pg.colors = true; } catch (e) { pg.colors = false; }
+      }
+      if (pg.kind === 'chart' && typeof page.getOperatorList === 'function') {
+        try { Object.assign(pg, readDrawing(await page.getOperatorList(), page.getViewport({ scale: 1, rotation: (((page.rotate || 0) + (pg.turn || 0)) % 360 + 360) % 360 }).transform, pg.runs)); } catch (e) { /* sin el dibujo, el recuadro se estima con sus textos y las cotas se reconocen solo por el texto */ }
       }
       pages.push(pg);
     }
@@ -1497,7 +1590,7 @@
     return /P[áa]gina\s+\d+\s+de\s+\d+/i.test(all) && pg.items.some(i => /^\d{1,2}[a-z]?\.\s+[A-Z][A-Za-z]/.test(i.s.trim()));
   }
   // Códigos de operador de pdf.js 3.11 (iguales en el navegador y en Node)
-  const OPS_DEF = { save: 10, restore: 11, setFillRGBColor: 59, showText: 44, showSpacedText: 45, nextLineShowText: 46, nextLineSetSpacingShowText: 47 };
+  const OPS_DEF = { save: 10, restore: 11, transform: 12, moveTo: 13, lineTo: 14, curveTo: 15, curveTo2: 16, curveTo3: 17, closePath: 18, rectangle: 19, paintFormXObjectBegin: 74, paintFormXObjectEnd: 75, constructPath: 91, setFillRGBColor: 59, showText: 44, showSpacedText: 45, nextLineShowText: 46, nextLineSetSpacingShowText: 47 };
   const rgbArg = a => {
     if (!a) return [0, 0, 0];
     const v = a.length === 1 || typeof a === 'string' ? a[0] || a : a;
@@ -2410,17 +2503,9 @@
     }
     if (missingLegs.length) add({ ref: 'Tramos', field: 'Altitud máxima por tramo', expected: missingLegs.join(' · '), found: 'sin altitud junto al tramo', status: 'REVISAR', note: 'Máximo de "Minimum Altitude" de los obstáculos de cada tramo (Controlling Obstacles). No se encontró un rótulo de altitud sobre esos tramos en la carta. Si la carta no tiene que mostrarla, cargá la ARINC 424 junto con la carta y este aviso desaparece.' });
     // Cotas de obstáculos: las elevaciones de los obstáculos de control (no DTM) van en la carta, redondeadas (0,5 o más hacia arriba)
-    const seen = new Set(), outMap = [];
-    // borde del mapa: los rótulos de la grilla van por dentro, a unos 11 pt del marco
-    const gl = G && G.src === 'grilla' ? pg.runs.filter(r => Math.abs(r.ang) < 3 && r.h < 4.5 && /^(\d{2,3}º)?\d{2}'$/.test(r.t)) : [];
-    const frame = gl.length >= 4 ? { x0: Math.min(...gl.map(r => r.x)) - 11, x1: Math.max(...gl.map(r => r.x)) + 11, y0: Math.min(...gl.map(r => r.y)) - 11, y1: Math.max(...gl.map(r => r.y)) + 11 } : null;
-    // recuadros «fuera de escala»: tapan el mapa; su extensión sale de su rótulo y de los fijos que contiene
-    const insets = frame ? pg.runs.filter(r => /FUERADEESCALA/.test(r.t)).map(o => {
-      const P = R.fixes.filter(f => f.coord).flatMap(f => { const q = G(f.coord); return pg.runs.filter(r => r.t === f.ident && Math.hypot(r.x - q.x, r.y - q.y) > 40 && Math.hypot(r.x - o.x, r.y - o.y) < 110); });
-      const X = P.map(r => r.x).concat(o.x), Y = P.map(r => r.y).concat(o.y);
-      return { x0: Math.min(...X) - 12, x1: Math.max(...X) + 12, y0: Math.min(...Y) - 12, y1: Math.max(...Y) + 12 };
-    }) : [];
-    const inBox = (b, p) => p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1;
+    const seen = new Set(), outMap = [], covered = [];
+    const { gl, frame, under } = mapFrame(pg, G, R.fixes), inBox = inRect;
+    const marks = elevMarks({ ...pg, runs }), byPeak = marks.some(r => r.peak); // con picos, una cota «equivocada» tiene que ser de obstáculo: ni altitud ni punto de terreno
     for (const ob of R.obstacles) {
       if (ob.dtm || ob.elev == null || !ob.coord) continue;
       // el mismo obstáculo en varios tramos (final y frustrada): una sola vez
@@ -2431,9 +2516,12 @@
       const top = R.highest && R.highest.elev != null && Math.abs(ob.elev - R.highest.elev) < 0.015;
       const exp = top ? (R.highest.label != null ? R.highest.label : Math.ceil(ob.elev)) : roundUp5(ob.elev), p = T(ob.coord), rule = top ? 'obstáculo más alto de la carta: siempre hacia arriba' : 'redondeo: 0,5 o más hacia arriba' + (R.highest && R.highest.label != null ? ` (no es el más alto de la carta, que es ${R.highest.label}')` : '');
       if (G && !inPage(p)) { if (frame) outMap.push({ exp, ob }); continue; }
-      const labs = elevLabels(runs).filter(r => !gl.some(q => Math.hypot(q.x - r.x, q.y - r.y) < 0.1)); // «00'» de la grilla no es una cota
+      const labs = marks.filter(r => (!r.alt || (top && r.peak)) && !gl.some(q => Math.hypot(q.x - r.x, q.y - r.y) < 0.1)); // «00'» de la grilla no es una cota
       // las cotas cercanas que son de otro obstáculo del reporte (561' junto al 278') no son una cota «equivocada» de este
-      const at = p ? near(labs, p, 35, r => +r.t.replace("'", '') === exp || !obstLabels.has(+r.t.replace("'", ''))) : [];
+      const at = p ? near(labs, p, 35, r => +r.t.replace("'", '') === exp || (!obstLabels.has(+r.t.replace("'", '')) && (!byPeak || r.peak))) : [];
+      // un pico justo en su lugar, sin una cota leída: el símbolo está y el número no se pudo leer
+      const bare = p && byPeak && pg.peaks.find(k => Math.hypot(k.x - p.x, k.y - p.y) <= 6 && !marks.some(r => r.peak === k));
+      const cov = p && under(p);
       const hit = (p ? at : labs).find(r => +r.t.replace("'", '') === exp);
       // si no hace falta que lleve cota, solo se confirma cuando está
       if (!need && !hit) continue;
@@ -2445,18 +2533,21 @@
         add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: r.s + ` (a ${(Math.hypot(r.x - p.x, r.y - p.y) / (G.ptPerNM || 1)).toFixed(1)} NM de la posición del reporte)`, status: 'REVISAR', note: note + ' · el valor coincide; verificar la ubicación de la cota', pos: on(r) });
       }
       // DIFERENCIA solo si la cota cercana parece la misma con otro valor (redondeo, dígito); si es muy distinta es otra cota
-      else if (at.length && Math.abs(+at[0].t.replace("'", '') - exp) <= Math.max(20, exp * 0.1)) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: at[0].s, status: 'DIFERENCIA', note: note + ' · ' + rule, pos: on(at[0]) });
+      else if (at.length && Math.abs(+at[0].t.replace("'", '') - exp) <= (cov ? 2 : Math.max(20, exp * 0.1))) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: at[0].s, status: 'DIFERENCIA', note: note + ' · ' + rule, pos: on(at[0]) });
       else if (p && frame && !inBox(frame, p)) outMap.push({ exp, ob });
+      // su lugar en el mapa está tapado por un recuadro: el fijo se dibuja corrido y el obstáculo no se llega a ver
+      else if (cov) covered.push({ exp, ob, b: cov });
       else if (at.length) add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: '—', status: 'REVISAR', note: note + ` · no hay cota ${exp}' en esa posición; cerca hay ${at.map(r => r.s).join(', ')}, que no corresponde${at.length > 1 ? 'n' : ''} a este obstáculo`, pos: on(at[0]) });
       else {
         // sin georreferencia: una cota a 1 ft que no es de otro obstáculo del reporte puede ser esta con otro redondeo (802,17 → 803')
         const close = !p && labs.find(r => Math.abs(+r.t.replace("'", '') - exp) === 1 && !obstLabels.has(+r.t.replace("'", '')));
-        add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: close ? close.s + ' (¿este obstáculo?)' : '—', status: 'REVISAR', note: note + (p ? (insets.some(b => inBox(b, p)) ? ' · su posición cae dentro de un recuadro «fuera de escala», que tapa el mapa: ver si igual tiene que figurar' : ' · no hay cota en esa posición') : close ? ` · la carta tiene ${close.s}: si es este obstáculo, está redondeado distinto (0,5 o más hacia arriba da ${exp}'); sin georreferencia no se puede confirmar la posición` : ''), pos: p ? { x: p.x, y: p.y } : close ? on(close) : null });
+        add({ ref: 'Obstáculo ' + exp + "'", field: 'Cota en la carta', expected: exp + "'", found: close ? close.s + ' (¿este obstáculo?)' : '—', status: 'REVISAR', note: note + (p ? (bare ? ' · en esa posición hay un pico de obstáculo, pero no se pudo leer su cota: mirarla en la carta' : ' · no hay cota en esa posición') : close ? ` · la carta tiene ${close.s}: si es este obstáculo, está redondeado distinto (0,5 o más hacia arriba da ${exp}'); sin georreferencia no se puede confirmar la posición` : ''), pos: p ? { x: p.x, y: p.y } : close ? on(close) : null });
       }
     }
     if (outMap.length) add({ ref: 'Obstáculos fuera del mapa', field: 'Cota en la carta', expected: 'no se dibujan', found: outMap.map(o => o.exp + "'").join(', '), status: 'OK', note: 'Su posición cae fuera del marco del mapa a escala: ' + outMap.map(o => `${o.exp}' ${o.ob.obst || ''} (${o.ob.seg})`.replace(/\s+/g, ' ')).join(' · ') });
+    if (covered.length) add({ ref: 'Obstáculos bajo un recuadro', field: 'Cota en la carta', expected: 'no se aprecian en la carta', found: covered.map(o => o.exp + "'").join(', '), status: 'OK', note: 'Hay un fijo fuera de escala y su recuadro tapa el lugar del obstáculo: ' + covered.map(o => `${o.exp}' ${o.ob.obst || ''} (${o.ob.seg}), bajo ${insetName(o.b)}`.replace(/\s+/g, ' ')).join(' · ') });
     if (R.highest && R.highest.label != null) {
-      const r = elevLabels(runs).find(x => x.t === R.highest.label + "'");
+      const r = marks.find(x => x.t === R.highest.label + "'");
       add({ ref: 'Obstáculo más alto', field: 'Cota máxima', expected: R.highest.label + "'", found: r ? r.s : '—', status: r ? 'OK' : 'NO ENCONTRADO', note: R.highest.elev != null ? 'Reporte: ' + ftTxt(R.highest.elev) : '', pos: on(r) });
     }
     // Textos: notas, texto de la SID/STAR, frustrada, cambios
@@ -2913,7 +3004,22 @@
     // el terreno (DTM) no está en la base del XML: se toma del reporte y de los determinantes del KMZ
     const dtm = R.obstacles.filter(o => o.dtm && o.coord && o.elev != null).map(o => ({ name: 'terreno (DTM) del reporte', lat: o.coord.lat, lon: o.coord.lon, ft: o.elev, acc: 0 })).concat(O.ctrl.filter(c => c.terrain).map(c => ({ ...c, name: 'terreno (DTM) del KMZ', acc: 0 })));
     const D = O.db.concat(dtm).map(o => ({ o, q: G(o) })).filter(d => d.q.x > box.x0 - 40 && d.q.x < box.x1 + 40 && d.q.y > box.y0 - 40 && d.q.y < box.y1 + 40);
-    for (const r of elevLabels(pg.runs)) {
+    const { frame, insets, under } = mapFrame(pg, G, R.fixes);
+    // determinantes del KMZ que la carta no puede mostrar: fuera del mapa a escala o tapados por el recuadro de un fijo fuera de escala
+    {
+      const K = O.ctrl.filter(c => !c.msa && !c.terrain && !(mOutside(c, c.area) > FUERA_M)), lg = c => c.leg.replace(/^(CF|Holding)\s+/i, '').toUpperCase().split(/\s*-\s*/), own = K.filter(c => lg(c).every(x => R.fixes.some(f => f.ident === x)) && !(isBaro(c.proc) && K.some(k => !isBaro(k.proc))));
+      const no = new Map();
+      for (const c of own) {
+        const p = G(c), b = under(p), of = frame && !inRect(frame, p); if (!b && !of) continue;
+        const k = c.lat + '|' + c.lon, bo = nearBox(O.db, c, 0.001).map(o => ({ o, d: mBetween(o, c) + Math.abs(o.ft - c.ft) })).filter(x => x.d <= TOL_OB_M).sort((x, y) => x.d - y.d)[0];
+        if (!no.has(k)) no.set(k, { nm: bo ? bo.o.name : 'obstáculo', ft: c.ft + (bo && bo.o.acc || 0), why: b && !of ? 'bajo ' + insetName(b) : 'fuera del marco del mapa', legs: new Set() });
+        no.get(k).legs.add(c.leg);
+      }
+      if (no.size) add({ ref: 'Determinantes que la carta no muestra', field: 'Determinante del KMZ en la carta', expected: 'no se aprecian en la carta', found: [...no.values()].map(d => `${d.nm} · ${f2(d.ft)} ft`).join(' / ') + (O.exact ? '' : ' (sin la precisión)'), status: 'OK', note: [...no.values()].map(d => `${d.nm} (${[...d.legs].join(', ')}): ${d.why}`).join(' · ') + '. Se controlan contra el reporte y la base, no contra la carta' });
+    }
+    const marks = elevMarks(pg), byPeak = marks.some(r => r.peak);
+    for (const r of marks) {
+      if (r.alt && !(R.highest && R.highest.label === +r.t.slice(0, -1))) continue;
       if (!/^\d{2,4}'$/.test(r.t) || Math.abs(r.ang) >= 3 || !(r.h >= 4.6 && r.h <= 6.3)) continue;
       if (r.x < box.x0 || r.x > box.x1 || r.y < box.y0 || r.y > box.y1) continue;
       const v = +r.t.slice(0, -1);
@@ -2923,8 +3029,22 @@
       const near = D.map(d => ({ ...d, k: Math.hypot(d.q.x - r.x, d.q.y - r.y) })).filter(d => d.k <= 35).sort((a, b) => a.k - b.k);
       const eq = near.filter(d => obElevs(d.o).some(e => (top ? rnd(e) : [roundUp5(e)]).includes(v))), pos = { x: r.x, y: r.y }, nmOf = d => (d.k / G.ptPerNM).toFixed(1).replace('.', ',');
       const c = { ref: `Obstáculo ${v}'`, field: 'Cota contra la base', found: r.s, pos };
+      // cota dibujada adentro de un recuadro: ahí la posición no está a escala; se compara el valor con los determinantes de los tramos de sus fijos
+      const ins = insets.find(b => b.real && inRect(b, r));
+      if (ins) {
+        const L = R.obstacles.filter(o => o.legRef && o.elev != null && [o.legRef.from, o.legRef.to].some(x => ins.ids.includes(x))).map(o => ({ n: `${o.obst || ''} (${o.legRef.from}-${o.legRef.to}) en el reporte`, e: [o.elev] }))
+          .concat(O.ctrl.filter(k => !k.msa && k.leg.toUpperCase().split(/[\s-]+/).some(x => ins.ids.includes(x))).map(k => ({ n: `${k.leg} en el KMZ`, e: obElevs({ ...k, acc: k.terrain ? 0 : null }) })));
+        const h = L.find(o => o.e.some(x => (top ? rnd(x) : [roundUp5(x)]).includes(v)));
+        add({ ...c, expected: h ? v + "'" : L.length ? 'un determinante de los tramos de ' + ins.ids.join(', ') : 'sin posición a escala', status: h ? 'OK' : 'REVISAR', note: `Dentro de ${insetName(ins)} la posición no está a escala: se compara el valor, no el lugar` + (h ? ` · ${h.n}`.replace(/\s+/g, ' ') : ` · ningún determinante de esos tramos mide ${v}'`) });
+        continue;
+      }
       if (eq.length && eq[0].k <= lim) add({ ...c, expected: v + "'", status: 'OK', note: `${eq[0].o.name} · ${obTxt(eq[0].o)}` + (O.exact ? '' : ' · redondeo aproximado: el KMZ no trae la precisión') + ap });
       else if (eq.length) add({ ...c, expected: `${v}' (${eq[0].o.name})`, status: 'REVISAR', note: `Ese obstáculo está a ${nmOf(eq[0])} NM del rótulo: verificar que la cota esté junto a su símbolo` + ap });
+      // sin pico no es un obstáculo: es un punto de terreno, que no está en la base; se busca entre los DTM del reporte
+      else if (byPeak && !r.peak) {
+        const t = R.obstacles.find(o => o.dtm && o.elev != null && roundUp5(o.elev) === v);
+        add({ ...c, expected: t ? v + "'" : 'un punto de terreno (DTM) del reporte', status: t ? 'OK' : 'REVISAR', note: 'La cota no lleva pico: es un punto de terreno, que no está en la base de obstáculos' + (t ? ` · DTM del reporte: ${ftTxt(t.elev)}` : ` · ningún DTM del reporte mide ${v}'`) + ap });
+      }
       else {
         // casi el mismo valor (redondeo o tipeo): error. Otro valor puede ser un punto de terreno, que no está en la base: a revisar
         const val = d => obElevs(d.o).map(roundUp5).sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0], in14 = near.filter(d => d.k <= 14);
@@ -3179,7 +3299,7 @@
     return { items: out, loose };
   }
 
-  const API = { checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { elevMarks, checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
