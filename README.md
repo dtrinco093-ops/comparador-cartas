@@ -52,6 +52,7 @@ Al abrir la página el tipo es **STAR** (orden: STAR · IAC · SID · WAC) y el 
 | reporte + tabla | reporte vs tabla ARINC 424 (ver «Reporte de diseño vs tabla ARINC 424») |
 | carta + tabla | carta vs tabla |
 | reporte + carta + tabla | las tres comparaciones en un solo resultado (ver «Carta, reporte y tabla juntos») |
+| carta con comentarios del revisor | lista de lo que pidió corregir; con la versión siguiente, qué se corrigió (ver «Comentarios del revisor») |
 
 El emparejamiento lo dice en cada par: «Reporte + carta», «Reporte + tabla», «Carta + tabla» o «Reporte + carta + tabla». Este modo reemplaza a los viejos «Reporte vs tabla» y «Carta vs tabla».
 
@@ -375,6 +376,25 @@ En **Reporte - carta - tabla** hay un casillero opcional para los obstáculos de
 **Ubicación en el mapa.** La carta se ubica con todos los rótulos de la grilla a la vez (escala, giro y traslación por mínimos cuadrados). En las 11 cartas de prueba el peor residuo es de 1 pt. Los obstáculos del reporte que caen fuera del marco del mapa se juntan en un solo renglón que no pide corrección; los que quedan debajo de un recuadro «fuera de escala» también (ver «Fijos fuera de escala»).
 
 El diseño y las alternativas están en [docs/obstaculos-xml-kmz.md](docs/obstaculos-xml-kmz.md).
+
+## Comentarios del revisor
+
+El revisor marca la carta en el lector de PDF (resaltado, tachado, recuadro o nota) y escribe qué corregir. La herramienta lee esas marcas; el nombre de quien comenta no se guarda.
+
+- **Carta comentada sola en B:** lista los pedidos.
+- **Con la versión corregida:** al cargarla en B, la comentada pasa sola al casillero «Carta con comentarios del revisor» (mismo procedimiento), o se carga ahí a mano. Cada pedido sale corregido, sin corregir o para mirar a ojo, con los dos recortes en el detalle. En **Carta vs carta** los comentarios de A se controlan en B.
+
+| Comentario | Se da por corregido si |
+|---|---|
+| «borrar», «eliminar», «no va», o tachado sin texto | lo marcado ya no está en ese lugar, ni como texto ni dibujado |
+| «va 431'», «debe decir…», «cambiar… por…», o un número solo sobre otro | en ese lugar aparece el dato nuevo y no el anterior |
+| «falta…», «agregar…» y el dato | aparece a menos de 60 pt de la marca y antes no estaba |
+| cualquier otro texto, una marca con respuestas o una nota sin texto marcado | nunca: queda en *Revisar*, y dice si lo marcado cambió |
+
+- **Cota borrada a medias:** avisa si se borró la cota y quedó el pico. También si desapareció el texto pero se sigue viendo: en las cartas exportadas de MicroStation el texto del PDF es una capa invisible y lo que se ve son trazos aparte, así que se compara además el dibujo (sigue si queda el 85 % de los trazos o más; medido: 100 % en una cota sin borrar, 33 % como mucho en las borradas).
+- **Sin repetir:** si el comentario es sobre una cota que la comparación con el reporte ya marcó, va en esa misma fila.
+- **Hoja corrida:** la posición se pasa de una versión a la otra con los rótulos vecinos. Si la hoja no se parece a la comentada, no se da nada por corregido.
+- **No lee** comentarios escritos a mano sobre una impresión escaneada, ni los que se «aplanaron» al imprimir a PDF. No se probó con una versión corregida real, solo con copias modificadas de la SID RNP RWY 35 de SADP.
 
 ## Márgenes
 

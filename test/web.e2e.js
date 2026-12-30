@@ -425,6 +425,38 @@ const shots = process.argv[2];
     await p.click('#modes button[data-m=cc]'); if (await p.isVisible('#slotO')) throw new Error('el casillero de obstáculos solo va en «Reporte - carta - tabla»');
     console.log('obstáculos XML / KMZ: ok');
   } else console.log('(sin muestras de la RWY 35: se saltan los obstáculos)');
+  // Comentarios del revisor: la carta comentada, y después la corregida (PDF armados acá)
+  {
+    const N = require('./note-pdf.js'), f = (name, buffer) => ({ name, mimeType: 'application/pdf', buffer }), v1 = f('carta-v1.pdf', N.V1), v2 = f('carta-v2.pdf', N.V2);
+    const idle = () => p.waitForFunction(() => !document.querySelector('#busy').classList.contains('on'), null, { timeout: 60000 });
+    const go = async () => { await p.click('#go'); await p.waitForFunction(() => document.querySelector('#res').classList.contains('show') && !document.querySelector('#busy').classList.contains('on'), null, { timeout: 60000 }); return (await p.textContent('#list .kinds')).replace(/\s+/g, ' '); };
+    const need = (t, re, q) => { if (!re.test(t)) throw new Error(q + ': ' + t); };
+    await p.reload(); await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 }); await p.click('#types button[data-t=sid]');
+    await p.setInputFiles('#fileB', v1); await p.waitForFunction(() => /carta-v1/.test(document.querySelector('#nameB').textContent), null, { timeout: 30000 }); await idle();
+    need(await p.textContent('#nameB'), /7 comentarios del revisor/, 'el casillero no dice cuántos comentarios tiene');
+    need(await p.textContent('#pairs'), /Carta \+ comentarios/, 'la carta comentada sola no se puede revisar');
+    need(await go(), /5 para corregir.*2 para mirar a ojo/, 'lista de lo pedido');
+    // la versión corregida va a B y la comentada pasa sola a su casillero
+    await p.setInputFiles('#fileB', v2); await p.waitForFunction(() => /carta-v2/.test(document.querySelector('#nameB').textContent), null, { timeout: 30000 }); await idle();
+    need(await p.textContent('#nameN'), /carta-v1\.pdf · 7 comentarios/, 'la carta comentada no pasó a su casillero');
+    need(await go(), /3 corregidos.*2 sin corregir.*2 para mirar a ojo/, 'control de los comentarios');
+    await p.locator('#list tr.f', { hasText: "299'" }).first().click(); await p.waitForFunction(() => document.querySelectorAll('#view .det .dt canvas').length === 2, null, { timeout: 30000 });
+    need(await p.textContent('#view .det'), /carta comentada/i, 'el detalle no muestra la marca del revisor');
+    if (shots) await p.screenshot({ path: path.join(shots, 'web-comentarios.png') });
+    if (/Persona Revisora/.test(await p.textContent('body'))) throw new Error('aparece el nombre del revisor');
+    const d = p.waitForEvent('download', { timeout: 60000 }); await p.click('#dlPdf'); await d;
+    // soltadas juntas, o en su casillero a mano: mismo resultado
+    await p.click('#delN'); await p.click('#delB'); await p.setInputFiles('#fileB', [v2, v1]); await p.waitForFunction(() => /carta-v1/.test(document.querySelector('#nameN').textContent) && /carta-v2/.test(document.querySelector('#nameB').textContent), null, { timeout: 30000 }); await idle();
+    await p.click('#delN'); await p.setInputFiles('#fileN', v1); await p.waitForFunction(() => /carta-v1/.test(document.querySelector('#nameN').textContent), null, { timeout: 30000 }); await idle();
+    need(await go(), /3 corregidos/, 'cargada a mano');
+    // carta vs carta: los comentarios de A se controlan en B
+    await p.reload(); await p.waitForFunction(() => !!window.pdfjsLib, null, { timeout: 30000 }); await p.click('#types button[data-t=sid]'); await p.click('#modes button[data-m=cc]');
+    if (await p.isVisible('#slotN')) throw new Error('el casillero de la carta comentada solo va en «Reporte - carta - tabla»');
+    await p.setInputFiles('#fileA', v1); await p.waitForFunction(() => /carta-v1/.test(document.querySelector('#nameA').textContent), null, { timeout: 30000 }); await idle();
+    await p.setInputFiles('#fileB', v2); await p.waitForFunction(() => /carta-v2/.test(document.querySelector('#nameB').textContent), null, { timeout: 30000 }); await idle();
+    need(await go(), /3 corregidos.*2 sin corregir/, 'carta vs carta');
+    console.log('comentarios del revisor: ok');
+  }
   console.log('errores de consola:', errs.length ? errs : 'ninguno');
   await b.close();
   if (errs.length) process.exit(1);

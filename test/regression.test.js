@@ -1292,3 +1292,51 @@ test('cotas de más: las que no están en el reporte se avisan (las que el revis
   assert.strictEqual(X().filter(f => f.whoTxt === 'reporte').length, 1);
   assert.ok(!B.some(f => f.field === 'Cota contra la base' && f.status !== 'OK'), 'la misma cota no se repite en dos filas');
 });
+
+test('comentarios del revisor: se leen del PDF y se controla si la versión siguiente los corrigió', async () => {
+  const { V1, V2, notePdf, BASE } = require('./note-pdf.js'), rd = async b => (await E.readDocument(await pdfjs.getDocument({ data: new Uint8Array(b), isEvalSupported: false, verbosity: 0 }).promise, 'sid')).pages[0];
+  const a = await rd(V1), b = await rd(V2);
+  assert.strictEqual(a.notes.length, 7, 'la respuesta no es un comentario aparte'); assert.ok(!/Persona Revisora/.test(JSON.stringify(a.notes)), 'el autor no se guarda');
+  const st = L => Object.fromEntries(L.map(f => [f.ref, `${f.status} ${f.found}`]));
+  assert.deepStrictEqual(st(E.compareNotes([a], [b])), {
+    ALFAS: 'REVISAR lo marcado sigue igual', // «borrar» con una respuesta que dice que no: lo decide una persona
+    "299'": "DIFERENCIA sigue: 299'", "433'": 'OK ya no está', "413'": "OK 431'", "571'": 'OK ya no está', 'Marca sin texto debajo': 'DIFERENCIA no aparece', "322'": 'REVISAR lo marcado sigue igual' });
+  // la hoja nueva está corrida: el círculo va donde está la cota ahora
+  const p = E.compareNotes([a], [b]).find(f => f.ref === "299'").pos, r = b.runs.find(q => q.t === "299'"); assert.ok(Math.hypot(p.x - r.x, p.y - r.y) < 3);
+  // la propia carta comentada: lista de lo que hay que corregir
+  const own = E.compareNotes([a], [a]); assert.strictEqual(own.filter(f => f.status === 'DIFERENCIA').length, 5); assert.ok(own.every(f => f.status !== 'OK'));
+  // otra hoja: no se da nada por corregido
+  const z = await rd(notePdf(BASE.map(([s, x, y, h], i) => [s, 595 - x, 60 + (y * 7 + i * 131) % 700, h])));
+  assert.ok(E.compareNotes([a], [z]).every(f => f.status === 'REVISAR' && f.found === 'sin controlar'));
+});
+
+test('comentarios del revisor: qué se puede controlar solo y qué queda para revisar', () => {
+  const ask = (text, o = {}) => { const a = E.readAsk({ type: 'Highlight', under: [{ s: "413'", t: "413'" }], replies: [], text, ...o }); return a.op + (a.v ? ' ' + a.v : ''); };
+  for (const t of ['borrar', 'Borrar cota 413', 'ELIMINARLA', 'no va', 'sacar esta cota']) assert.strictEqual(ask(t), 'del', t);
+  for (const t of ["va 431'", "431'", "debe decir 431'", "dice 413' debe decir 431'", "cambiar 413' por 431'"]) assert.strictEqual(ask(t), "new 431'", t);
+  for (const t of ['No borrar', 'borrar el pico', 'va más arriba', 'mover a la derecha', 'corregir', 'sacar, no está en el reporte', 'es un error', '']) assert.strictEqual(ask(t), 'free', t);
+  assert.strictEqual(ask('', { type: 'StrikeOut' }), 'del'); assert.strictEqual(ask("falta 431'", { type: 'Text', under: [] }), "add 431'"); assert.strictEqual(ask('agregar nota', { under: [] }), 'free');
+  assert.strictEqual(ask('borrar', { replies: ['no, dejarla'] }), 'free');
+});
+
+test('comentarios del revisor: lo borrado como texto que se sigue viendo no está corregido', () => {
+  const img = (w, h, on) => { const d = new Uint8ClampedArray(w * h * 4).fill(255); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y)) d.set([0, 0, 0, 255], (y * w + x) * 4); return { data: d, w, h }; };
+  const g = (x, y) => (x > 4 && x < 9) || (y === 6 && x > 10 && x < 28), a = img(40, 14, g);
+  assert.strictEqual(E.inkKept(a, img(56, 30, (x, y) => g(x - 11, y - 6)), 8), 1, 'corrido unos píxeles');
+  assert.ok(E.inkKept(a, img(56, 30, (x, y) => y === 14), 8) < 0.5, 'solo queda una línea del fondo');
+  assert.strictEqual(E.inkKept(img(40, 14, () => false), img(56, 30, () => false), 8), null);
+  assert.strictEqual(E.inkStill({ status: 'OK', found: 'ya no está' }).status, 'DIFERENCIA');
+});
+
+test('comentarios del revisor en la SID RWY 35: van en la fila de la cota que sobra, y avisa si quedó el pico', { skip: !have3('dp35nn-sid') }, async () => {
+  const { R, pg } = await trio3('dp35nn-sid'), cmp = p => E.arbitrate(E.compareReportChart(R, { pages: [p], tables: [] }));
+  assert.deepStrictEqual(pg.notes.map(n => `${n.text} ${n.under.map(u => u.t).join('|')}`).sort(), ["borrar 249'", "borrar 272'", "borrar 299'", "borrar 322'", "borrar 433'", "borrar 571'", "borrar 739'"]);
+  const base = cmp(pg), F = E.mergeNotes(base, E.compareNotes([pg], [pg]));
+  assert.strictEqual(F.length, base.length, 'sin filas repetidas'); assert.strictEqual(F.filter(f => f.cmt === 'DIFERENCIA' && f.extra && /El revisor pidió «borrar»/.test(f.note)).length, 7);
+  assert.strictEqual(F.find(f => f.extra === 269).status, 'REVISAR', 'sin comentario queda como estaba');
+  // versión nueva: 433' sin cota ni pico, 739' sin cota pero con el pico, el resto igual
+  const M = E.elevMarks(pg), k = M.find(m => m.t === "433'").peak, no = t => !["433'", "739'"].includes(t.trim());
+  const nv = { ...pg, notes: [], runs: pg.runs.filter(r => no(r.t)), items: pg.items.filter(i => no(i.s)), peaks: pg.peaks.filter(p => p !== k) }, G = E.mergeNotes(cmp(nv), E.compareNotes([pg], [nv]));
+  assert.strictEqual(G.find(f => f.ref === "433'").status, 'OK'); assert.strictEqual(G.find(f => f.ref === "739'").found, 'se borró la cota, quedó el pico');
+  assert.strictEqual(G.filter(f => f.cmt === 'DIFERENCIA').length, 6);
+});

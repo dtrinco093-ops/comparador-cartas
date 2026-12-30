@@ -303,9 +303,179 @@
       if (pg.kind === 'chart' && typeof page.getOperatorList === 'function') {
         try { Object.assign(pg, readDrawing(await page.getOperatorList(), page.getViewport({ scale: 1, rotation: (((page.rotate || 0) + (pg.turn || 0)) % 360 + 360) % 360 }).transform, pg.runs)); } catch (e) { /* sin el dibujo, el recuadro se estima con sus textos y las cotas se reconocen solo por el texto */ }
       }
+      if (pg.kind !== 'report' && typeof page.getAnnotations === 'function') {
+        try { pg.notes = readNotes(await page.getAnnotations(), page.getViewport({ scale: 1, rotation: (((page.rotate || 0) + (pg.turn || 0)) % 360 + 360) % 360 }).transform, pg); } catch (e) { /* sin comentarios */ }
+      }
       pages.push(pg);
     }
     return { pages, tables: collectTables(pages), reports: collectReports(pages) };
+  }
+
+  /* ---------- Comentarios del revisor (anotaciones del PDF) ----------
+     El revisor marca la carta en el lector de PDF (resaltado, tachado, recuadro, nota) y escribe qué corregir. Se leen de la
+     carta comentada y se controla en la versión siguiente si cada pedido está hecho. Solo se decide lo que tiene una única
+     lectura («borrar», «va 431'», «falta 431'»); el texto libre se lista para revisar a ojo. El autor no se guarda. */
+  const NOTE_T = new Set(['Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Text', 'FreeText', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Line', 'Ink', 'Stamp', 'Caret']);
+  const NOTE_ON = new Set(['Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Square', 'Circle', 'Polygon']); // señalan el texto que tienen debajo
+  function readNotes(annots, V, pg) {
+    const at = (x, y) => [V[0] * x + V[2] * y + V[4], V[1] * x + V[3] * y + V[5]];
+    const box = P => { const Q = P.map(p => at(p[0], p[1])), X = Q.map(q => q[0]), Y = Q.map(q => q[1]); return { x0: Math.min(...X), y0: Math.min(...Y), x1: Math.max(...X), y1: Math.max(...Y) }; };
+    const say = a => String((a.contentsObj && a.contentsObj.str) || a.contents || '').replace(/°/g, 'º').replace(/\s+/g, ' ').trim();
+    const L = annots.filter(a => NOTE_T.has(a.subtype) && a.rect && !((a.annotationFlags || 0) & 2)), byId = new Map(L.map(a => [a.id, a])), out = new Map();
+    for (const a of L) {
+      if (a.inReplyTo && byId.has(a.inReplyTo)) continue;
+      const [x0, y0, x1, y1] = a.rect, b = box([[x0, y0], [x1, y1]]);
+      // resaltado de varios renglones: un recuadro por renglón
+      const q = Array.isArray(a.quadPoints) && a.quadPoints.length && Array.isArray(a.quadPoints[0]) ? a.quadPoints.map(k => box(k.map(p => [p.x, p.y]))) : [b];
+      out.set(a.id, { type: a.subtype, text: say(a), box: b, under: NOTE_ON.has(a.subtype) ? textUnder(pg, q) : [], replies: [] });
+    }
+    // respuestas: el «reemplazar texto» de Acrobat es un tachado colgado de un signo de inserción; las demás se agregan al comentario
+    for (const a of L) {
+      if (!a.inReplyTo || !byId.has(a.inReplyTo)) continue;
+      let r = a, k = 0; while (r.inReplyTo && byId.has(r.inReplyTo) && k++ < 20) r = byId.get(r.inReplyTo);
+      const n = out.get(r.id); if (!n) continue;
+      if (a.subtype === 'StrikeOut' && n.type === 'Caret') { const Q = a.quadPoints && Array.isArray(a.quadPoints[0]) ? a.quadPoints.map(k => box(k.map(p => [p.x, p.y]))) : [box([[a.rect[0], a.rect[1]], [a.rect[2], a.rect[3]]])]; n.under = textUnder(pg, Q); n.swap = true; n.box = Q[0]; }
+      else if (say(a) && !a.stateModel) n.replies.push(say(a));
+    }
+    return [...out.values()].filter(n => n.text || n.replies.length || n.under.length || !NOTE_ON.has(n.type)).map(n => ({ ...n, x: (n.box.x0 + n.box.x1) / 2, y: (n.box.y0 + n.box.y1) / 2 }));
+  }
+  // texto que tapa la marca: el rótulo entero, o solo las palabras marcadas de un renglón largo
+  function textUnder(pg, Q) {
+    const out = [], add = (r, s, x, y) => { const t = s.replace(/\s+/g, ''); if (t && !out.some(o => o.t === t && Math.hypot(o.x - x, o.y - y) < 2)) out.push({ s: s.trim(), t, x, y, ang: r.ang }); };
+    for (const b of Q) for (const r of pg.runs) {
+      if (Math.abs(r.ang) >= 3 || r.x0 == null) {
+        // texto girado: tiene que estar casi entero bajo la marca (un número de ruta que la cruza no cuenta)
+        const a = r.ang * DEG, w2 = (Math.abs(Math.cos(a)) * r.len + Math.abs(Math.sin(a)) * (r.h || 6)) / 2, h2 = (Math.abs(Math.sin(a)) * r.len + Math.abs(Math.cos(a)) * (r.h || 6)) / 2;
+        const ox = Math.min(b.x1, r.x + w2) - Math.max(b.x0, r.x - w2), oy = Math.min(b.y1, r.y + h2) - Math.max(b.y0, r.y - h2);
+        if (ox >= 1.2 * w2 && oy >= 1.2 * h2) add(r, r.s, r.x, r.y);
+        continue;
+      }
+      const h = r.h || 6, ry1 = r.y0 + h * 0.15, ry0 = r.y0 - h * 0.75, oy = Math.min(b.y1, ry1) - Math.max(b.y0, ry0), ox = Math.min(b.x1, r.x0 + r.len) - Math.max(b.x0, r.x0);
+      if (oy < 0.45 * Math.min(ry1 - ry0, b.y1 - b.y0) || ox <= 0) continue;
+      if (ox >= 0.75 * r.len) { add(r, r.s, r.x, r.y); continue; }
+      const w = r.len / r.s.length, W = [...r.s.matchAll(/\S+/g)].filter(m => { const c = r.x0 + w * (m.index + m[0].length / 2); return c > b.x0 && c < b.x1; });
+      if (W.length) { const a = W[0].index, z = W[W.length - 1].index + W[W.length - 1][0].length; add(r, r.s.slice(a, z), r.x0 + w * (a + z) / 2, r.y); }
+    }
+    return out;
+  }
+  // Qué pide el comentario: { op: 'del' | 'new' | 'add' | 'free', v }
+  const ASK_DEL = /\b(?:borrar?|borre|eliminar?|elimine|sacar?|saque|quitar?|quite|suprimir|suprima|delete|remove)(?:l[oae]s?)?\b|^no va$/;
+  function readAsk(n) {
+    const T = [n.text, ...n.replies].filter(Boolean).join(' · '), tg = n.under.map(u => u.t).join(''), free = { op: 'free', T };
+    if (!T) return n.type === 'StrikeOut' ? { op: 'del', T: 'tachado, sin texto' } : free;
+    if (n.replies.length) return free; // hay una conversación: la decide una persona
+    const N = T.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), val = v => {
+      const q = /^["«“'](.+)["»”']$/.exec(v.trim()), x = (q ? q[1] : v).replace(/[\s.;,]+$/, '').trim();
+      return x && x.length <= 30 && (q || (/[\dA-ZÑ]/.test(x) && !/[a-zñáéíóú]/.test(x.replace(/\b(?:ft|kt|m)\b/g, '')))) ? x : null; };
+    if (n.swap) { const v = val(`"${T}"`); return v ? { op: 'new', v, T } : free; }
+    if (ASK_DEL.test(N)) {
+      let r = N.replace(ASK_DEL, ' '); for (const u of n.under) r = r.replace(u.s.toLowerCase(), ' ').replace(u.s.toLowerCase().replace(/['º]$/, ''), ' ');
+      r = r.replace(/\b(?:est[aeo]s?|l[aoe]s?|el|de|del|cotas?|obstaculos?|textos?|datos?|rotulos?|carta|mapa|por favor|favor|aca|aqui|no va)\b/g, ' ');
+      return /[a-z0-9]/.test(r) ? free : { op: 'del', T };
+    }
+    let m = /(?:debe(?:r[ií]a)?|tiene que|corresponde)\s+(?:decir|ser|ir|figurar|poner)?\s*:?\s*(.+)$/i.exec(T) || /^(?:va|es|dir[ií]a|poner)\s*:?\s+(.+)$/i.exec(T) || /\b(?:cambiar|reemplazar|corregir|modificar|sustituir)\b(?:.*?\b(?:por|a)\b)\s*:?\s*(.+)$/i.exec(T) || /^\S+\s*(?:->|→|=>)\s*(.+)$/.exec(T);
+    if (m) { const v = val(m[1]); return v ? { op: tg ? 'new' : 'add', v, T } : free; }
+    m = /^(?:agregar|a[ñn]adir|incluir|falta)\s*:?\s+(.+)$/i.exec(T);
+    if (m) { const v = val(m[1]); return v ? { op: 'add', v, T } : free; }
+    // un valor suelto sobre un número: es el valor que va
+    if (/\d/.test(tg) && /^\d[\d.,]*\s*['º%]?$/.test(T) && T.replace(/\s+/g, '') !== tg) return { op: 'new', v: T, T };
+    return free;
+  }
+  // apariciones de un texto en la hoja (también pegado a otro en el mismo renglón), con su posición aproximada
+  function placesOf(pg, t) {
+    const out = [], D = /\d/; t = t.replace(/\s+/g, ''); if (!t) return out;
+    for (const r of pg.runs) for (let i = r.t.indexOf(t); i >= 0; i = r.t.indexOf(t, i + 1)) {
+      const p = r.t[i - 1] || '', q = r.t[i + t.length] || '';
+      if ((D.test(t[0]) && /[\d.,]/.test(p)) || (D.test(t[t.length - 1]) && (D.test(q) || (/[.,]/.test(q) && D.test(r.t[i + t.length + 1] || ''))))) continue;
+      out.push(t === r.t || Math.abs(r.ang) >= 3 || r.x0 == null ? { x: r.x, y: r.y } : { x: r.x0 + r.len * (i + t.length / 2) / r.t.length, y: r.y });
+    }
+    return out;
+  }
+  // Pasa un punto de una versión a la otra con los rótulos vecinos que están en las dos (la hoja puede venir corrida)
+  function pageShift(A, B) {
+    const one = pg => { const m = new Map(); for (const r of pg.runs) if (r.t.length >= 3) m.set(r.t, m.has(r.t) ? null : r); return new Map([...m].filter(x => x[1])); };
+    const a = one(A), b = one(B), S = [...a].filter(([t]) => b.has(t)).map(([t, r]) => ({ x: r.x, y: r.y, dx: b.get(t).x - r.x, dy: b.get(t).y - r.y }));
+    const med = v => v.sort((p, q) => p - q)[v.length >> 1];
+    // misma hoja: los rótulos en común están en el mismo lugar, salvo un corrimiento parejo. Dos cartas del mismo aeródromo
+    // comparten muchos rótulos, pero no el lugar (medido: 0,81 entre versiones, 0,49 como mucho entre procedimientos distintos)
+    const mx = med(S.map(s => s.dx)), my = med(S.map(s => s.dy)), k = S.filter(s => Math.hypot(s.dx - mx, s.dy - my) < 15).length;
+    return { score: k / Math.max(1, Math.min(a.size, b.size)), n: k, to: p => { const N = S.map(s => ({ s, d: Math.hypot(s.x - p.x, s.y - p.y) })).sort((p, q) => p.d - q.d).slice(0, 9).map(x => x.s); return N.length ? { x: p.x + med(N.map(s => s.dx)), y: p.y + med(N.map(s => s.dy)) } : { x: p.x, y: p.y }; } };
+  }
+  const NOTE_KIND = 'Comentarios del revisor';
+  /* old: hojas con comentarios · cur: hojas de la versión a controlar ({...pg, side}); main: la carta de la vista (si no hay, null). Con old === cur
+     (la única carta cargada tiene los comentarios) sale la lista de lo que hay que corregir. */
+  function compareNotes(old, cur, main = cur[0]) {
+    const out = [], near = (L, p) => L.map(q => ({ ...q, d: Math.hypot(q.x - p.x, q.y - p.y) })).sort((a, b) => a.d - b.d)[0];
+    for (const A of old) {
+      if (!A.notes || !A.notes.length) continue;
+      const self = cur.find(p => p === A), c = self ? null : cur.map(B => ({ B, m: pageShift(A, B) })).sort((p, q) => q.m.score - p.m.score)[0];
+      const ok = self || (c && c.m.n >= 5 && c.m.score >= 0.65), B = self || (c && c.B), to = self ? p => ({ x: p.x, y: p.y }) : c && c.m.to;
+      const mA = elevMarks(A), mB = ok ? (self ? mA : elevMarks(B)) : [];
+      for (const n of [...A.notes].sort((p, q) => p.y - q.y || p.x - q.x)) {
+        const ask = readAsk(n), tg = n.under.map(u => u.s).join(' / '), add = f => {
+          const p = ok ? to(n) : null, isMain = ok && B === main;
+          out.push(F({ kind: NOTE_KIND, ref: tg ? (tg.length > 40 ? tg.slice(0, 39) + '…' : tg) : 'Marca sin texto debajo', field: `Comentario en la ${(ok ? B : A).kind === 'table' ? 'tabla' : 'carta'}`, expected: `«${ask.T || 'sin texto'}»`, cmt: f.status, proc: A.proc, tg: n.under.map(u => u.t),
+            old: { side: A.side, num: A.num, x: n.x, y: n.y }, ...(p ? (isMain ? { pos: p } : { at: { side: B.side, num: B.num, ...p } }) : {}), who: (ok ? B : A).kind === 'table' ? 'tabla' : 'carta', ...f })); };
+        if (!ok) { add({ found: 'sin controlar', status: 'REVISAR', note: 'La hoja comentada no se parece a ninguna de las cargadas: revisar que sea la misma carta' }); continue; }
+        // cada texto marcado: sigue en su lugar, se fue, o se fue de ahí pero hay otro igual en la hoja
+        const st = n.under.map(u => { const oA = placesOf(A, u.t), oB = self ? oA : placesOf(B, u.t), q = to(u), k = near(oB, q), twin = oA.filter(o => Math.hypot(o.x - u.x, o.y - u.y) < 45).length > 1;
+          const here = k && k.d <= 25 && !(twin && k.d > 8 && oB.length < oA.length); return { u, q, here, moved: !here && oB.length >= oA.length, k }; });
+        const still = st.filter(x => x.here), moved = st.filter(x => x.moved), yet = self ? 'Pedido del revisor en esta misma carta' : 'El pedido sigue sin hacer';
+        if (ask.op === 'del' && st.length) {
+          if (still.length) add({ found: `sigue: ${still.map(x => x.u.s).join(' / ')}`, status: 'DIFERENCIA', note: yet });
+          else if (moved.length) add({ found: 'ya no está ahí', status: 'REVISAR', note: `En ese lugar no está, pero hay otro «${moved[0].u.s}» a ${Math.round(moved[0].k.d)} pt que antes no estaba: ver si se corrió en vez de borrarse` });
+          else {
+            // cota borrada: ¿quedó el pico suelto?
+            const pk = st.map(x => mA.find(l => l.t === x.u.t && l.peak && Math.hypot(l.x - x.u.x, l.y - x.u.y) < 12)).filter(Boolean).find(l => { const p = to(l.peak); return (B.peaks || []).some(k => Math.hypot(k.x - p.x, k.y - p.y) < 4 && !mB.some(q => q.peak === k)); });
+            // ink: dónde mirar el dibujo en las dos versiones (el texto del PDF es una capa invisible: puede faltar y la cota seguir a la vista)
+            const ink = st.filter(x => Math.abs(x.u.ang) < 3).map(x => ({ from: { side: A.side, num: A.num, x: x.u.x, y: x.u.y }, to: { side: B.side, num: B.num, x: x.q.x, y: x.q.y }, w: x.u.t.length * 2.9 + 1, h: 6 }));
+            add({ ...(pk ? { found: 'se borró la cota, quedó el pico', status: 'DIFERENCIA', note: 'Borrar también el símbolo del obstáculo' } : { found: 'ya no está', status: 'OK' }), ink });
+          }
+        } else if (ask.op === 'new' && st.length) {
+          const v = ask.v.replace(/\s+/g, ''), k = near(self ? placesOf(A, v) : placesOf(B, v), st[0].q), was = near(placesOf(A, v), st[0].u), got = k && k.d <= 30 && !(was && was.d <= 30 && still.length);
+          const old1 = still.filter(x => !v.includes(x.u.t) && !(x.k && k && Math.hypot(x.k.x - k.x, x.k.y - k.y) < 3));
+          if (got && !old1.length) add({ found: ask.v, status: 'OK' });
+          else if (got) add({ found: `${ask.v} y también ${old1[0].u.s}`, status: 'REVISAR', note: 'Está el dato nuevo, pero sigue el anterior al lado' });
+          else if (still.length) add({ found: `sigue: ${still.map(x => x.u.s).join(' / ')}`, status: 'DIFERENCIA', note: yet });
+          else add({ found: `no dice ${ask.v}`, status: 'DIFERENCIA', note: 'Lo marcado cambió, pero no aparece en ese lugar lo que pidió el revisor' });
+        } else if (ask.op === 'add') {
+          const q = to(n), k = near(placesOf(B, ask.v), q), was = near(placesOf(A, ask.v), n);
+          if (k && k.d <= 60 && !(was && was.d <= 60)) add({ found: ask.v, status: 'OK' });
+          else if (k) add({ found: `${ask.v} a ${Math.round(k.d)} pt de la marca`, status: 'REVISAR', note: 'El texto está en la hoja: ver si es el que pidió el revisor' });
+          else add({ found: 'no aparece', status: 'DIFERENCIA', note: yet });
+        } else {
+          add({ found: self ? 'para corregir' : !st.length ? 'mirar en la carta' : still.length === st.length ? 'lo marcado sigue igual' : 'lo marcado cambió', status: 'REVISAR', note: self ? 'Pedido del revisor en esta misma carta: leer el comentario' : 'El comentario no se puede controlar solo: ver si se hizo lo que pide' });
+        }
+      }
+    }
+    return out;
+  }
+  /* Cuánto de lo dibujado en a (recorte de la versión anterior) sigue dibujado en b (el mismo lugar en la nueva, con m píxeles más
+     de margen por lado): 1 = todo. Imágenes RGBA { data, w, h }. Se prueba con b corrida hasta m píxeles. */
+  function inkKept(a, b, m) {
+    const dark = (I, x, y) => { const i = (y * I.w + x) * 4; return I.data[i] * 0.3 + I.data[i + 1] * 0.59 + I.data[i + 2] * 0.11 < 110; }, P = [];
+    for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) if (dark(a, x, y)) P.push([x, y]);
+    if (P.length < 12) return null; // no hay trazos oscuros que comparar
+    let best = 0;
+    for (let dy = 0; dy <= 2 * m; dy++) for (let dx = 0; dx <= 2 * m; dx++) { let k = 0; for (const [x, y] of P) if (x + dx < b.w && y + dy < b.h && dark(b, x + dx, y + dy)) k++; best = Math.max(best, k / P.length); }
+    return best;
+  }
+  // El texto ya no está pero el dibujo sigue: no está corregido
+  const inkStill = f => ({ ...f, status: 'DIFERENCIA', cmt: 'DIFERENCIA', found: 'se sigue viendo en la carta', note: 'El PDF ya no tiene el texto, pero el dibujo de ese lugar no cambió: borrarla en el archivo de origen y volver a exportar' });
+  /* Un comentario sobre algo que la comparación ya marcó va en esa misma fila (no se repite el ítem). Un pedido claro sin hacer
+     pasa la fila a DIFERENCIA, salvo que lo que haya que corregir sea el reporte (la cota es el determinante de un tramo). */
+  function mergeNotes(fs, rows) {
+    const out = [...fs], own = [];
+    for (const r of rows) {
+      // el mismo comentario en las dos versiones (se reenvió la carta sin borrar las marcas) va una sola vez
+      if (own.some(x => x.expected === r.expected && x.ref === r.ref && r.pos && x.pos && Math.hypot(x.pos.x - r.pos.x, x.pos.y - r.pos.y) < 8)) continue;
+      own.push(r);
+      const i = r.status === 'OK' || !r.pos || !r.tg.length ? -1 : out.findIndex(f => f.kind !== NOTE_KIND && !f.cmt && f.pos && (f.status === 'REVISAR' || f.status === 'DIFERENCIA') && Math.hypot(f.pos.x - r.pos.x, f.pos.y - r.pos.y) < 12 && r.tg.some(t => String(f.found || '').replace(/\s+/g, '') === t));
+      if (i < 0) { out.push(r); continue; }
+      const f = out[i], rep = f.whoTxt === 'reporte';
+      out[i] = { ...f, cmt: r.status, old: r.old, status: r.status === 'DIFERENCIA' && !rep ? 'DIFERENCIA' : f.status, note: [f.note, `El revisor pidió ${r.expected}${rep ? ': consultarlo antes de borrarla' : ''}`].filter(Boolean).join(' · ') };
+    }
+    return out;
   }
 
   /* ---------- Tablas de codificación ---------- */
@@ -2866,7 +3036,7 @@
   function whoOf(f) {
     if (f.kind === 'Reporte vs tabla' || f.kind === 'Consistencia' || f.field === 'ARINC vs altitud mínima') return 'tabla';
     if (f.kind === 'Carta vs tabla') return 'ambos';
-    if (f.kind === 'Obstáculos vs carta') return 'carta';
+    if (f.kind === 'Obstáculos vs carta' || f.kind === NOTE_KIND) return 'carta';
     if (/definir cuál vale/.test(f.note || '')) return 'ambos';
     return 'carta';
   }
@@ -3214,6 +3384,7 @@
     if (r === 'Comunicaciones') return { keys: ['comm'] };
     if (r === 'MSA') return { keys: ['msa'] };
     if (/^Esperas?\b/.test(r)) return { keys: ['holding'] };
+    if (f.kind === NOTE_KIND) return /^\d{2,5}'$/.test(r) ? { keys: ['obst'] } : null;
     if (d === 'Cota en la carta' || /^Obstáculos vs/.test(f.kind || '')) return { keys: ['obst'] };
     if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
     if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Rótulo sobre su punto|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
@@ -3246,7 +3417,7 @@
     const secsOf = keys => keys.flatMap(k => k === 'segments' ? R.sections.filter(s => /^Segments/i.test(s.title)) : SEC[k] ? secAll(R, k) : []);
     for (const f of fs) {
       if (f.kind === 'Consistencia' || f.kind === 'Carta vs carta' || f.kind === 'Tabla vs tabla') continue;
-      if (f.extra != null) continue; // cota que justamente no está en el reporte: no hay renglón para señalar
+      if (f.extra != null || f.kind === NOTE_KIND) continue; // cota que justamente no está en el reporte: no hay renglón para señalar
       const fromRep = /^Reporte/.test(f.kind || ''), obR = f.kind === 'Obstáculos vs reporte', obC = f.kind === 'Obstáculos vs carta';
       const src = chkSource(f) || {};
       let secs = src.num ? R.sections.filter(s => parseInt(s.num, 10) === src.num) : secsOf((src.keys || []).flatMap(k => REP_SEC[k] || []));
@@ -3326,7 +3497,7 @@
   const CHK_SECNUM = { procId: 'procId', adName: 'adName', icao: 'icao', adElev: 'adElev', comm: 'comm', rdhta: 'rdhta', variation: 'variation', fixes: 'fixes', thr: 'thr', msa: 'msa', obst: 'obst', holding: 'holding', remarks: 'remarks' };
   const BAD = s => s === 'DIFERENCIA' || s === 'NO ENCONTRADO';
   // en la observación de un ítem: cómo se llama cada lado del hallazgo (esperado, encontrado) según la comparación
-  const CHK_SIDES = { 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'], 'Reporte vs reporte': ['reporte A', 'reporte B'], Consistencia: ['publicado', 'calculado'] };
+  const CHK_SIDES = { [NOTE_KIND]: ['pedido', 'carta'], 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'], 'Reporte vs reporte': ['reporte A', 'reporte B'], Consistencia: ['publicado', 'calculado'] };
   function checklistFill(items, findings, R, opt = {}) {
     const vi = !!opt.vi, RE = vi ? VI_RE : CHK_RE;
     const nums = it => (String(it.rep || '').match(/\d{1,2}/g) || []).map(Number);
@@ -3342,7 +3513,7 @@
     };
     const cut = (v, n = 70) => { const t = String(v == null ? '—' : v).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
     const out = items.map(it => ({ ...it, fs: [], st: '', obs: [], acts: [] })), loose = [];
-    for (const f of findings) { const i = where(f); if (i >= 0) out[i].fs.push(f); else if (i === -1) loose.push(f); }
+    for (const f of findings) { if (f.kind === NOTE_KIND && f.status === 'OK') continue; const i = where(f); if (i >= 0) out[i].fs.push(f); else if (i === -1) loose.push(f); }
     for (const it of out) {
       const bad = it.fs.filter(f => BAD(f.status)), rev = it.fs.filter(f => f.status === 'REVISAR'), ok = it.fs.filter(f => f.status === 'OK' || f.status === 'ESPERADO');
       // en la VI la herramienta solo ve la carta (y la ARINC 424): no da por verificado un ítem del diseño; marca U y los N/A de la plantilla
@@ -3362,7 +3533,7 @@
     return { items: out, loose };
   }
 
-  const API = { elevMarks, checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { readNotes, readAsk, compareNotes, mergeNotes, inkKept, inkStill, elevMarks, checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 

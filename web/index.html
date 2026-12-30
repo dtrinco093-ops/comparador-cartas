@@ -179,6 +179,7 @@ td.n{font:600 13px "IBM Plex Mono",monospace;color:var(--mute);text-align:right;
 .det .dt canvas{max-height:300px;object-fit:contain;background:#fff}
 .det .dn{margin:8px 2px 0;font-size:13px;color:var(--mute)}
 .whoBar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line);border-left:4px solid var(--aip);border-radius:4px;background:var(--card)}
+.whoBar[hidden]{display:none}
 .whoBar>b{font:600 14px "IBM Plex Sans",sans-serif}
 .whoBar .wseg{display:inline-flex;border:1px solid var(--line);border-radius:4px;overflow:hidden}
 .whoBar .wseg button{font:500 14px "IBM Plex Sans",sans-serif;min-height:38px;padding:4px 14px;border:0;border-inline-start:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer;display:inline-flex;gap:7px;align-items:center}
@@ -243,6 +244,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
               <button type="button" class="del" id="delT"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
             <div class="slot" id="slotC" hidden><label class="drop" id="dropC"><strong id="labC">C · Tabla ARINC 424</strong><span id="nameC">Tabla de codificación (PDF)</span><input type="file" accept="application/pdf,.pdf" id="fileC" multiple></label>
               <button type="button" class="del" id="delC"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
+            <div class="slot wide" id="slotN" hidden><label class="drop" id="dropN"><strong id="labN">Carta con comentarios del revisor (opcional)</strong><span id="nameN">La versión anterior, con las marcas hechas en el PDF</span><input type="file" accept="application/pdf,.pdf" id="fileN" multiple></label>
+              <button type="button" class="del" id="delN"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
             <div class="slot wide" id="slotO" hidden><label class="drop" id="dropO"><strong id="labO">Obstáculos de FPDAM (opcional)</strong><span id="nameO">XML y KMZ del diseño, juntos o por separado</span><input type="file" accept=".xml,.kmz,.kml" id="fileO" multiple></label>
               <button type="button" class="del" id="delO"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg><span>Eliminar archivo</span></button></div>
           </div>
@@ -638,9 +641,179 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       if (pg.kind === 'chart' && typeof page.getOperatorList === 'function') {
         try { Object.assign(pg, readDrawing(await page.getOperatorList(), page.getViewport({ scale: 1, rotation: (((page.rotate || 0) + (pg.turn || 0)) % 360 + 360) % 360 }).transform, pg.runs)); } catch (e) { /* sin el dibujo, el recuadro se estima con sus textos y las cotas se reconocen solo por el texto */ }
       }
+      if (pg.kind !== 'report' && typeof page.getAnnotations === 'function') {
+        try { pg.notes = readNotes(await page.getAnnotations(), page.getViewport({ scale: 1, rotation: (((page.rotate || 0) + (pg.turn || 0)) % 360 + 360) % 360 }).transform, pg); } catch (e) { /* sin comentarios */ }
+      }
       pages.push(pg);
     }
     return { pages, tables: collectTables(pages), reports: collectReports(pages) };
+  }
+
+  /* ---------- Comentarios del revisor (anotaciones del PDF) ----------
+     El revisor marca la carta en el lector de PDF (resaltado, tachado, recuadro, nota) y escribe qué corregir. Se leen de la
+     carta comentada y se controla en la versión siguiente si cada pedido está hecho. Solo se decide lo que tiene una única
+     lectura («borrar», «va 431'», «falta 431'»); el texto libre se lista para revisar a ojo. El autor no se guarda. */
+  const NOTE_T = new Set(['Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Text', 'FreeText', 'Square', 'Circle', 'Polygon', 'PolyLine', 'Line', 'Ink', 'Stamp', 'Caret']);
+  const NOTE_ON = new Set(['Highlight', 'Underline', 'Squiggly', 'StrikeOut', 'Square', 'Circle', 'Polygon']); // señalan el texto que tienen debajo
+  function readNotes(annots, V, pg) {
+    const at = (x, y) => [V[0] * x + V[2] * y + V[4], V[1] * x + V[3] * y + V[5]];
+    const box = P => { const Q = P.map(p => at(p[0], p[1])), X = Q.map(q => q[0]), Y = Q.map(q => q[1]); return { x0: Math.min(...X), y0: Math.min(...Y), x1: Math.max(...X), y1: Math.max(...Y) }; };
+    const say = a => String((a.contentsObj && a.contentsObj.str) || a.contents || '').replace(/°/g, 'º').replace(/\s+/g, ' ').trim();
+    const L = annots.filter(a => NOTE_T.has(a.subtype) && a.rect && !((a.annotationFlags || 0) & 2)), byId = new Map(L.map(a => [a.id, a])), out = new Map();
+    for (const a of L) {
+      if (a.inReplyTo && byId.has(a.inReplyTo)) continue;
+      const [x0, y0, x1, y1] = a.rect, b = box([[x0, y0], [x1, y1]]);
+      // resaltado de varios renglones: un recuadro por renglón
+      const q = Array.isArray(a.quadPoints) && a.quadPoints.length && Array.isArray(a.quadPoints[0]) ? a.quadPoints.map(k => box(k.map(p => [p.x, p.y]))) : [b];
+      out.set(a.id, { type: a.subtype, text: say(a), box: b, under: NOTE_ON.has(a.subtype) ? textUnder(pg, q) : [], replies: [] });
+    }
+    // respuestas: el «reemplazar texto» de Acrobat es un tachado colgado de un signo de inserción; las demás se agregan al comentario
+    for (const a of L) {
+      if (!a.inReplyTo || !byId.has(a.inReplyTo)) continue;
+      let r = a, k = 0; while (r.inReplyTo && byId.has(r.inReplyTo) && k++ < 20) r = byId.get(r.inReplyTo);
+      const n = out.get(r.id); if (!n) continue;
+      if (a.subtype === 'StrikeOut' && n.type === 'Caret') { const Q = a.quadPoints && Array.isArray(a.quadPoints[0]) ? a.quadPoints.map(k => box(k.map(p => [p.x, p.y]))) : [box([[a.rect[0], a.rect[1]], [a.rect[2], a.rect[3]]])]; n.under = textUnder(pg, Q); n.swap = true; n.box = Q[0]; }
+      else if (say(a) && !a.stateModel) n.replies.push(say(a));
+    }
+    return [...out.values()].filter(n => n.text || n.replies.length || n.under.length || !NOTE_ON.has(n.type)).map(n => ({ ...n, x: (n.box.x0 + n.box.x1) / 2, y: (n.box.y0 + n.box.y1) / 2 }));
+  }
+  // texto que tapa la marca: el rótulo entero, o solo las palabras marcadas de un renglón largo
+  function textUnder(pg, Q) {
+    const out = [], add = (r, s, x, y) => { const t = s.replace(/\s+/g, ''); if (t && !out.some(o => o.t === t && Math.hypot(o.x - x, o.y - y) < 2)) out.push({ s: s.trim(), t, x, y, ang: r.ang }); };
+    for (const b of Q) for (const r of pg.runs) {
+      if (Math.abs(r.ang) >= 3 || r.x0 == null) {
+        // texto girado: tiene que estar casi entero bajo la marca (un número de ruta que la cruza no cuenta)
+        const a = r.ang * DEG, w2 = (Math.abs(Math.cos(a)) * r.len + Math.abs(Math.sin(a)) * (r.h || 6)) / 2, h2 = (Math.abs(Math.sin(a)) * r.len + Math.abs(Math.cos(a)) * (r.h || 6)) / 2;
+        const ox = Math.min(b.x1, r.x + w2) - Math.max(b.x0, r.x - w2), oy = Math.min(b.y1, r.y + h2) - Math.max(b.y0, r.y - h2);
+        if (ox >= 1.2 * w2 && oy >= 1.2 * h2) add(r, r.s, r.x, r.y);
+        continue;
+      }
+      const h = r.h || 6, ry1 = r.y0 + h * 0.15, ry0 = r.y0 - h * 0.75, oy = Math.min(b.y1, ry1) - Math.max(b.y0, ry0), ox = Math.min(b.x1, r.x0 + r.len) - Math.max(b.x0, r.x0);
+      if (oy < 0.45 * Math.min(ry1 - ry0, b.y1 - b.y0) || ox <= 0) continue;
+      if (ox >= 0.75 * r.len) { add(r, r.s, r.x, r.y); continue; }
+      const w = r.len / r.s.length, W = [...r.s.matchAll(/\S+/g)].filter(m => { const c = r.x0 + w * (m.index + m[0].length / 2); return c > b.x0 && c < b.x1; });
+      if (W.length) { const a = W[0].index, z = W[W.length - 1].index + W[W.length - 1][0].length; add(r, r.s.slice(a, z), r.x0 + w * (a + z) / 2, r.y); }
+    }
+    return out;
+  }
+  // Qué pide el comentario: { op: 'del' | 'new' | 'add' | 'free', v }
+  const ASK_DEL = /\b(?:borrar?|borre|eliminar?|elimine|sacar?|saque|quitar?|quite|suprimir|suprima|delete|remove)(?:l[oae]s?)?\b|^no va$/;
+  function readAsk(n) {
+    const T = [n.text, ...n.replies].filter(Boolean).join(' · '), tg = n.under.map(u => u.t).join(''), free = { op: 'free', T };
+    if (!T) return n.type === 'StrikeOut' ? { op: 'del', T: 'tachado, sin texto' } : free;
+    if (n.replies.length) return free; // hay una conversación: la decide una persona
+    const N = T.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), val = v => {
+      const q = /^["«“'](.+)["»”']$/.exec(v.trim()), x = (q ? q[1] : v).replace(/[\s.;,]+$/, '').trim();
+      return x && x.length <= 30 && (q || (/[\dA-ZÑ]/.test(x) && !/[a-zñáéíóú]/.test(x.replace(/\b(?:ft|kt|m)\b/g, '')))) ? x : null; };
+    if (n.swap) { const v = val(`"${T}"`); return v ? { op: 'new', v, T } : free; }
+    if (ASK_DEL.test(N)) {
+      let r = N.replace(ASK_DEL, ' '); for (const u of n.under) r = r.replace(u.s.toLowerCase(), ' ').replace(u.s.toLowerCase().replace(/['º]$/, ''), ' ');
+      r = r.replace(/\b(?:est[aeo]s?|l[aoe]s?|el|de|del|cotas?|obstaculos?|textos?|datos?|rotulos?|carta|mapa|por favor|favor|aca|aqui|no va)\b/g, ' ');
+      return /[a-z0-9]/.test(r) ? free : { op: 'del', T };
+    }
+    let m = /(?:debe(?:r[ií]a)?|tiene que|corresponde)\s+(?:decir|ser|ir|figurar|poner)?\s*:?\s*(.+)$/i.exec(T) || /^(?:va|es|dir[ií]a|poner)\s*:?\s+(.+)$/i.exec(T) || /\b(?:cambiar|reemplazar|corregir|modificar|sustituir)\b(?:.*?\b(?:por|a)\b)\s*:?\s*(.+)$/i.exec(T) || /^\S+\s*(?:->|→|=>)\s*(.+)$/.exec(T);
+    if (m) { const v = val(m[1]); return v ? { op: tg ? 'new' : 'add', v, T } : free; }
+    m = /^(?:agregar|a[ñn]adir|incluir|falta)\s*:?\s+(.+)$/i.exec(T);
+    if (m) { const v = val(m[1]); return v ? { op: 'add', v, T } : free; }
+    // un valor suelto sobre un número: es el valor que va
+    if (/\d/.test(tg) && /^\d[\d.,]*\s*['º%]?$/.test(T) && T.replace(/\s+/g, '') !== tg) return { op: 'new', v: T, T };
+    return free;
+  }
+  // apariciones de un texto en la hoja (también pegado a otro en el mismo renglón), con su posición aproximada
+  function placesOf(pg, t) {
+    const out = [], D = /\d/; t = t.replace(/\s+/g, ''); if (!t) return out;
+    for (const r of pg.runs) for (let i = r.t.indexOf(t); i >= 0; i = r.t.indexOf(t, i + 1)) {
+      const p = r.t[i - 1] || '', q = r.t[i + t.length] || '';
+      if ((D.test(t[0]) && /[\d.,]/.test(p)) || (D.test(t[t.length - 1]) && (D.test(q) || (/[.,]/.test(q) && D.test(r.t[i + t.length + 1] || ''))))) continue;
+      out.push(t === r.t || Math.abs(r.ang) >= 3 || r.x0 == null ? { x: r.x, y: r.y } : { x: r.x0 + r.len * (i + t.length / 2) / r.t.length, y: r.y });
+    }
+    return out;
+  }
+  // Pasa un punto de una versión a la otra con los rótulos vecinos que están en las dos (la hoja puede venir corrida)
+  function pageShift(A, B) {
+    const one = pg => { const m = new Map(); for (const r of pg.runs) if (r.t.length >= 3) m.set(r.t, m.has(r.t) ? null : r); return new Map([...m].filter(x => x[1])); };
+    const a = one(A), b = one(B), S = [...a].filter(([t]) => b.has(t)).map(([t, r]) => ({ x: r.x, y: r.y, dx: b.get(t).x - r.x, dy: b.get(t).y - r.y }));
+    const med = v => v.sort((p, q) => p - q)[v.length >> 1];
+    // misma hoja: los rótulos en común están en el mismo lugar, salvo un corrimiento parejo. Dos cartas del mismo aeródromo
+    // comparten muchos rótulos, pero no el lugar (medido: 0,81 entre versiones, 0,49 como mucho entre procedimientos distintos)
+    const mx = med(S.map(s => s.dx)), my = med(S.map(s => s.dy)), k = S.filter(s => Math.hypot(s.dx - mx, s.dy - my) < 15).length;
+    return { score: k / Math.max(1, Math.min(a.size, b.size)), n: k, to: p => { const N = S.map(s => ({ s, d: Math.hypot(s.x - p.x, s.y - p.y) })).sort((p, q) => p.d - q.d).slice(0, 9).map(x => x.s); return N.length ? { x: p.x + med(N.map(s => s.dx)), y: p.y + med(N.map(s => s.dy)) } : { x: p.x, y: p.y }; } };
+  }
+  const NOTE_KIND = 'Comentarios del revisor';
+  /* old: hojas con comentarios · cur: hojas de la versión a controlar ({...pg, side}); main: la carta de la vista (si no hay, null). Con old === cur
+     (la única carta cargada tiene los comentarios) sale la lista de lo que hay que corregir. */
+  function compareNotes(old, cur, main = cur[0]) {
+    const out = [], near = (L, p) => L.map(q => ({ ...q, d: Math.hypot(q.x - p.x, q.y - p.y) })).sort((a, b) => a.d - b.d)[0];
+    for (const A of old) {
+      if (!A.notes || !A.notes.length) continue;
+      const self = cur.find(p => p === A), c = self ? null : cur.map(B => ({ B, m: pageShift(A, B) })).sort((p, q) => q.m.score - p.m.score)[0];
+      const ok = self || (c && c.m.n >= 5 && c.m.score >= 0.65), B = self || (c && c.B), to = self ? p => ({ x: p.x, y: p.y }) : c && c.m.to;
+      const mA = elevMarks(A), mB = ok ? (self ? mA : elevMarks(B)) : [];
+      for (const n of [...A.notes].sort((p, q) => p.y - q.y || p.x - q.x)) {
+        const ask = readAsk(n), tg = n.under.map(u => u.s).join(' / '), add = f => {
+          const p = ok ? to(n) : null, isMain = ok && B === main;
+          out.push(F({ kind: NOTE_KIND, ref: tg ? (tg.length > 40 ? tg.slice(0, 39) + '…' : tg) : 'Marca sin texto debajo', field: `Comentario en la ${(ok ? B : A).kind === 'table' ? 'tabla' : 'carta'}`, expected: `«${ask.T || 'sin texto'}»`, cmt: f.status, proc: A.proc, tg: n.under.map(u => u.t),
+            old: { side: A.side, num: A.num, x: n.x, y: n.y }, ...(p ? (isMain ? { pos: p } : { at: { side: B.side, num: B.num, ...p } }) : {}), who: (ok ? B : A).kind === 'table' ? 'tabla' : 'carta', ...f })); };
+        if (!ok) { add({ found: 'sin controlar', status: 'REVISAR', note: 'La hoja comentada no se parece a ninguna de las cargadas: revisar que sea la misma carta' }); continue; }
+        // cada texto marcado: sigue en su lugar, se fue, o se fue de ahí pero hay otro igual en la hoja
+        const st = n.under.map(u => { const oA = placesOf(A, u.t), oB = self ? oA : placesOf(B, u.t), q = to(u), k = near(oB, q), twin = oA.filter(o => Math.hypot(o.x - u.x, o.y - u.y) < 45).length > 1;
+          const here = k && k.d <= 25 && !(twin && k.d > 8 && oB.length < oA.length); return { u, q, here, moved: !here && oB.length >= oA.length, k }; });
+        const still = st.filter(x => x.here), moved = st.filter(x => x.moved), yet = self ? 'Pedido del revisor en esta misma carta' : 'El pedido sigue sin hacer';
+        if (ask.op === 'del' && st.length) {
+          if (still.length) add({ found: `sigue: ${still.map(x => x.u.s).join(' / ')}`, status: 'DIFERENCIA', note: yet });
+          else if (moved.length) add({ found: 'ya no está ahí', status: 'REVISAR', note: `En ese lugar no está, pero hay otro «${moved[0].u.s}» a ${Math.round(moved[0].k.d)} pt que antes no estaba: ver si se corrió en vez de borrarse` });
+          else {
+            // cota borrada: ¿quedó el pico suelto?
+            const pk = st.map(x => mA.find(l => l.t === x.u.t && l.peak && Math.hypot(l.x - x.u.x, l.y - x.u.y) < 12)).filter(Boolean).find(l => { const p = to(l.peak); return (B.peaks || []).some(k => Math.hypot(k.x - p.x, k.y - p.y) < 4 && !mB.some(q => q.peak === k)); });
+            // ink: dónde mirar el dibujo en las dos versiones (el texto del PDF es una capa invisible: puede faltar y la cota seguir a la vista)
+            const ink = st.filter(x => Math.abs(x.u.ang) < 3).map(x => ({ from: { side: A.side, num: A.num, x: x.u.x, y: x.u.y }, to: { side: B.side, num: B.num, x: x.q.x, y: x.q.y }, w: x.u.t.length * 2.9 + 1, h: 6 }));
+            add({ ...(pk ? { found: 'se borró la cota, quedó el pico', status: 'DIFERENCIA', note: 'Borrar también el símbolo del obstáculo' } : { found: 'ya no está', status: 'OK' }), ink });
+          }
+        } else if (ask.op === 'new' && st.length) {
+          const v = ask.v.replace(/\s+/g, ''), k = near(self ? placesOf(A, v) : placesOf(B, v), st[0].q), was = near(placesOf(A, v), st[0].u), got = k && k.d <= 30 && !(was && was.d <= 30 && still.length);
+          const old1 = still.filter(x => !v.includes(x.u.t) && !(x.k && k && Math.hypot(x.k.x - k.x, x.k.y - k.y) < 3));
+          if (got && !old1.length) add({ found: ask.v, status: 'OK' });
+          else if (got) add({ found: `${ask.v} y también ${old1[0].u.s}`, status: 'REVISAR', note: 'Está el dato nuevo, pero sigue el anterior al lado' });
+          else if (still.length) add({ found: `sigue: ${still.map(x => x.u.s).join(' / ')}`, status: 'DIFERENCIA', note: yet });
+          else add({ found: `no dice ${ask.v}`, status: 'DIFERENCIA', note: 'Lo marcado cambió, pero no aparece en ese lugar lo que pidió el revisor' });
+        } else if (ask.op === 'add') {
+          const q = to(n), k = near(placesOf(B, ask.v), q), was = near(placesOf(A, ask.v), n);
+          if (k && k.d <= 60 && !(was && was.d <= 60)) add({ found: ask.v, status: 'OK' });
+          else if (k) add({ found: `${ask.v} a ${Math.round(k.d)} pt de la marca`, status: 'REVISAR', note: 'El texto está en la hoja: ver si es el que pidió el revisor' });
+          else add({ found: 'no aparece', status: 'DIFERENCIA', note: yet });
+        } else {
+          add({ found: self ? 'para corregir' : !st.length ? 'mirar en la carta' : still.length === st.length ? 'lo marcado sigue igual' : 'lo marcado cambió', status: 'REVISAR', note: self ? 'Pedido del revisor en esta misma carta: leer el comentario' : 'El comentario no se puede controlar solo: ver si se hizo lo que pide' });
+        }
+      }
+    }
+    return out;
+  }
+  /* Cuánto de lo dibujado en a (recorte de la versión anterior) sigue dibujado en b (el mismo lugar en la nueva, con m píxeles más
+     de margen por lado): 1 = todo. Imágenes RGBA { data, w, h }. Se prueba con b corrida hasta m píxeles. */
+  function inkKept(a, b, m) {
+    const dark = (I, x, y) => { const i = (y * I.w + x) * 4; return I.data[i] * 0.3 + I.data[i + 1] * 0.59 + I.data[i + 2] * 0.11 < 110; }, P = [];
+    for (let y = 0; y < a.h; y++) for (let x = 0; x < a.w; x++) if (dark(a, x, y)) P.push([x, y]);
+    if (P.length < 12) return null; // no hay trazos oscuros que comparar
+    let best = 0;
+    for (let dy = 0; dy <= 2 * m; dy++) for (let dx = 0; dx <= 2 * m; dx++) { let k = 0; for (const [x, y] of P) if (x + dx < b.w && y + dy < b.h && dark(b, x + dx, y + dy)) k++; best = Math.max(best, k / P.length); }
+    return best;
+  }
+  // El texto ya no está pero el dibujo sigue: no está corregido
+  const inkStill = f => ({ ...f, status: 'DIFERENCIA', cmt: 'DIFERENCIA', found: 'se sigue viendo en la carta', note: 'El PDF ya no tiene el texto, pero el dibujo de ese lugar no cambió: borrarla en el archivo de origen y volver a exportar' });
+  /* Un comentario sobre algo que la comparación ya marcó va en esa misma fila (no se repite el ítem). Un pedido claro sin hacer
+     pasa la fila a DIFERENCIA, salvo que lo que haya que corregir sea el reporte (la cota es el determinante de un tramo). */
+  function mergeNotes(fs, rows) {
+    const out = [...fs], own = [];
+    for (const r of rows) {
+      // el mismo comentario en las dos versiones (se reenvió la carta sin borrar las marcas) va una sola vez
+      if (own.some(x => x.expected === r.expected && x.ref === r.ref && r.pos && x.pos && Math.hypot(x.pos.x - r.pos.x, x.pos.y - r.pos.y) < 8)) continue;
+      own.push(r);
+      const i = r.status === 'OK' || !r.pos || !r.tg.length ? -1 : out.findIndex(f => f.kind !== NOTE_KIND && !f.cmt && f.pos && (f.status === 'REVISAR' || f.status === 'DIFERENCIA') && Math.hypot(f.pos.x - r.pos.x, f.pos.y - r.pos.y) < 12 && r.tg.some(t => String(f.found || '').replace(/\s+/g, '') === t));
+      if (i < 0) { out.push(r); continue; }
+      const f = out[i], rep = f.whoTxt === 'reporte';
+      out[i] = { ...f, cmt: r.status, old: r.old, status: r.status === 'DIFERENCIA' && !rep ? 'DIFERENCIA' : f.status, note: [f.note, `El revisor pidió ${r.expected}${rep ? ': consultarlo antes de borrarla' : ''}`].filter(Boolean).join(' · ') };
+    }
+    return out;
   }
 
   /* ---------- Tablas de codificación ---------- */
@@ -3201,7 +3374,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   function whoOf(f) {
     if (f.kind === 'Reporte vs tabla' || f.kind === 'Consistencia' || f.field === 'ARINC vs altitud mínima') return 'tabla';
     if (f.kind === 'Carta vs tabla') return 'ambos';
-    if (f.kind === 'Obstáculos vs carta') return 'carta';
+    if (f.kind === 'Obstáculos vs carta' || f.kind === NOTE_KIND) return 'carta';
     if (/definir cuál vale/.test(f.note || '')) return 'ambos';
     return 'carta';
   }
@@ -3549,6 +3722,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     if (r === 'Comunicaciones') return { keys: ['comm'] };
     if (r === 'MSA') return { keys: ['msa'] };
     if (/^Esperas?\b/.test(r)) return { keys: ['holding'] };
+    if (f.kind === NOTE_KIND) return /^\d{2,5}'$/.test(r) ? { keys: ['obst'] } : null;
     if (d === 'Cota en la carta' || /^Obstáculos vs/.test(f.kind || '')) return { keys: ['obst'] };
     if (d === 'Cota máxima' || /^Cambios/.test(r)) return { keys: ['remarks'] };
     if (/^(Fijo en la carta|Altitud mínima del fijo|Altitud del fijo \(ARINC\)|ARINC vs altitud mínima|Altitud del fijo sin decidir|Coordenadas en la carta|Fijo|Rótulo sobre su punto|Coordenadas \(tabla\)|Frecuencia)$/.test(d)) return { keys: ['fixes'] };
@@ -3581,7 +3755,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const secsOf = keys => keys.flatMap(k => k === 'segments' ? R.sections.filter(s => /^Segments/i.test(s.title)) : SEC[k] ? secAll(R, k) : []);
     for (const f of fs) {
       if (f.kind === 'Consistencia' || f.kind === 'Carta vs carta' || f.kind === 'Tabla vs tabla') continue;
-      if (f.extra != null) continue; // cota que justamente no está en el reporte: no hay renglón para señalar
+      if (f.extra != null || f.kind === NOTE_KIND) continue; // cota que justamente no está en el reporte: no hay renglón para señalar
       const fromRep = /^Reporte/.test(f.kind || ''), obR = f.kind === 'Obstáculos vs reporte', obC = f.kind === 'Obstáculos vs carta';
       const src = chkSource(f) || {};
       let secs = src.num ? R.sections.filter(s => parseInt(s.num, 10) === src.num) : secsOf((src.keys || []).flatMap(k => REP_SEC[k] || []));
@@ -3661,7 +3835,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   const CHK_SECNUM = { procId: 'procId', adName: 'adName', icao: 'icao', adElev: 'adElev', comm: 'comm', rdhta: 'rdhta', variation: 'variation', fixes: 'fixes', thr: 'thr', msa: 'msa', obst: 'obst', holding: 'holding', remarks: 'remarks' };
   const BAD = s => s === 'DIFERENCIA' || s === 'NO ENCONTRADO';
   // en la observación de un ítem: cómo se llama cada lado del hallazgo (esperado, encontrado) según la comparación
-  const CHK_SIDES = { 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'], 'Reporte vs reporte': ['reporte A', 'reporte B'], Consistencia: ['publicado', 'calculado'] };
+  const CHK_SIDES = { [NOTE_KIND]: ['pedido', 'carta'], 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'], 'Reporte vs reporte': ['reporte A', 'reporte B'], Consistencia: ['publicado', 'calculado'] };
   function checklistFill(items, findings, R, opt = {}) {
     const vi = !!opt.vi, RE = vi ? VI_RE : CHK_RE;
     const nums = it => (String(it.rep || '').match(/\d{1,2}/g) || []).map(Number);
@@ -3677,7 +3851,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     };
     const cut = (v, n = 70) => { const t = String(v == null ? '—' : v).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
     const out = items.map(it => ({ ...it, fs: [], st: '', obs: [], acts: [] })), loose = [];
-    for (const f of findings) { const i = where(f); if (i >= 0) out[i].fs.push(f); else if (i === -1) loose.push(f); }
+    for (const f of findings) { if (f.kind === NOTE_KIND && f.status === 'OK') continue; const i = where(f); if (i >= 0) out[i].fs.push(f); else if (i === -1) loose.push(f); }
     for (const it of out) {
       const bad = it.fs.filter(f => BAD(f.status)), rev = it.fs.filter(f => f.status === 'REVISAR'), ok = it.fs.filter(f => f.status === 'OK' || f.status === 'ESPERADO');
       // en la VI la herramienta solo ve la carta (y la ARINC 424): no da por verificado un ítem del diseño; marca U y los N/A de la plantilla
@@ -3697,7 +3871,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return { items: out, loose };
   }
 
-  const API = { elevMarks, checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { readNotes, readAsk, compareNotes, mergeNotes, inkKept, inkStill, elevMarks, checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -3733,7 +3907,7 @@ function renderSeg() {
   const LB = { all: 'Archivo B · a controlar (cartas, tablas o reportes)', ct: 'Archivo B · tabla (opcional)', tt: 'Archivo B · tabla a controlar', cc: 'Archivo B · carta a controlar', rc: 'B · Carta', rr: 'Archivo B · reporte a controlar' };
   $('labA').textContent = LA[S.mode]; $('labB').textContent = LB[S.mode];
   // casilleros de la hoja de texto y de la ARINC 424: solo en «Reporte - carta - tabla» (quedan 2 × 2)
-  $('slotT').hidden = $('slotC').hidden = $('slotO').hidden = S.mode !== 'rc';
+  $('slotT').hidden = $('slotC').hidden = $('slotN').hidden = $('slotO').hidden = S.mode !== 'rc';
 }
 $('types').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.type = b.dataset.t; if (S.type === 'wac') S.mode = 'cc'; reread(); });
 $('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.mode = b.dataset.m; renderSeg(); distribute(); buildPairs(); });
@@ -3769,7 +3943,7 @@ function mergeDocs(list) {
    Así, al pasar de un modo a otro, cada archivo va solo a su casillero y no hay que volver a cargarlo. */
 const ROLE_NAME = { report: 'reporte', chart: 'carta', mixed: 'carta con tabla', table: 'tabla ARINC 424', text: 'hoja de texto', other: 'PDF' };
 const ROLE_SLOTS = { rc: { report: 'A', chart: 'B', mixed: 'B', text: 'T', table: 'C' } };
-const SLOT_NAME = { A: 'A', B: 'B', T: 'B · hoja de texto', C: 'C · ARINC 424' };
+const SLOT_NAME = { A: 'A', B: 'B', T: 'B · hoja de texto', C: 'C · ARINC 424', N: '«Carta con comentarios»' };
 S.files = [];
 function fileRole(d) {
   if (d.reports.size) return 'report';
@@ -3780,24 +3954,27 @@ function fileRole(d) {
 }
 // casillero de un archivo en un modo (null: no se usa en ese modo)
 function slotOf(f, mode = S.mode) {
+  if (f.prev) return mode === 'rc' ? 'N' : null; // versión anterior con los comentarios del revisor
   const m = ROLE_SLOTS[mode];
   if (!m) return f.ver;
   if (m[f.role]) return m[f.role];
   if (f.role === 'other') return mode === 'rc' ? f.drop : ({ T: 'A', C: 'B' }[f.drop] || f.drop);
   return null;
 }
+const nNotes = pages => pages.reduce((k, p) => k + (p.notes || []).length, 0), notesTxt = n => `${n} ${n === 1 ? 'comentario' : 'comentarios'} del revisor`;
 function slotText(side) {
   const d = S.docs[side];
+  if (side === 'N') return !d ? 'La versión anterior, con las marcas hechas en el PDF' : `${d.name} · ${nNotes(d.data.pages) ? notesTxt(nNotes(d.data.pages)) : 'sin comentarios en el PDF: si están escritos sobre una impresión escaneada no se pueden leer'}`;
   if (!d) return side === 'C' ? 'Tabla de codificación (PDF)' : side === 'T' ? 'Segunda hoja de la carta (PDF)' : 'Arrastrá o elegí uno o varios PDF';
   const D = d.data, nR = D.reports.size, nS = D.pages.filter(p => p.kind === 'suspended').length;
-  if (side === 'T') return `${d.name} · ${D.pages.length} ${D.pages.length === 1 ? 'hoja' : 'hojas'} de texto`;
+  if (side === 'T') return `${d.name} · ${D.pages.length} ${D.pages.length === 1 ? 'hoja' : 'hojas'} de texto${nNotes(D.pages) ? ` · ${notesTxt(nNotes(D.pages))}` : ''}`;
   const nTx = D.pages.filter(p => p.kind === 'chart' && p.textSheet).length, nH = D.pages.filter(p => p.kind === 'chart' && !p.textSheet && p.orient === 'horizontal').length, nG = D.pages.filter(p => p.turn).length;
-  return `${d.name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart' && !p.textSheet).length} cartas${nTx ? ` · ${nTx} ${nTx === 1 ? 'hoja' : 'hojas'} de texto` : ''}${nH ? ` · ${nH} horizontal${nH === 1 ? '' : 'es'}` : ''}${nG ? ` · ${nG} ${nG === 1 ? 'girada' : 'giradas'} para leer` : ''} · ${D.tables.size} tablas${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}${nS ? ` · ${nS} ${nS === 1 ? 'hoja SUSPENDIDA' : 'hojas SUSPENDIDAS'} (no se ${nS === 1 ? 'compara' : 'comparan'})` : ''}${side === 'C' && !D.tables.size ? ' · no se encontró una tabla de codificación en este PDF' : ''}`;
+  return `${d.name} · ${D.pages.length} pág. · ${D.pages.filter(p => p.kind === 'chart' && !p.textSheet).length} cartas${nTx ? ` · ${nTx} ${nTx === 1 ? 'hoja' : 'hojas'} de texto` : ''}${nH ? ` · ${nH} horizontal${nH === 1 ? '' : 'es'}` : ''}${nG ? ` · ${nG} ${nG === 1 ? 'girada' : 'giradas'} para leer` : ''} · ${D.tables.size} tablas${nNotes(D.pages) ? ` · ${notesTxt(nNotes(D.pages))}` : ''}${nR ? ` · ${nR} ${nR === 1 ? 'reporte' : 'reportes'}` : ''}${nS ? ` · ${nS} ${nS === 1 ? 'hoja SUSPENDIDA' : 'hojas SUSPENDIDAS'} (no se ${nS === 1 ? 'compara' : 'comparan'})` : ''}${side === 'C' && !D.tables.size ? ' · no se encontró una tabla de codificación en este PDF' : ''}`;
 }
 // arma los casilleros con los archivos que corresponden al modo actual; devuelve true si cambió alguno
 function distribute() {
   let changed = false;
-  for (const side of ['A', 'B', 'C', 'T']) {
+  for (const side of ['A', 'B', 'C', 'T', 'N']) {
     const fs = S.files.filter(f => slotOf(f) === side), prev = S.docs[side];
     const same = prev && prev.files && prev.files.length === fs.length && prev.files.every((f, i) => f === fs[i]);
     if (!same) {
@@ -3871,6 +4048,16 @@ function obsChanged() {
   if (S.results.length) { S.results = []; S.sel = null; $('res').classList.remove('show'); }
   buildPairs();
 }
+/* Al cargar la versión corregida de una carta que tenía comentarios del revisor, la anterior no se descarta: pasa al casillero de
+   la carta comentada. Lo mismo si se sueltan las dos juntas. Tiene que ser el mismo procedimiento. */
+function keepNoted(add) {
+  const isCh = f => (f.role === 'chart' || f.role === 'mixed') && !f.prev, proc = f => (f.data.pages.find(p => p.kind === 'chart' && !p.textSheet) || {}).proc, n = f => nNotes(f.data.pages);
+  for (const g of add.filter(isCh)) for (const f of add.concat(S.files).filter(f => f !== g && isCh(f) && n(f) && same(proc(f), proc(g)))) {
+    if (add.includes(f) ? n(g) > 0 : f.name === g.name && n(f) === n(g)) continue; // las dos comentadas, o el mismo archivo otra vez
+    S.files = S.files.filter(x => !x.prev); f.prev = true; return f;
+  }
+  return null;
+}
 async function loadFile(side, files) {
   files = [...(files || [])];
   // XML y KMZ van solos a su casillero aunque se suelten en otro
@@ -3889,7 +4076,7 @@ async function loadFile(side, files) {
       const pdf = await pdfjsLib.getDocument({ data: buf, isEvalSupported: false }).promise;
       const data = await E.readDocument(pdf, S.type);
       if (!data.pages.some(p => p.items.length > 20)) toast(file.name + ': el PDF no tiene texto legible (¿escaneado?). No se puede comparar automáticamente.');
-      add.push({ pdf, data, name: file.name, role: fileRole(data), drop: side, ver: side === 'B' ? 'B' : 'A' });
+      add.push({ pdf, data, name: file.name, role: fileRole(data), drop: side, ver: side === 'B' ? 'B' : 'A', prev: side === 'N' && !data.reports.size });
     } catch (err) { toast('No se pudo leer ' + file.name + ': ' + (err && err.message || err)); }
   }
   if (add.length) {
@@ -3899,12 +4086,14 @@ async function loadFile(side, files) {
     else if (rep && !['rc', 'rr', 'all'].includes(S.mode)) S.mode = 'rc';
     // en los modos de un solo procedimiento (reporte, carta, tabla) todo es la misma versión
     if (ROLE_SLOTS[S.mode]) for (const f of add) f.ver = 'A';
+    const kept = S.mode === 'rc' && side !== 'N' ? keepNoted(add) : null;
     // lo nuevo reemplaza a lo que estaba en el mismo casillero (o, si no se usa en este modo, al archivo del mismo tipo)
     const key = f => slotOf(f) || 'sin:' + f.role, keys = new Set(add.map(key));
     S.files = S.files.filter(f => !keys.has(key(f))).concat(add);
     renderSeg(); distribute();
     const moved = add.filter(f => slotOf(f) && slotOf(f) !== side);
-    if (moved.length) toast(moved.map(f => `${f.name} (${ROLE_NAME[f.role]}) → casillero ${SLOT_NAME[slotOf(f)]}`).join(' · '));
+    if (kept) toast(`${kept.name} tiene ${notesTxt(nNotes(kept.data.pages))}: queda como carta comentada, para controlar si se corrigieron`);
+    else if (moved.length) toast(moved.map(f => `${f.name} (${ROLE_NAME[f.role]}) → casillero ${SLOT_NAME[slotOf(f)]}`).join(' · '));
   }
   $('busy').classList.remove('on');
   buildPairs();
@@ -3912,7 +4101,7 @@ async function loadFile(side, files) {
 async function reread() {
   renderSeg();
   for (const f of S.files) { f.data = await E.readDocument(f.pdf, S.type); f.role = fileRole(f.data); }
-  for (const side of ['A', 'B', 'C', 'T']) delete S.docs[side];
+  for (const side of ['A', 'B', 'C', 'T', 'N']) delete S.docs[side];
   distribute(); buildPairs();
 }
 // Quita lo cargado en un casillero para poder cargar otro. Los resultados se borran porque dependen de ese archivo.
@@ -3926,7 +4115,7 @@ function clearFile(side) {
   $('file' + side).focus();
 }
 document.addEventListener('click', e => { if (!e.target.closest('#parkedDel')) return; S.files = S.files.filter(f => slotOf(f)); distribute(); buildPairs(); });
-for (const side of ['A', 'B', 'C', 'T', 'O']) {
+for (const side of ['A', 'B', 'C', 'T', 'N', 'O']) {
   const inp = $('file' + side), drop = $('drop' + side);
   $('del' + side).addEventListener('click', () => clearFile(side));
   inp.addEventListener('change', () => loadFile(side, inp.files));
@@ -3984,6 +4173,8 @@ function buildPairs() {
       }
     } else for (const c of cs) {
       const t = tb.find(t => t.proc === c.proc && t.side === c.side) || tb.find(t => t.proc === c.proc) || tb.find(t => same(baseProc(t.proc), baseProc(c.proc))) || (tb.length === 1 ? tb[0] : null);
+      const noted = S.docs.N || S.docs[c.side].data.pages.some(p => p.num === c.num && p.notes && p.notes.length);
+      if (!tb.length && noted) { const x = { side: 'N', label: S.docs.N ? S.docs.N.name : 'comentarios del revisor en el mismo PDF' }; P.push({ kind: 'cn', tag: 'Carta + comentarios · ', on: true, left: c, opts: [x], right: x }); }
       if (tb.length) P.push({ kind: 'ct', tag: 'Carta + tabla · ', on: !!t, left: c, opts: tb, right: t || null });
     }
   } else if (S.mode === 'tt') {
@@ -4097,6 +4288,16 @@ $('go').addEventListener('click', async () => {
   const o = opts(), R = [], doneT = new Set();
   const OB = S.mode === 'rc' && S.obs.length ? E.mergeObstacles(S.obs.map(x => x.data)) : null;
   const withObs = (rep, chart, fs) => OB ? fs.concat(E.arbitrate(E.compareObstacles(rep, chart, OB, fs)).map(f => ({ ...f, via: f.kind.toLowerCase() }))) : fs;
+  /* Comentarios del revisor: los de la versión anterior (casillero N) contra lo cargado, y los que traiga la propia versión cargada.
+     keep = hojas de este resultado ('B:1'…); lo que no se pudo ubicar en ninguna hoja sale una sola vez, en el primer resultado. */
+  let first = true;
+  const withNotes = async (fs, chart, keep) => {
+    const cur = ['B', 'T', 'C'].flatMap(sd => S.docs[sd] ? S.docs[sd].data.pages.map(x => ({ ...x, side: sd })) : []), k = x => x.side + ':' + x.num;
+    const main = chart ? cur.find(x => k(x) === chart) : null, own = cur.filter(x => keep.has(k(x)) && x.notes && x.notes.length), old = S.docs.N ? S.docs.N.data.pages.map(x => ({ ...x, side: 'N' })) : [];
+    const rows = await seenRows(E.compareNotes(old, cur, main).filter(f => f.pos || (f.at ? keep.has(k(f.at)) : first))).then(L => L.concat(E.compareNotes(own, cur, main))); first = false;
+    return rows.length ? E.mergeNotes(fs, rows) : fs;
+  };
+  const tabKeys = (side, t) => t.pages.map(n => side + ':' + n);
   $('busy').classList.add('on'); $('busyTxt').textContent = 'Comparando…';
   await new Promise(r => setTimeout(r, 30));
   try {
@@ -4134,7 +4335,7 @@ $('go').addEventListener('click', async () => {
           for (const f of fs) if (f.kind && f.kind !== 'Consistencia') f.via = f.kind.toLowerCase();
           res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side}, carta ${sd} y ${tc.length ? 'ARINC 424 C' : 'tabla ' + sd}: las tres comparaciones`;
         }
-        fs = withObs(R, chart, fs);
+        fs = await withNotes(withObs(R, chart, fs), sd + ':' + chart.num, new Set(pages.map(x => (x.side || sd) + ':' + x.num).concat(tabS.flatMap(x => tabKeys(x.side, x.t)))));
         E.locateInReport(R, fs); res.rep = { side: p.left.side }; // dónde está el dato de referencia en el reporte
       } else if (mode === 'rt') {
         const R = S.docs[p.left.side].data.reports.get(p.left.key), t = getTable(p.right.side, p.right.proc);
@@ -4142,7 +4343,7 @@ $('go').addEventListener('click', async () => {
         if ($('optCons').checked) fs = E.arbitrate(fs.concat(E.checkTable(t, { ...o, side: p.right.side })));
         res.title = `${R.proc || 'Reporte'} — reporte ${p.left.side} vs tabla ARINC 424 ${p.right.side}`;
         res.tabs = { T: { side: p.right.side, t } };
-        fs = withObs(R, null, fs);
+        fs = await withNotes(withObs(R, null, fs), null, new Set(tabKeys(p.right.side, t)));
         E.locateInReport(R, fs); res.rep = { side: p.left.side };
       } else if (mode === 'ro') {
         const R = S.docs[p.left.side].data.reports.get(p.left.key);
@@ -4160,6 +4361,12 @@ $('go').addEventListener('click', async () => {
         if ($('optCons').checked && !doneT.has(p.right.side + p.right.proc)) { doneT.add(p.right.side + p.right.proc); fs = fs.concat(E.checkTable(t, { ...o, side: p.right.side })); }
         res.img = { side: p.left.side, num: p.left.num };
         res.tabs = { T: { side: p.right.side, t } };
+        fs = await withNotes(fs, p.left.side + ':' + p.left.num, new Set([p.left.side + ':' + p.left.num, ...S.docs[p.left.side].data.pages.concat(S.docs.T ? S.docs.T.data.pages : []).filter(x => x.kind === 'chart' && x.textSheet).map(x => (S.docs.T && S.docs.T.data.pages.includes(x) ? 'T:' : p.left.side + ':') + x.num), ...tabKeys(p.right.side, t)]));
+      } else if (mode === 'cn') {
+        const id = p.left.side + ':' + p.left.num;
+        fs = await withNotes([], id, new Set([id, ...(S.docs.T ? S.docs.T.data.pages.map(x => 'T:' + x.num) : [])]));
+        res.title = `${p.left.proc || 'Carta'} — carta ${p.left.side}${p.left.num} vs comentarios del revisor`;
+        res.img = { side: p.left.side, num: p.left.num };
       } else if (mode === 'tt') {
         const a = getTable('A', p.left.proc), b = getTable('B', p.right.proc);
         fs = E.compareTables(a, b, o);
@@ -4169,6 +4376,9 @@ $('go').addEventListener('click', async () => {
       } else {
         const a = getPage('A', p.left.num), b = getPage('B', p.right.num);
         fs = E.compareChartsText(a, b, o);
+        // comentarios de A controlados en B, y los que tenga B (acá pos es el lugar en A y posB en B)
+        const nA = { ...a, side: 'A' }, nB = { ...b, side: 'B' };
+        fs.push(...(await seenRows(E.compareNotes([nA], [nB]))).concat(E.compareNotes([nB], [nB])).map(f => ({ ...f, posB: f.pos, pos: f.old.side === 'A' ? { x: f.old.x, y: f.old.y } : f.pos, old: null })));
         const v = await visualDiff(a, b);
         res.vis = v; res.img = { side: 'A', num: a.num };
         if (v.warn) fs.unshift({ kind: 'Carta vs carta', ref: 'Gráfico', field: 'Superposición', expected: '—', found: v.warn, status: 'REVISAR', note: 'Comprobá que se esté comparando la misma carta' });
@@ -4200,8 +4410,8 @@ $('go').addEventListener('click', async () => {
 });
 
 /* ---- render de páginas ---- */
-async function renderCanvas(side, num, width, cache = true) {
-  const key = `${side}:${num}:${width}`;
+async function renderCanvas(side, num, width, cache = true, plain = false) {
+  const key = `${side}:${num}:${width}${plain ? ':sin' : ''}`; // plain: sin los comentarios del revisor dibujados
   if (cache && S.cache.has(key)) return S.cache.get(key);
   const pg = S.docs[side].data.pages[num - 1], page = await S.docs[side].pdfs[pg ? pg.src : 0].getPage(pg ? pg.pnum : num);
   // misma orientación con la que se leyó el texto (cartas horizontales guardadas «acostadas»)
@@ -4209,7 +4419,7 @@ async function renderCanvas(side, num, width, cache = true) {
   const vp0 = page.getViewport({ scale: 1, rotation }), sc = width / vp0.width, vp = page.getViewport({ scale: sc, rotation });
   const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
   const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  await page.render({ canvasContext: ctx, viewport: vp, ...(plain ? { annotationMode: 0 } : {}) }).promise;
   const out = { c, sc }; if (cache) S.cache.set(key, out); return out;
 }
 
@@ -4299,10 +4509,27 @@ async function tableShots(r, fs, sel = null) {
   return groups;
 }
 
+/* Lo que el revisor mandó borrar y ya no figura como texto: se mira también el dibujo. En las cartas exportadas de MicroStation el
+   texto del PDF es una capa invisible y lo que se ve son trazos: pudo borrarse una cosa y no la otra. */
+async function seenRows(rows) {
+  const K = 5, M = 8, px = c => ({ data: c.getContext('2d').getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height });
+  // cada hoja se dibuja una vez, a K px por punto
+  const pages = new Map(), page = async p => { const k = p.side + ':' + p.num, pg = getPage(p.side, p.num); if (!pages.has(k)) pages.set(k, await renderCrop(p.side, p.num, 0, 0, pg.W, pg.H, K, true)); return pages.get(k); };
+  const cut = (c, p, w, h, m) => { const W = Math.round(w * K) + 2 * m, H = Math.round(h * K) + 2 * m, o = document.createElement('canvas'); o.width = W; o.height = H; const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.drawImage(c, -Math.round((p.x - w / 2) * K) + m, -Math.round((p.y - h / 2) * K) + m); return px(o); };
+  const out = [];
+  for (const f of rows) {
+    let still = false;
+    for (const q of f.ink || []) { const v = E.inkKept(cut(await page(q.from), q.from, q.w, q.h, 0), cut(await page(q.to), q.to, q.w, q.h, M), M); if (window.__ink) window.__ink.push([f.ref, v]); if (v != null && v >= INK_KEPT) still = true; }
+    const { ink, ...g } = f; out.push(still ? E.inkStill(g) : g);
+  }
+  return out;
+}
+const INK_KEPT = 0.85;
+
 /* ---- diferencia visual (carta vs carta): el cálculo vive en el motor (E.pixelDiff) ---- */
 async function visualDiff(pa, pb, sa = 'A', sb = 'B') {
   const WD = 1000;
-  const A = await renderCanvas(sa, pa.num, WD), B = await renderCanvas(sb, pb.num, WD);
+  const A = await renderCanvas(sa, pa.num, WD, true, true), B = await renderCanvas(sb, pb.num, WD, true, true);
   const px = c => ({ data: c.getContext('2d').getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height });
   const v = E.pixelDiff(px(A.c), px(B.c), A.sc);
   const ov = document.createElement('canvas'); ov.width = v.w; ov.height = v.h;
@@ -4343,9 +4570,11 @@ function renderList() {
   const fs = r.findings.filter(shown);
   const hidden = r.findings.length - fs.length;
   // qué se controló en cada par de documentos: si la ARINC coincide en todo, igual se ve que se comparó
-  const byK = new Map(); r.findings.filter(whoOk).forEach(f => { const c = byK.get(f.kind) || { n: 0, bad: 0, rev: 0 }; c.n++; if (f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO') c.bad++; else if (f.status === 'REVISAR') c.rev++; byK.set(f.kind, c); });
+  const byK = new Map(); r.findings.filter(f => whoOk(f) && f.kind !== 'Comentarios del revisor').forEach(f => { const c = byK.get(f.kind) || { n: 0, bad: 0, rev: 0 }; c.n++; if (f.status === 'DIFERENCIA' || f.status === 'NO ENCONTRADO') c.bad++; else if (f.status === 'REVISAR') c.rev++; byK.set(f.kind, c); });
   const kinds = byK.size > 1 ? `<p class="kinds"><b>Controles por par:</b> ${[...byK].map(([k, c]) => `<span>${esc(/^(Reporte|Carta) vs tabla$/.test(k) ? k + ' (ARINC)' : k)} <em>${c.n}</em> · ${c.bad || c.rev ? [c.bad && c.bad + ' a corregir', c.rev && c.rev + ' a revisar'].filter(Boolean).join(', ') : 'todo coincide'}</span>`).join('')}</p>` : '';
-  $('list').innerHTML = kinds + `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}${r.trio && f.who && f.status !== 'OK' ? `<span class="who2">corrige: ${f.who === 'ambos' ? f.whoTxt || 'carta o tabla' : f.who}</span>` : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
+  const cm = r.findings.filter(f => f.cmt && whoOk(f)), nc = k => cm.filter(f => f.cmt === k).length, sep = r.findings.some(f => f.cmt && f.old && f.old.side === 'N') || r.mode === 'cc';
+  const notes = cm.length ? `<p class="kinds"><b>Comentarios del revisor:</b> ${[[nc('OK'), 'corregido', 'corregidos'], [nc('DIFERENCIA'), sep ? 'sin corregir' : 'para corregir', sep ? 'sin corregir' : 'para corregir'], [nc('REVISAR'), 'para mirar a ojo', 'para mirar a ojo']].filter(x => x[0]).map(x => `<span><em>${x[0]}</em> ${x[0] === 1 ? x[1] : x[2]}</span>`).join('')}</p>` : '';
+  $('list').innerHTML = notes + kinds + `<table class="stack"><thead><tr><th>N°</th><th>Ítem</th><th>Esperado</th><th>Encontrado</th><th>Estado</th></tr></thead><tbody>${fs.map(f => `<tr class="f${S.sel === f.n ? ' sel' : ''}" data-n="${f.n}"><td class="n">${f.n}</td><td><b>${esc(f.ref)}</b><span class="note">${esc(f.field)}${f.kind === 'Consistencia' ? ' · consistencia interna' : f.via ? ' · ' + esc(f.via) : ''}${r.trio && f.who && f.status !== 'OK' ? `<span class="who2">corrige: ${f.who === 'ambos' ? f.whoTxt || 'carta o tabla' : f.who}</span>` : ''}</span></td><td class="v">${esc(f.expected)}</td><td class="v">${esc(f.found)}</td><td><span class="tag ${stCls(f.status)}"><span class="dot"></span>${ST[f.status]}</span>${f.note ? `<span class="note">${esc(f.note)}</span>` : ''}${r.ctx && (f.status === 'DIFERENCIA' || f.status === 'REVISAR') && f.kind === 'Carta vs carta' && f.ref !== 'Resumen' ? `<button type="button" class="mk" data-n="${f.n}">Marcar como esperado</button>` : ''}</td></tr>`).join('')}</tbody></table>` +
     (fs.length ? '' : '<div class="empty" style="margin:12px">Nada con los filtros actuales.</div>') +
     (hidden ? `<p class="hint" style="padding:0 12px 12px">${hidden} ítems ocultos por filtro. Tocá los contadores de arriba para mostrarlos.</p>` : '');
 }
@@ -4396,6 +4625,7 @@ function sheetGroups(fs) {
   }
   return [...m.values()];
 }
+const sheetKind = g => (getPage(g.side, g.num) || {}).kind === 'table' ? 'Tabla' : 'Hoja de texto';
 const sheetLabel = g => { const pg = getPage(g.side, g.num), d = S.docs[g.side]; return `${g.side === 'T' ? 'casillero «Hoja de texto»' : 'casillero ' + g.side}${pg && pg.fname && (d.pdfs.length > 1 || g.side === 'T') ? ' · ' + pg.fname : ''} pág. ${pg ? pg.pnum || pg.num : g.num}`; };
 // Barra para saltar dentro de la vista (carta, tabla, hoja de texto) con la cantidad de marcas de cada una;
 // al tocar una fila de la lista, la vista va sola a la imagen donde está su círculo.
@@ -4422,9 +4652,9 @@ async function appendSheets(v, r) {
   for (const g of sheetGroups(fs)) {
     const o = await renderCanvas(g.side, g.num, 1100), c = document.createElement('canvas'); c.width = o.c.width; c.height = o.c.height;
     drawMarkers(c.getContext('2d'), o.c, o.sc, g.fs, S.sel, atPos);
-    const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = `Hoja de texto · ${sheetLabel(g)}`; h.dataset.jump = 'Hoja de texto'; h.dataset.ns = g.fs.map(f => f.n).join(' '); v.appendChild(h);
+    const h = document.createElement('p'); h.className = 'tabcap'; h.textContent = `${sheetKind(g)} · ${sheetLabel(g)}`; h.dataset.jump = sheetKind(g); h.dataset.ns = g.fs.map(f => f.n).join(' '); v.appendChild(h);
     const box = document.createElement('div'); box.className = 'cv sheet'; box.appendChild(c); v.appendChild(box);
-    zoomable(box, `Hoja de texto · ${sheetLabel(g)}`, async () => {
+    zoomable(box, `${sheetKind(g)} · ${sheetLabel(g)}`, async () => {
       const o2 = await renderCanvas(g.side, g.num, ZW, false), h = document.createElement('canvas'); h.width = o2.c.width; h.height = o2.c.height;
       drawMarkers(h.getContext('2d'), o2.c, o2.sc, g.fs, S.sel, atPos); return h;
     });
@@ -4479,15 +4709,15 @@ async function appendReport(v, r) {
 /* ---- detalle del hallazgo elegido en la lista: recortes ampliados de cada archivo en el lugar del dato ----
    Se recorta de la hoja ya dibujada a 1600 px (la misma que usan las tablas) y se marca solo ese hallazgo.
    Tocar un recorte abre el visor en esa hoja completa, en ese punto; ‹ › pasan entre los recortes. */
-const DOCS_OF = { 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'] };
+const DOCS_OF = { 'Comentarios del revisor': ['carta comentada', 'carta'], 'Obstáculos vs reporte': ['archivo de obstáculos', 'reporte'], 'Obstáculos vs carta': ['archivo de obstáculos', 'carta'], 'Reporte vs carta': ['reporte', 'carta'], 'Reporte vs tabla': ['reporte', 'tabla'], 'Carta vs tabla': ['tabla', 'carta'], 'Tabla vs tabla': ['tabla A', 'tabla B'], 'Carta vs carta': ['carta A', 'carta B'] };
 // solo el área pedida de la hoja, dibujada directo del PDF con k px por pt (nítida aunque se vea grande)
-async function renderCrop(side, num, x, y, w, h, k) {
+async function renderCrop(side, num, x, y, w, h, k, plain = false) {
   const pg = getPage(side, num), page = await S.docs[side].pdfs[pg ? pg.src : 0].getPage(pg ? pg.pnum : num);
   const rotation = pg && pg.turn ? ((page.rotate || 0) + pg.turn) % 360 : undefined;
   const vp = page.getViewport({ scale: k, rotation, offsetX: -x * k, offsetY: -y * k });
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
   const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  await page.render({ canvasContext: ctx, viewport: vp }).promise;
+  await page.render({ canvasContext: ctx, viewport: vp, ...(plain ? { annotationMode: 0 } : {}) }).promise;
   return c;
 }
 async function cropTile(r, t) {
@@ -4516,6 +4746,9 @@ async function prependDetail(v, r) {
     const RM = repMarks(r, fsAll);
     for (const b of f.rep.slice(0, 3)) T.push({ f, doc: 'reporte', label: repLabel(r, b.num), side: r.rep.side, num: b.num, box: b, pad: [36, 22], min: [210, 60], hi: () => tableShot(r.rep.side, FULLPAGE, b.num, RM.get(b.num) || [{ n: f.n, status: f.status, box: b }], S.sel, ZW) });
   }
+  // la marca del revisor en la versión anterior, al lado de cómo quedó
+  if (f.old && f.old.side === 'N' && S.docs.N) { const g = f.old; T.push({ f, doc: 'carta comentada', label: 'Carta · ' + `${S.docs.N.pdfs.length > 1 ? (getPage('N', g.num) || {}).fname + ' ' : ''}pág. ${(getPage('N', g.num) || {}).pnum || g.num}`, side: 'N', num: g.num, pt: g, pad: [80, 48], min: [160, 96],
+    hi: async () => { const o = await renderCanvas('N', g.num, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height; drawMarkers(h.getContext('2d'), o.c, o.sc, fsAll.filter(x => x.old && x.old.side === 'N' && x.old.num === g.num), S.sel, x => x.old); return h; } }); }
   // carta vs carta: un recorte de cada carta, nítido desde su PDF (la superposición se ve en la hoja completa al ampliar)
   if (r.vis && f.pos && r.right && S.docs.B) {
     const numB = f.pageB || r.right.num, ptB = f.posB || f.pos;
@@ -4525,7 +4758,7 @@ async function prependDetail(v, r) {
       hi: async () => { const o = await renderCanvas('B', numB, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height; drawMarkers(h.getContext('2d'), o.c, o.sc, [f], S.sel, () => ptB); return h; } });
   } else if (r.img && f.pos) T.push({ f, doc: 'carta', label: 'Carta · ' + imgLabel(r), side: r.img.side, num: r.img.num, pt: f.pos, pad: [80, 48], min: [160, 96],
     hi: async () => { if (r.vis) { const h = document.createElement('canvas'); h.width = r.vis.canvas.width; h.height = r.vis.canvas.height; drawMarkers(h.getContext('2d'), r.vis.canvas, r.vis.sc, fsAll, S.sel); return h; } const o = await renderCanvas(r.img.side, r.img.num, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height; drawMarkers(h.getContext('2d'), o.c, o.sc, fsAll, S.sel); return h; } });
-  if (f.at && f.at.side && S.docs[f.at.side]) { const g = { side: f.at.side, num: f.at.num }; T.push({ f, doc: 'carta', label: 'Hoja de texto · ' + sheetLabel(g), side: g.side, num: g.num, pt: f.at, pad: [100, 34], min: [200, 68],
+  if (f.at && f.at.side && S.docs[f.at.side]) { const g = { side: f.at.side, num: f.at.num }; T.push({ f, doc: 'carta', label: sheetKind(g) + ' · ' + sheetLabel(g), side: g.side, num: g.num, pt: f.at, pad: [100, 34], min: [200, 68],
     hi: async () => { const o = await renderCanvas(g.side, g.num, ZW, false), h = document.createElement('canvas'); h.width = o.c.width; h.height = o.c.height; drawMarkers(h.getContext('2d'), o.c, o.sc, fsAll.filter(x => x.at && x.at.side === g.side && x.at.num === g.num), S.sel, atPos); return h; } }); }
   if (r.tabs) for (const c of (f.cells || []).slice(0, 2)) {
     const key = r.tabs.T ? 'T' : c.tab, tb = r.tabs[key]; if (!c.box || !tb || !S.docs[tb.side]) continue;
@@ -4851,7 +5084,7 @@ const tabPages = (side, t) => t.pages.map(n => getPage(side, n)).filter(Boolean)
    y el aeródromo leídos de la carta o la tabla), los archivos comparados y contra qué se comparó.
    noS: sin reporte o entre versiones (A vs B), que algo coincida no prueba que esté bien: la herramienta no pone S sola. */
 function chkSrc(r) {
-  if (!r || !r.left || !r.right || !S.docs[r.left.side] || !S.docs[r.right.side]) return null;
+  if (!r || !r.left || !r.right || !S.docs[r.left.side] || (r.mode !== 'cn' && !S.docs[r.right.side])) return null;
   const repOf = x => S.docs[x.side].data.reports.get(x.key), repFile = (x, R) => fileOfPage(x.side, (R.pages && R.pages[0]) || 1);
   if (r.mode === 'rc' || r.mode === 'rt') {
     const R = repOf(r.left), rf = repFile(r.left, R);
@@ -4869,6 +5102,10 @@ function chkSrc(r) {
   if (r.mode === 'ct') {
     const T = r.tabs.T, cf = fileOfPage(r.img.side, r.img.num), tf = fileOfPage(T.side, T.t.pages[0]);
     return { R: stubR(r.left.proc, [getPage(r.img.side, r.img.num)].concat(tabPages(T.side, T.t))), chartFile: cf, repFile: '', arincFile: tf, what: `carta «${cf}» contra tabla «${tf}»`, against: 'la tabla', noS: true };
+  }
+  if (r.mode === 'cn') {
+    const cf = fileOfPage(r.img.side, r.img.num);
+    return { R: stubR(r.left.proc, [getPage(r.img.side, r.img.num)]), chartFile: cf, repFile: '', arincFile: '', what: `carta «${cf}» contra los comentarios del revisor`, against: 'los comentarios del revisor', noS: true };
   }
   if (r.mode === 'tt') {
     const ta = r.tabs.A.t, tb = r.tabs.B.t, fa = fileOfPage('A', ta.pages[0]), fb = fileOfPage('B', tb.pages[0]);
@@ -5367,7 +5604,7 @@ async function buildPdf() {
             const o = await renderCanvas(g.side, g.num, 1400), c = document.createElement('canvas'); c.width = o.c.width; c.height = o.c.height;
             drawMarkers(c.getContext('2d'), o.c, o.sc, g.fs, null, atPos);
             newPage(false); y = head(`${L.label} · hoja de texto: ${g.fs.length}`, GCOL[L.key], M + 2);
-            const cap2 = capOf(`Hoja de texto · ${sheetLabel(g)}. Los números corresponden a la columna N° de la tabla de ${L.label.toLowerCase()}.`);
+            const cap2 = capOf(`${sheetKind(g)} · ${sheetLabel(g)}. Los números corresponden a la columna N° de la tabla de ${L.label.toLowerCase()}.`);
             y = stack([{ c, label: null }], y, BOTTOM() - y - cap2.h - 4) + 3;
             caption(cap2.l, y); y += cap2.h;
           }
