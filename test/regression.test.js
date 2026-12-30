@@ -1376,3 +1376,44 @@ test('STAR SADF: una coordenada mal copiada en la tabla no hace pasar por equivo
   const { pg } = await trio3('sadf'), t = [...(await readPdf(S('sadf-tabla.pdf'))).tables.values()][0]; // LANDA, DF423 y DF422 con la misma coordenada
   assert.ok(!E.compareChartTable(pg, t, E.DEFAULTS).some(f => f.field === 'Rótulo sobre su punto' || (f.field === 'Fijo' && f.status !== 'OK')));
 });
+
+const RE03 = ['re03-star-carta.pdf', 're03-star-tabla.pdf'].map(S);
+test('título de la ARINC: cada punto lleva su número y su letra (STAR RWY 03, falta el de KILIP en la hoja 1)', { skip: !RE03.every(f => fs.existsSync(f)) }, async () => {
+  const [C, T] = await Promise.all(RE03.map(readPdf)), pg = C.pages[0], t = [...T.tables.values()][0], G = 'LUTSO 2U - ESMOS 2U - OPKAN 2U - KILIP 2U';
+  const show = l => E.onceTitles(l).filter(f => f.status !== 'OK').map(f => `${f.status} ${f.ref}: ${f.expected} / ${f.found} (${E.whoOf(f)})`);
+  const real = E.onceTitles([...E.compareChartTable(pg, t, E.DEFAULTS), ...E.checkTable(t, E.DEFAULTS)]), bad = real.filter(f => f.status !== 'OK');
+  assert.strictEqual(bad.length, 1, 'un solo aviso en todo el par'); assert.strictEqual(bad[0].field, 'Designador del título'); assert.match(bad[0].note, /Falta el número y la letra.*La carta dice «KILIP 2U»/);
+  const b = bad[0].cells[0]; assert.strictEqual(b.page, 1); assert.ok(b.box.x > 380 && b.box.y < 65 && b.box.w < 60, 'marca KILIP en el título, no el renglón entero');
+  // en la checklist cada valor va con su documento: lo que está mal es el título de la tabla
+  const o = E.checklistFill([{ text: 'ENCABEZADO:\n-Identificación del procedimiento' }], [{ ...bad[0], n: 1 }], null).items[0];
+  assert.match(o.obs.join(' '), /carta «KILIP 2U», tabla «KILIP»/); assert.match(o.acts.join(' '), /según la carta: KILIP 2U/);
+  // con otros títulos: c (carta; null = sin carta) y las dos hojas de la tabla
+  const set = (p, x) => ({ ...p, runs: p.runs.map(r => /^LUTSO2U-/.test(r.t) ? { ...r, s: x, t: x.replace(/\s+/g, '') } : r) });
+  const go = (c, h1, h2) => { const tb = { ...t, titles: [E.titleIds(set(T.pages[0], h1)), E.titleIds(set(T.pages[1], h2))] }; return show([...(c ? E.compareChartTable(set(pg, c), tb, E.DEFAULTS) : []), ...E.checkTable(tb, E.DEFAULTS)]); };
+  const K = G.replace('KILIP 2U', 'KILIP'), W = 'Título de la tabla · hoja';
+  assert.deepStrictEqual(go(G, G, G), []); assert.deepStrictEqual(go(G, G.replace(/ - /g, ' – '), G), [], 'el guion largo es lo mismo');
+  assert.deepStrictEqual(go(null, K, G), [`DIFERENCIA ${W} 1: KILIP 2U / KILIP (tabla)`], 'sin carta, contra la otra hoja');
+  assert.deepStrictEqual(go(null, K, K), [`DIFERENCIA ${W}s 1 y 2: KILIP + número y letra / KILIP (tabla)`], 'sin nada contra qué comparar también se ve, una vez');
+  assert.deepStrictEqual(go(K, G, G), ['DIFERENCIA Título de la carta: KILIP 2U / KILIP (carta)']);
+  assert.deepStrictEqual(go(G, G.replace('OPKAN 2U', 'OPKAN 2'), G), [`DIFERENCIA ${W} 1: OPKAN 2U / OPKAN 2 (tabla)`]); assert.deepStrictEqual(go(G, G.replace('OPKAN 2U', 'OPKAN U'), G), [`DIFERENCIA ${W} 1: OPKAN 2U / OPKAN U (tabla)`]);
+  assert.deepStrictEqual(go(G, G, G.replace('OPKAN 2U', 'OPKAN 2T')), [`DIFERENCIA ${W} 2: OPKAN 2U / OPKAN 2T (ambos)`]);
+  assert.deepStrictEqual(go(G, G.replace('KILIP', 'KILIX'), G), [`DIFERENCIA ${W} 1: KILIP 2U / KILIX 2U (ambos)`]);
+  assert.deepStrictEqual(go(G, G.replace(' - KILIP 2U', ''), G), [`DIFERENCIA ${W} 1: KILIP 2U / — (ambos)`]);
+  assert.deepStrictEqual(go('LUTSO', 'LUTSO 2U', 'LUTSO 2U').filter(x => /carta:/.test(x)), ['DIFERENCIA Título de la carta: LUTSO 2U / LUTSO (carta)'], 'con un solo punto');
+  // el rótulo del cuerpo de la carta tiene que decir lo mismo que el título
+  const lab = E.compareChartTable({ ...pg, runs: pg.runs.map(r => r.t === 'LUTSO2U' ? { ...r, t: 'LUTSO2V', s: 'LUTSO 2V' } : r) }, t, E.DEFAULTS).filter(f => f.field === 'Designador en la carta');
+  assert.strictEqual(lab.length, 1); assert.strictEqual(lab[0].expected, 'LUTSO 2U');
+});
+
+test('títulos de SID y STAR: todas las muestras correctas pasan sin avisos', async () => {
+  const L = fs.readdirSync(path.join(__dirname, '..', 'samples')).filter(f => /-(tabla|arinc)\.pdf$/.test(f) && !/iac|re03/.test(f)); let n = 0;
+  for (const d of await Promise.all(L.map(f => readPdf(S(f))))) for (const t of d.tables.values()) { n++; assert.ok(t.titles.every(x => x && x.ids.length && x.ids.every(i => i.id)), t.proc); assert.deepStrictEqual(E.checkTable(t, E.DEFAULTS).filter(f => f.des), []); }
+  if (L.length) assert.ok(n >= L.length);
+});
+
+test('reporte, carta y tabla: un designador incompleto en la carta sale una sola vez, aunque esté completo en otro rótulo', { skip: !have3('sadf') }, async () => {
+  const { R, pg } = await trio3('sadf'), t = [...(await readPdf(S('sadf-tabla.pdf'))).tables.values()][0];
+  const cut = { ...pg, runs: pg.runs.map(r => /^SNT1U-LANDA1U-/.test(r.t) ? { ...r, t: r.t.replace('LANDA1U', 'LANDA'), s: r.s.replace('LANDA1U', 'LANDA') } : r).concat([{ s: 'LANDA 1U', t: 'LANDA1U', x: 200, y: 200, x0: 190, y0: 200, ang: 0, len: 20, h: 6 }]) };
+  const all = p => E.arbitrate([...E.compareReportChart(R, { pages: [p], tables: [t] }, E.DEFAULTS).filter(f => f.kind !== 'Reporte vs tabla'), ...E.compareReportTable(R, t, { ...E.DEFAULTS, full: true, side: 'C' }), ...E.compareChartTable(p, t, E.DEFAULTS), ...E.checkTable(t, { ...E.DEFAULTS, side: 'C' })]).filter(f => f.status !== 'OK' && /^Designador/.test(f.field));
+  assert.deepStrictEqual(all(pg), []); const l = all(cut); assert.strictEqual(l.length, 1, l.map(f => f.kind + f.ref + f.expected).join('\n')); assert.strictEqual(l[0].who, 'carta'); assert.match(l[0].note, /LANDA1U/);
+});

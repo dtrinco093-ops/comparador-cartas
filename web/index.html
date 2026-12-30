@@ -485,6 +485,33 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     }
     return out;
   }
+  // Designadores del título, uno por uno: punto + número + letra («KILIP 2U»; con variantes, «ILPAR 2M/2N»). Se leen también los
+  // incompletos, que antes hacían descartar el renglón entero sin avisar. null: el título no es de SID ni STAR.
+  const DES_ITEM = /^([A-Z]{2,5})\s*(\d\s?[A-Z](?:\s*\/\s*\d\s?[A-Z])*)$/;
+  function readDesig(txt) {
+    return String(txt || '').toUpperCase().split(/\s*[-–—]\s*|\s*\/\s*(?=[A-Z]{2})/).map(x => x.trim()).filter(Boolean).map(raw => {
+      const m = raw.match(DES_ITEM);
+      return m ? { name: m[1], id: m[2].replace(/\s/g, ''), raw, txt: m[1] + ' ' + m[2].replace(/\s/g, '') } : { name: (raw.match(/^[A-Z]{2,5}(?![A-Z])/) || [raw])[0], id: '', raw, txt: raw };
+    });
+  }
+  function titleIds(pg) {
+    const runs = pg.runs || [], base = runs.filter(r => /(SID|STAR)(RNP|RNAV|GNSS)?RWY\d{2}[LRC]?$/.test(r.t)), flat = r => Math.abs(r.ang || 0) < 3, hd = pg.kind === 'table' ? tableHead(pg) : null;
+    const b = base.find(r => flat(r) && r.y < (hd ? hd.seq.y : pg.H * 0.2)) || base.find(r => Math.abs(Math.abs(r.ang || 0) - 90) < 5); if (!b) return null;
+    // en la carta el título va alineado con el tipo de procedimiento; al lado está la ciudad, que también es una palabra suelta
+    const lines = flat(b) ? runs.filter(r => r !== b && flat(r) && r.y > b.y + 3 && (hd ? r.y < hd.seq.y - 6 : r.y < b.y + 26 && r.x0 + r.len > b.x0 + b.len * 0.5)).sort((p, q) => p.y - q.y) : runs.filter(r => r !== b && Math.abs(r.ang - b.ang) < 5 && Math.hypot(r.x - b.x, r.y - b.y) < 400);
+    const out = [];
+    for (const r of lines) {
+      const it = readDesig(flat(b) ? r.s : r.t), full = it.filter(x => x.id).length;
+      // un renglón es de designadores si alguno está completo o, sin ninguno completo, si va pegado al título y son solo nombres de punto
+      if (!full && !(flat(b) && !out.length && r.y - b.y < 20 && it.length && it.every(x => /^[A-Z]{2,5}(\s*\d{1,2}|\s+[A-Z])?$/.test(x.raw)))) continue;
+      if (!full && out.length) continue;
+      if (it.some(x => !x.id && !/^[A-Z]{2,5}\s*[A-Z0-9]{0,3}$/.test(x.raw))) continue; // otra cosa con guiones, no un título
+      if (!flat(b) && out.length) continue;
+      let from = 0; const S = (flat(b) ? r.s : r.t).toUpperCase();
+      for (const x of it) { const k = Math.max(from, S.indexOf(x.raw, from)), u = r.len / Math.max(1, S.length); from = k + x.raw.length; out.push({ ...x, run: r, box: flat(b) ? wordsBox([{ s: x.raw, x: r.x0 + k * u, y: r.y, len: x.raw.length * u, h: r.h || 7 }]) : null, pos: flat(b) ? { x: r.x0 + (k + x.raw.length / 2) * u, y: r.y } : { x: r.x, y: r.y } }); }
+    }
+    return { page: pg.num, ids: out, base: b, box: wordsBox([{ s: b.s, x: b.x0, y: b.y, len: b.len, h: b.h || 7 }]) };
+  }
   // Hoja con el sello "SUSPENDIDA" (palabra sola en letra grande, en general roja y en diagonal): no se compara.
   // Se exige la palabra sola y de al menos 12 pt para no confundirla con una nota como "procedimiento suspendido".
   const isSuspended = pg => (pg.runs || []).some(r => /^(SUSPENDID[AO]|SUSPENDED)$/.test(r.t) && (r.h || 0) >= 12);
@@ -950,7 +977,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       const key = pg.proc || ('Tabla pág. ' + pg.num);
       if (!map.has(key)) map.set(key, { proc: key, title: pg.title, pages: [], rows: [], margins: [], named: !!pg.proc, part: pg.part || 1, of: pg.of || 1, lastPart: pg.part || 1 });
       map.get(key).lastPart = pg.part || 1;
-      const t = map.get(key); t.pages.push(pg.num); t.rows.push(...rows); t.margins.push(marginInfo(pg));
+      const t = map.get(key); t.pages.push(pg.num); t.rows.push(...rows); t.margins.push(marginInfo(pg)); (t.titles = t.titles || []).push(titleIds(pg));
       (t.areas = t.areas || {})[pg.num] = rows.area || null;
     }
     return new Map(joinTables([...map.values()]).map(t => [t.proc, t]));
@@ -977,7 +1004,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       const i = out.findIndex(u => joinable(u, t));
       if (i < 0) { out.push(t); continue; }
       const u = out[i], best = !u.named || (t.named && t.proc.length > u.proc.length) ? t : u;
-      out[i] = { ...u, proc: best.proc, title: best.title, named: u.named || t.named, lastPart: t.lastPart, of: Math.max(u.of || 1, t.of || 1), unread: (u.unread || 0) + (t.unread || 0), pages: u.pages.concat(t.pages), rows: u.rows.concat(t.rows), margins: (u.margins || []).concat(t.margins || []), areas: { ...(u.areas || {}), ...(t.areas || {}) } };
+      out[i] = { ...u, proc: best.proc, title: best.title, named: u.named || t.named, lastPart: t.lastPart, of: Math.max(u.of || 1, t.of || 1), unread: (u.unread || 0) + (t.unread || 0), pages: u.pages.concat(t.pages), rows: u.rows.concat(t.rows), titles: (u.titles || []).concat(t.titles || []), margins: (u.margins || []).concat(t.margins || []), areas: { ...(u.areas || {}), ...(t.areas || {}) } };
     }
     // una hoja con formato de tabla de la que no salió ninguna fila no es otra tabla: se anota para avisarlo
     for (const b of blank) { const i = Math.max(0, out.findIndex(u => u.proc === b.proc)); out[i] = { ...out[i], unread: (out[i].unread || 0) + (b.unread || 0) + b.pages.length }; }
@@ -1157,7 +1184,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
 
   /* --- Consistencia interna de una tabla --- */
   function checkTable(t, opt) {
-    const out = [];
+    const out = checkTitles(t, opt.side).map(f => ({ ...f, proc: t.proc, kind: 'Consistencia', sides: ['título correcto', 'tabla'] }));
     const tolD = opt.tolDist, tolC = opt.tolCourse;
     // variación de cada fila (magnético − verdadero, −180 a 180) y la mediana de la tabla
     const mt = r => /^\d{3}/.test(r.crsM || '') && /^\d/.test(r.crsT || '') ? angDiff(parseInt(r.crsM, 10), +r.crsT) : null;
@@ -1289,6 +1316,58 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
   };
   /* La tabla está incompleta: el título dice «1/2» y hay una sola hoja, o de una hoja no se pudo leer ninguna fila. Sin este aviso,
      los fijos que están en esa hoja salen como errores de la carta o del reporte. */
+  /* ---------- Títulos de SID y STAR: cada punto con su número y su letra ----------
+     ref: el título contra el que se controla, { src: 'la carta' | 'el reporte', ids }. Sin ref, las hojas de la tabla se controlan entre sí.
+     opt.bad: solo los títulos mal escritos en sí mismos (para una carta sola). */
+  const DES_FIELD = 'Designador del título';
+  function titleRows(sheets, ref, opt = {}) {
+    sheets = (sheets || []).filter(Boolean); const out = [], at = s => opt.where === 'carta' ? 'Título de la carta' : `Título de la tabla · hoja ${sheets.indexOf(s) + 1}`;
+    const add = (s, it, o) => out.push({ ref: at(s), field: DES_FIELD, status: 'DIFERENCIA', ...o, des: [(it ? it.name : o.expected.split(' ')[0]) + '|' + (opt.where || 'tabla' + s.page)], _at: [{ it, s }] });
+    const by = l => { const m = new Map(); for (const x of l) if (x.id) m.set(x.name, (m.get(x.name) || new Set()).add(x.id)); return m; }, txt = l => l.map(x => x.txt).join(' - ');
+    const names = l => new Set(l.map(x => x.name));
+    // entre hojas manda el título más completo que más se repite
+    const main = sheets.slice().sort((a, b) => b.ids.filter(x => x.id).length - a.ids.filter(x => x.id).length || sheets.filter(x => txt(x.ids) === txt(b.ids)).length - sheets.filter(x => txt(x.ids) === txt(a.ids)).length)[0];
+    for (const s of sheets) {
+      const R = ref && ref.ids.length ? ref : s !== main && !opt.where ? { src: `la hoja ${sheets.indexOf(main) + 1}`, ids: main.ids } : null, want = R ? by(R.ids) : new Map(), RN = R ? names(R.ids) : null, all = by(sheets.flatMap(x => x.ids).concat(ref ? ref.ids : []));
+      if (!s.ids.length) { add(s, null, { fault: opt.where || 'tabla', expected: R ? txt(R.ids) : 'punto, número y letra', found: '—', status: R ? 'DIFERENCIA' : 'REVISAR', note: 'No se leyó ningún designador debajo del título' }); continue; }
+      const extra = RN ? s.ids.filter(x => !RN.has(x.name)) : [], lost = R ? R.ids.filter(x => !names(s.ids).has(x.name)) : [];
+      for (const it of s.ids) {
+        const known = all.get(it.name), W = want.get(it.name);
+        if (!it.id) {
+          const src = known ? (want.get(it.name) ? R.src[0].toUpperCase() + R.src.slice(1) : 'Otra hoja') : '';
+          add(s, it, { fault: opt.where || 'tabla', expected: known ? `${it.name} ${[...known].join(' o ')}` : `${it.name} + número y letra`, found: it.txt, note: `${it.raw === it.name ? 'Falta el número y la letra' : /\d/.test(it.raw) ? 'Falta la letra o está mal escrito' : 'Falta el número o está mal escrito'}: cada punto del título lleva su identificador${src ? ` · ${src} dice «${it.name} ${[...known].join(' o ')}»` : ''}` });
+        } else if (W && !W.has(it.id)) add(s, it, { expected: `${it.name} ${[...W].join(' o ')}`, found: it.txt, note: `No coincide con ${R.src}` });
+        else if (extra.includes(it)) { const l = lost.shift(); add(s, it, l ? { expected: l.txt, found: it.txt, note: `No coincide con ${R.src}` } : { expected: '—', found: it.txt, note: `No figura en el título de ${R.src.replace(/^el /, 'l ')}`.replace('de l ', 'del ') }); }
+        if (it.id && s.ids.find(x => x.name === it.name && x.id === it.id) !== it) add(s, it, { fault: opt.where || 'tabla', expected: 'una sola vez', found: it.txt, note: 'El mismo designador está repetido en el título' });
+      }
+      for (const l of lost) add(s, null, { expected: l.txt, found: '—', note: `Está en ${/^la hoja/.test(R.src) ? R.src : 'el título de ' + R.src} y falta acá`.replace('de el ', 'del ') });
+    }
+    // lo mismo en varias hojas es un solo hallazgo, con el lugar marcado en cada una
+    const uni = new Map();
+    for (const f of out) { const k = [f.expected, f.found, f.note].join('|'), u = uni.get(k); if (u) { u._at.push(...f._at); u.des.push(...f.des); } else uni.set(k, f); }
+    for (const f of uni.values()) if (f._at.length > 1) { const n = [...new Set(f._at.map(x => sheets.indexOf(x.s) + 1))]; if (n.length > 1) f.ref = `Título de la tabla · hojas ${n.slice(0, -1).join(', ')} y ${n[n.length - 1]}`; }
+    return [...uni.values()];
+  }
+  // las filas de título, con la celda marcada en la tabla o la posición en la carta
+  const titleCells = (l, tab) => l.map(({ _at, ...f }) => F({ ...f, page: _at[0].s.page, side: tab, cells: _at.map(x => ({ tab: tab || 'T', page: x.s.page, box: (x.it && x.it.box) || x.s.box })) }));
+  function checkTitles(t, side) {
+    if (!(t.titles || []).some(Boolean)) return [];
+    const l = titleRows(t.titles), fx = new Set(t.rows.map(r => r.fix));
+    // un punto del título que no está en ninguna fila de la tabla (con todas las hojas cargadas)
+    if (!missingSheets(t)) for (const s of (t.titles || []).filter(Boolean)) for (const it of s.ids) if (it.id && !fx.has(it.name) && !l.some(f => f._at.some(x => x.it === it))) l.push({ ref: `Título de la tabla · hoja ${t.titles.filter(Boolean).indexOf(s) + 1}`, field: DES_FIELD, status: 'REVISAR', expected: 'un punto de la tabla', found: it.txt, note: `${it.name} no está en ninguna fila de la tabla`, des: [it.name + '|tabla' + s.page], _at: [{ it, s }] });
+    return titleCells(l, side);
+  }
+  // El mismo error de título visto en varias comparaciones va una sola vez (la primera: contra el reporte o la carta, que dicen qué va).
+  // Las hojas de la tabla se comparan entre sí solo si ninguna otra comparación habla de ese punto.
+  function onceTitles(fs) {
+    const seen = new Set(), rep = fs.find(f => f.kind === 'Reporte vs carta' && f.field === 'Designadores' && f.status !== 'OK'), nm = f => (f.expected + ' ' + f.found).match(/[A-Z]{2,5}(?= |$)/g) || [];
+    const said = new Set(fs.filter(f => f.des && f.kind !== 'Consistencia' && f.fault !== 'carta').flatMap(nm));
+    return fs.filter(f => f.kind !== 'Consistencia').concat(fs.filter(f => f.kind === 'Consistencia')).filter(f => {
+      if (!f.des) return true;
+      if (f.des.every(d => seen.has(d)) || (f.kind === 'Consistencia' && /la hoja \d/.test(f.note) && !f.fault && nm(f).some(n => said.has(n))) || (rep && f.fault === 'carta' && tok(rep.note).includes(tok(f.expected)))) return false;
+      f.des.forEach(d => seen.add(d)); return true;
+    });
+  }
   function missingSheets(t) {
     const n = t.pages.length + (t.unread || 0), of = Math.max(t.of || 1, n); if (!t.unread && n >= of) return null;
     return { ref: 'Tabla ARINC 424', field: 'Hojas de la tabla', expected: `${of} ${of === 1 ? 'hoja' : 'hojas'}`, found: t.unread ? `${t.unread} sin leer` : `${n} ${n === 1 ? 'cargada' : 'cargadas'}`, status: 'REVISAR',
@@ -1335,6 +1414,25 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const stand = new Map();
     const occT = fx => { const o = badLab.has(fx) ? [] : occ(fx); return o.length ? o : stand.has(fx) ? [stand.get(fx)] : thrPos.has(fx) ? [thrPos.get(fx)] : []; };
     const lack = missingSheets(t); if (lack) out.push(F({ ...base, ...lack }));
+    // 0) Título: los mismos designadores en la carta y en cada hoja de la tabla, y cada uno con su número y letra
+    const T = titleIds(pg), sheets = (t.titles || []).filter(Boolean);
+    if (T) {
+      if (sheets.length) {
+        const l = titleCells(titleRows(sheets, { src: 'la carta', ids: T.ids }), 'T'), ref = sheets.slice().sort((a, b) => b.ids.filter(x => x.id).length - a.ids.filter(x => x.id).length)[0];
+        // lo esperado sale de la carta y lo encontrado es de la tabla, al revés que en el resto de carta vs tabla
+        out.push(...l.map(f => ({ ...f, ...base, sides: ['carta', 'tabla'], pos: (T.ids.find(x => f.expected.split(' ')[0] === x.name) || T.ids.find(x => f.found.split(' ')[0] === x.name) || { pos: { x: T.base.x, y: T.base.y } }).pos })));
+        const c = titleRows([T], { src: 'la tabla', ids: ref.ids }, { where: 'carta' }).filter(f => f.fault);
+        out.push(...c.map(({ _at, ...f }) => F({ ...base, ...f, pos: _at[0].it ? _at[0].it.pos : { x: T.base.x, y: T.base.y } })));
+        if (!l.length && !c.length && T.ids.length) out.push(F({ ...base, ref: 'Título', field: DES_FIELD, expected: T.ids.map(x => x.txt).join(' - '), found: 'igual en la tabla', pos: { x: T.base.x, y: T.base.y } }));
+      }
+      // rótulos del cuerpo de la carta («LUTSO 2U» en un recuadro o sobre la ruta): el mismo designador que en el título
+      const W = new Map(); for (const x of T.ids) if (x.id) W.set(x.name, (W.get(x.name) || []).concat(x.id.split('/')));
+      const own = new Set(T.ids.map(x => x.run)), said = new Set();
+      for (const r of pg.runs) {
+        const m = !own.has(r) && r.t.match(/^([A-Z]{2,5})(\d[A-Z])$/); if (!m || !W.has(m[1]) || W.get(m[1]).includes(m[2]) || tableFixes.has(r.t) || said.has(r.t)) continue; said.add(r.t);
+        out.push(F({ ...base, ref: 'Rótulo de la carta', field: 'Designador en la carta', expected: W.get(m[1]).map(x => m[1] + ' ' + x).join(' o '), found: r.s, status: 'DIFERENCIA', note: 'No coincide con el título de la carta', fault: 'carta', sides: ['título de la carta', 'carta'], pos: r }));
+      }
+    }
     // 1) Fijos de la tabla en la carta
     for (const fx of tableFixes) {
       const o = occ(fx);
@@ -2340,6 +2438,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     // 5 · identificación (+ designadores en SID/STAR)
     const pid = sec1(R, 'procId');
     if (pid) { const ls = pid.lines.map(l => l.text.replace(/\s{2,}/g, ' ').trim()).filter(Boolean); R.procBase = normProc(ls[0] || ''); R.desig = normProc(ls.slice(1).reduce((a, l) => !a ? l : /-\s*$/.test(a) || /^-/.test(l) || (/^\d[A-Z]\b/.test(l) && /(^|[\s-])[A-Z]{3,5}$/.test(a)) ? a + ' ' + l : a + ' - ' + l, '')); }
+    R.desigIds = readDesig(R.desig);
     R.proc = (R.procBase || '') + (R.desig ? ' · ' + R.desig : '');
     R.adName = normProc(txt('adName'));
     R.icao = (txt('icao').match(/\b[A-Z]{4}\b/) || [''])[0];
@@ -2764,7 +2863,8 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     }
     if (R.desig) {
       const want = R.desig.split(/\s*-\s*/).map(tok).filter(Boolean);
-      const got = runs.map(r => r.t).filter(t => DESIG_T.test(t)).flatMap(t => t.split('-'));
+      // se mira el título: el mismo designador en un rótulo del cuerpo de la carta no tapa que en el título esté incompleto
+      const T = titleIds(pg), got = T && T.ids.length ? T.ids.map(x => tok(x.raw)) : runs.map(r => r.t).filter(t => DESIG_T.test(t)).flatMap(t => t.split('-'));
       const miss = want.filter(w => !got.includes(w)), extra = got.filter(g => !want.includes(g) && /^[A-Z]{3,5}\d[A-Z]$/.test(g));
       add({ ref: 'Título', field: 'Designadores', expected: R.desig, found: got.length ? [...new Set(got)].join(' - ') : '—', status: miss.length ? (got.length ? 'DIFERENCIA' : 'NO ENCONTRADO') : 'OK', note: miss.length ? 'Faltan en la carta: ' + miss.join(', ') + (extra.length ? ' · de más: ' + extra.join(', ') : '') : '' });
     }
@@ -3316,6 +3416,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const out = [], base = { kind: 'Reporte vs tabla', proc: t.proc }, sd = opt.side;
     const cells = (r, ...ks) => sd ? cellsOf(...ks.map(k => cellOf(r, k, sd))) : undefined;
     const lack = missingSheets(t); if (lack) out.push(F({ ...base, ...lack }));
+    if (R.desig && R.desigIds) out.push(...titleCells(titleRows(t.titles, { src: 'el reporte', ids: R.desigIds }), sd).map(f => ({ ...f, ...base })));
     const seen = new Set();
     for (const r of t.rows) {
       if (!r.fix || seen.has(r.fix)) continue; seen.add(r.fix);
@@ -3430,6 +3531,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
      - La consistencia interna de distancia se omite cuando el reporte ya controló esa celda (es la fuente). */
   // Qué archivo hay que corregir: 'carta', 'tabla' o 'ambos' (carta vs tabla sin desempate del reporte, o «definir cuál vale»).
   function whoOf(f) {
+    if (f.fault) return f.fault;
     if (f.kind === 'Reporte vs tabla' || f.kind === 'Consistencia' || f.field === 'ARINC vs altitud mínima') return 'tabla';
     if (f.kind === 'Carta vs tabla') return 'ambos';
     if (f.kind === 'Obstáculos vs carta' || f.kind === NOTE_KIND) return 'carta';
@@ -3437,6 +3539,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return 'carta';
   }
   function arbitrate(fs) {
+    fs = onceTitles(fs);
     const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^Distancia \(NM\)$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
     const out = [], once = new Set();
     for (const f of fs) {
@@ -3772,7 +3875,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     const r = String(f.ref || ''), d = String(f.field || '');
     const m = r.match(/^(\d{1,2})[a-z]?\.\s/);
     if (m) return { num: +m[1], keys: /Missed|frustrada/i.test(r) ? ['missed'] : ['notes'] };
-    if (/^(Carta del procedimiento|Procedimiento|Designadores)$/.test(d)) return { keys: ['procId'] };
+    if (/^(Carta del procedimiento|Procedimiento|Designadores|Designador del título)$/.test(d)) return { keys: ['procId'] };
     if (d === 'Nombre del AD') return { keys: ['adName'] };
     if (d === 'Indicador OACI') return { keys: ['icao'] };
     if (d === 'AD ELEV') return { keys: ['adElev'] };
@@ -3919,7 +4022,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
       // opt.noS: comparaciones entre versiones (A vs B) o sin reporte: que coincidan no prueba que el dato esté bien
       it.st = bad.length ? 'N' : vi && /^\s*N\/A\s*$/i.test(it.text) ? 'NA' : !rev.length && ok.length && full && !opt.noS ? 'S' : '';
       for (const f of bad) {
-        const fd = cut(f.found), [ref, where] = CHK_SIDES[f.kind] || CHK_SIDES['Reporte vs carta'];
+        const fd = cut(f.found), [ref, where] = f.sides || CHK_SIDES[f.kind] || CHK_SIDES['Reporte vs carta'];
         it.obs.push(`N° ${f.n} · ${cut(f.ref, 40)} · ${f.field}: ${ref} «${cut(f.expected)}», ${where} ${/«/.test(fd) ? fd : '«' + fd + '»'}`);
         it.acts.push(`${f.status === 'NO ENCONTRADO' ? 'Agregar' : 'Corregir'} ${cut(f.ref, 40)} (${f.field}) según ${/^(tabla|carta)/.test(ref) ? 'la ' : 'el '}${ref}: ${cut(f.expected, 90)} [N° ${f.n}]`);
       }
@@ -3931,7 +4034,7 @@ table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-bl
     return { items: out, loose };
   }
 
-  const API = { readNotes, readAsk, compareNotes, mergeNotes, inkKept, inkStill, elevMarks, checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
+  const API = { onceTitles, titleIds, readNotes, readAsk, compareNotes, mergeNotes, inkKept, inkStill, elevMarks, checklistFill, chkSource, locateInReport, compareReportChart, compareReportTable, arbitrate, whoOf, compareReports, textMatch, georef, parseReport, collectReports, isReportPage, parseCoordR, symbolDiff, symbolFindings, SYMBOLS: SYMBOLS.map(([id, label, , , real]) => ({ id, label, real: !!real })), statusLayers, marginInfo, compareMargins, checkMarginsFile, drawingFindings, colorName, validateRule, applyExpected, buildRuns, pixelDiff, checkFixRegistry, procName, extractPage, readDocument, classifyPage, parseTablePage, collectTables, joinTables, fixesOf, obstacleXmlReader, parseObstacleKml, mergeObstacles, compareObstacles, checkTable, compareTables, compareChartTable, compareChartsText, inverse, parseCoord, chartLabels, DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.CartaEngine = API;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -4418,7 +4521,7 @@ $('go').addEventListener('click', async () => {
         const pg = getPage(p.left.side, p.left.num), t = getTable(p.right.side, p.right.proc);
         fs = E.compareChartTable(pg, t, o);
         res.title = `${p.left.proc || 'Carta'} — carta ${p.left.side}${p.left.num} vs tabla ${p.right.side}`;
-        if ($('optCons').checked && !doneT.has(p.right.side + p.right.proc)) { doneT.add(p.right.side + p.right.proc); fs = fs.concat(E.checkTable(t, { ...o, side: p.right.side })); }
+        if ($('optCons').checked && !doneT.has(p.right.side + p.right.proc)) { doneT.add(p.right.side + p.right.proc); fs = E.onceTitles(fs.concat(E.checkTable(t, { ...o, side: p.right.side }))); }
         res.img = { side: p.left.side, num: p.left.num };
         res.tabs = { T: { side: p.right.side, t } };
         fs = await withNotes(fs, p.left.side + ':' + p.left.num, new Set([p.left.side + ':' + p.left.num, ...S.docs[p.left.side].data.pages.concat(S.docs.T ? S.docs.T.data.pages : []).filter(x => x.kind === 'chart' && x.textSheet).map(x => (S.docs.T && S.docs.T.data.pages.includes(x) ? 'T:' : p.left.side + ':') + x.num), ...tabKeys(p.right.side, t)]));
@@ -4800,7 +4903,7 @@ async function cropTile(r, t) {
 }
 async function prependDetail(v, r) {
   const f = S.sel != null && r.findings.find(x => x.n === S.sel && shown(x)); if (!f) return;
-  const docs = DOCS_OF[f.kind] || [], val = d => docs[0] === d ? f.expected : docs[1] === d ? f.found : null;
+  const docs = f.sides || DOCS_OF[f.kind] || [], val = d => docs[0] === d ? f.expected : docs[1] === d ? f.found : null;
   const fsAll = r.findings.filter(x => shown(x) && x.status !== 'OK'), T = [];
   if (r.rep && f.rep) {
     const RM = repMarks(r, fsAll);

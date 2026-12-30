@@ -496,6 +496,17 @@ npm run compare -- A.pdf B.pdf --sin-esperados
 - **Coordenadas de fiar.** Solo cuentan las que cierran con las distancias de la misma tabla y no están repetidas en otro fijo: una coordenada mal copiada en la tabla no hace pasar por equivocado un rótulo bien puesto.
 - **Hojas de la tabla.** El encabezado se busca en toda la hoja (en una continuación con pocas filas la tabla queda más abajo). Si el título dice «1/2» y falta una hoja, o de una no se leyó ninguna fila, sale en *Revisar*.
 
+## Títulos de SID y STAR
+
+En el título cada punto lleva su número y su letra: «LUTSO 2U - ESMOS 2U - OPKAN 2U - KILIP 2U». Se controla en la carta y en **cada hoja** de la tabla:
+
+- **Identificador incompleto**: falta el número, la letra o los dos. Se avisa aunque no haya otro título contra el que comparar.
+- **Título distinto**: otro número o letra, un punto de más, de menos, repetido o mal escrito, contra el reporte, contra la carta o entre las hojas de la tabla.
+- **Punto que no está en la tabla**: un nombre del título que no aparece en ninguna fila queda en *Revisar*.
+- **Rótulos de la carta**: «LUTSO 2U» en un recuadro o sobre la ruta tiene que decir lo mismo que el título.
+
+El orden de los puntos no se controla. El mismo error en varias hojas, o visto en varias comparaciones, sale una sola vez.
+
 ## Carta vs tabla: cómo se leen los tramos
 
 - La fila con Seq N (10, 20, 30…) tiene el curso y la distancia del tramo **que llega** a su fijo desde el de la fila anterior. Por ejemplo, la fila 30 VUPOL tiene el tramo MUGUL → VUPOL. Cada vez que vuelve a empezar la numeración (o aparece un IF) empieza otra transición.
