@@ -1340,3 +1340,39 @@ test('comentarios del revisor en la SID RWY 35: van en la fila de la cota que so
   assert.strictEqual(G.find(f => f.ref === "433'").status, 'OK'); assert.strictEqual(G.find(f => f.ref === "739'").found, 'se borró la cota, quedó el pico');
   assert.strictEqual(G.filter(f => f.cmt === 'DIFERENCIA').length, 6);
 });
+
+test('tabla ARINC: la hoja de continuación se lee aunque la tabla esté centrada y el encabezado quede abajo', async () => {
+  const { notePdf } = require('./note-pdf.js'), rd = async b => E.readDocument(await pdfjs.getDocument({ data: new Uint8Array(b), isEvalSupported: false, verbosity: 0 }).promise, 'star');
+  const X = [45, 80, 130, 215, 255, 290, 335, 370, 405, 450, 500, 560], H = ['Seq', 'Fix', 'Coordinates', 'Path', 'Fly', 'Distance', 'Course', 'Turn', 'Alt / Descr', 'Speed Limit', 'Navigation', 'RNP'];
+  const row = (y, seq, fix, pt, dist) => [[seq, X[0], y], [fix, X[1], y], ["S 45 36'03.55\" W 067 28'37.81\"".replace(/ (\d\d)'/g, ' $1\''), X[2] - 10, y, 3], [pt, X[3], y], ['N', X[4], y], [dist, X[5], y], ['235', X[6], y], ['N/A', X[7], y], ['N/A', X[8], y], ['N/A', X[9], y], ['RNAV 1', X[10], y], ['1.0', X[11], y]];
+  const sheet = (n, yh, rows) => notePdf([[`${n}/2 CIUDAD EVITA (SAXX) STAR RNP RWY 07`, 200, yh + 26, 8], ['ALFAS 2Q - BRAVO 2Q', 240, yh + 12, 8], ...H.map((h, i) => [h, X[i], yh]), ['Terminator', X[3], yh - 9], ...rows.flatMap((r, i) => row(yh - 26 - i * 22, ...r))]);
+  const p1 = await rd(sheet(1, 700, [['10', 'ALFAS', 'IF', 'N/A'], ['20', 'VC002', 'TF', '21.6']])), p2 = await rd(sheet(2, 380, [['30', 'VC003', 'TF', '19.3'], ['40', 'GUXON', 'TF', '14.9']]));
+  assert.strictEqual(p2.pages[0].proc, 'STAR RNP RWY 07 · ALFAS 2Q - BRAVO 2Q', 'el nombre también se lee más abajo'); assert.strictEqual(p2.pages[0].part, 2);
+  const T = E.joinTables([...p1.tables.values(), ...p2.tables.values()]); assert.strictEqual(T.length, 1); assert.deepStrictEqual(T[0].rows.map(r => r.fix), ['ALFAS', 'VC002', 'VC003', 'GUXON']);
+  // con una sola de las dos hojas se avisa, en vez de culpar a la carta
+  const chart = { num: 1, W: 595, H: 842, runs: [], items: [] }, f = t => E.compareChartTable(chart, t, E.DEFAULTS).find(x => x.field === 'Hojas de la tabla');
+  assert.strictEqual(f(T[0]), undefined); assert.strictEqual(f([...p1.tables.values()][0]).status, 'REVISAR');
+  // una hoja con formato de tabla y sin filas no queda como otra tabla
+  const B = E.joinTables([...p1.tables.values(), { proc: 'Tabla pág. 2', pages: [2], rows: [], of: 1, part: 1 }]); assert.strictEqual(B.length, 1); assert.match(f(B[0]).found, /1 sin leer/);
+});
+
+const VC = ['vc07-star-carta.pdf', 'vc07-star-tabla.pdf'].map(S);
+test('STAR RWY 07 (SAVC): los puntos VC002 a VC007 se reconocen por su posición, no por el parecido del nombre', { skip: !VC.every(f => fs.existsSync(f)) }, async () => {
+  const [C, T] = await Promise.all(VC.map(readPdf)), pg = C.pages[0], t = [...T.tables.values()][0];
+  assert.strictEqual(T.tables.size, 1); assert.strictEqual(t.rows.length, 17);
+  const ren = m => ({ ...pg, runs: pg.runs.map(r => m[r.t] ? { ...r, t: m[r.t], s: m[r.t] } : r) }), bad = (p, tb = t) => E.compareChartTable(p, tb, E.DEFAULTS).filter(f => f.status !== 'OK').map(f => `${f.status} ${f.ref} ${f.field}: ${f.found}`);
+  assert.deepStrictEqual(bad(pg), [], 'la carta coincide entera con la tabla');
+  // un nombre mal escrito es un solo hallazgo, en el fijo que corresponde, sin arrastrar cursos, distancias ni altitudes
+  assert.deepStrictEqual(bad(ren({ VC003: 'VC008' })), ['DIFERENCIA VC003 Fijo: VC008']);
+  assert.deepStrictEqual(bad(ren({ VC003: 'VC002' })), ['DIFERENCIA VC003 Fijo: VC002']);
+  assert.deepStrictEqual(bad(ren({ ROMAX: 'ROMAZ' })), ['DIFERENCIA ROMAX Fijo: ROMAZ']);
+  assert.deepStrictEqual(bad({ ...pg, runs: pg.runs.filter(r => r.t !== 'VC005') }), ['NO ENCONTRADO VC005 Fijo: —']);
+  assert.deepStrictEqual(bad(ren({ VC004: 'VC005', VC005: 'VC004' })), ['DIFERENCIA VC004 Rótulo sobre su punto: «VC004» escrito junto a la posición de VC005', 'DIFERENCIA VC005 Rótulo sobre su punto: «VC005» escrito junto a la posición de VC004']);
+  // con la hoja 2 sin cargar: ningún punto numerado pasa por un VC002 mal escrito
+  const one = bad(pg, { ...t, rows: t.rows.filter(r => r.page === 1), pages: [1] }); assert.ok(one.every(x => /^REVISAR/.test(x)) && /^REVISAR Tabla ARINC 424 Hojas de la tabla/.test(one[0]), one.join('\n'));
+});
+
+test('STAR SADF: una coordenada mal copiada en la tabla no hace pasar por equivocado el rótulo de la carta', { skip: !have3('sadf') }, async () => {
+  const { pg } = await trio3('sadf'), t = [...(await readPdf(S('sadf-tabla.pdf'))).tables.values()][0]; // LANDA, DF423 y DF422 con la misma coordenada
+  assert.ok(!E.compareChartTable(pg, t, E.DEFAULTS).some(f => f.field === 'Rótulo sobre su punto' || (f.field === 'Fijo' && f.status !== 'OK')));
+});

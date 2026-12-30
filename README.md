@@ -488,6 +488,14 @@ Para comparar sin aplicar las reglas:
 npm run compare -- A.pdf B.pdf --sin-esperados
 ```
 
+## Carta vs tabla: cómo se reconocen los fijos
+
+- **Por posición, no por parecido.** Con las coordenadas de la tabla y la grilla de la carta se sabe dónde va cada fijo. Un rótulo que no está en la tabla solo se toma por un nombre mal escrito si está en el punto de un fijo que no tiene el suyo. Los puntos numerados (VC002, VC003, VC004…) difieren en un dígito y son todos distintos: nunca se confunden entre sí por el nombre.
+- **Nombres cruzados o repetidos.** Avisa si dos nombres están cambiados de lugar, o si en un punto se repitió el rótulo de otro.
+- **Un error, un aviso.** Si falta el rótulo o está mal escrito, los cursos, distancias y altitudes de ese punto se controlan igual, en su posición.
+- **Coordenadas de fiar.** Solo cuentan las que cierran con las distancias de la misma tabla y no están repetidas en otro fijo: una coordenada mal copiada en la tabla no hace pasar por equivocado un rótulo bien puesto.
+- **Hojas de la tabla.** El encabezado se busca en toda la hoja (en una continuación con pocas filas la tabla queda más abajo). Si el título dice «1/2» y falta una hoja, o de una no se leyó ninguna fila, sale en *Revisar*.
+
 ## Carta vs tabla: cómo se leen los tramos
 
 - La fila con Seq N (10, 20, 30…) tiene el curso y la distancia del tramo **que llega** a su fijo desde el de la fila anterior. Por ejemplo, la fila 30 VUPOL tiene el tramo MUGUL → VUPOL. Cada vez que vuelve a empezar la numeración (o aparece un IF) empieza otra transición.

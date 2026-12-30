@@ -120,8 +120,8 @@
   const SIDSTAR_RE = /\b((?:SID|STAR)(?:\s+(?:RNP|RNAV|GNSS))?\s+RWY\s*\d{2}[LRC]?)\b/i;
   const DESIG_RE = /^[A-Z]{3,5}\s\d[A-Z](?:\s*[-\/]\s*(?:[A-Z]{3,5}\s)?\d[A-Z])*$/;
   const DESIG_T = /^[A-Z]{3,5}\d[A-Z](?:[-\/](?:[A-Z]{3,5})?\d[A-Z])*[-\/]?$/; // lo mismo sin espacios: solo designadores, sin nada más
-  function procName(pg) {
-    const top = pg.items.filter(i => i.y < pg.H * 0.2 && Math.abs(i.ang) < 3).sort((a, b) => a.y - b.y || a.x - b.x);
+  function procName(pg, yMax = pg.H * 0.2) {
+    const top = pg.items.filter(i => i.y < yMax && Math.abs(i.ang) < 3).sort((a, b) => a.y - b.y || a.x - b.x);
     let base = '';
     for (const it of top) { const m = it.s.match(SIDSTAR_RE); if (m) { base = m[1]; break; } }
     if (!base) for (const it of top) { const m = it.s.replace(/^.*\(\w{4}\)\s*/, '').match(PROC_RE); if (m) { base = m[1]; break; } }
@@ -159,10 +159,11 @@
     if (isReportPage(pg, all)) return { kind: 'report', proc: '', title: '' };
     const isTable = /\bSeq\b/.test(all) && /Terminator/i.test(all) && /Coordinates/i.test(all);
     if (isTable) {
-      const tl = pg.runs.find(r => /^\s*(\d\/\d\s+)?.*\(\w{4}\)\s+.+/.test(r.s) && r.y < pg.H * 0.2);
+      const hd = tableHead(pg), top = Math.max(pg.H * 0.2, hd ? hd.seq.y : 0); // el título va encima del encabezado de columnas
+      const tl = pg.runs.find(r => /^\s*(\d\/\d\s+)?.*\(\w{4}\)\s+.+/.test(r.s) && r.y < top);
       const title = tl ? tl.s.trim() : '';
       const m = title.match(/^(?:(\d)\/(\d)\s+)?/);
-      return { kind: 'table', proc: procName(pg), title, part: m && m[1] ? +m[1] : 1, of: m && m[2] ? +m[2] : 1 };
+      return { kind: 'table', proc: procName(pg, top), title, part: m && m[1] ? +m[1] : 1, of: m && m[2] ? +m[2] : 1 };
     }
     const proc = procName(pg);
     const isChart = !!proc || /approach chart|departure chart|arrival chart|aeronautical chart|Carta de|World Aeronautical|WAC|Requiere Certificaci/i.test(all);
@@ -281,7 +282,8 @@
     for (const j of J) {
       if (!inRect(frame, j.p, 3) || insets.some(b => inRect(b, j.p, -3)) || !j.L.length || j.L.some(r => own(r, j.p) || insets.some(b => inRect(b, r)))) continue;
       const r = [...j.L].sort((a, b) => d(a, j.p) - d(b, j.p))[0], q = J.filter(k => k !== j && d(k.p, r) < 40).sort((a, b) => d(a.p, r) - d(b.p, r))[0];
-      if (d(r, j.p) < 60 && !(q && !q.L.some(x => own(x, q.p)))) continue; // corrido, pero no en el punto de otro
+      // corrido, pero no en el punto de otro: con lugar escaso el rótulo se aleja (MUGUL en la STAR B22, a 60 pt), y sigue siendo el suyo
+      if (d(r, j.p) < (q ? 60 : 100) && !(q && !q.L.some(x => own(x, q.p)))) continue;
       const at = J.find(k => k !== j && k.L.some(x => own(x, j.p)) && !k.L.some(x => own(x, k.p)));
       out.set(j.f.ident, { f: j.f, r, d: d(r, j.p), o: q && q.f, at: at && at.f });
     }
@@ -494,20 +496,20 @@
     }
     return out;
   }
+  // Encabezado de columnas: el renglón que empieza con «Seq» y tiene más títulos de columna a su altura. Puede estar en cualquier
+  // parte de la hoja: la tabla va centrada, y en una hoja de continuación con pocas filas queda bastante más abajo.
+  function tableHead(pg) {
+    const words = splitItems(pg), at = (re, y) => words.filter(w => re.test(w.s) && Math.abs(w.y - y) <= 16).sort((a, b) => Math.abs(a.y - y) - Math.abs(b.y - y) || a.y - b.y)[0];
+    let best = null;
+    for (const s of words.filter(w => COLS[0][1].test(w.s)).sort((a, b) => a.y - b.y)) {
+      const h = { seq: s }; for (const [k, re] of COLS.slice(1)) { const c = at(re, s.y); if (c) h[k] = c; }
+      if (h.fix && (!best || Object.keys(h).length > Object.keys(best).length)) best = h;
+    }
+    return best;
+  }
   function parseTablePage(pg) {
-    const words = splitItems(pg);
-    const head = {};
-    for (const [k, re] of COLS) {
-      const c = words.filter(w => re.test(w.s) && w.y < pg.H * 0.3).sort((a, b) => a.y - b.y)[0];
-      if (c) head[k] = c;
-    }
-    if (head.seq) for (const k of Object.keys(head)) {
-      if (Math.abs(head[k].y - head.seq.y) > 16) {
-        const alt = words.filter(w => COLS.find(c => c[0] === k)[1].test(w.s) && Math.abs(w.y - head.seq.y) <= 16)[0];
-        if (alt) head[k] = alt; else delete head[k];
-      }
-    }
-    if (!head.seq || !head.fix) return [];
+    const head = tableHead(pg);
+    if (!head) return [];
     const keys = COLS.map(c => c[0]).filter(k => head[k]);
     const cx = keys.map(k => head[k].x + head[k].len / 2);
     const bounds = cx.map((x, i) => (i === 0 ? -1e9 : (cx[i - 1] + x) / 2));
@@ -631,13 +633,16 @@
       const a = +u.rows[u.rows.length - 1].seq, b = +t.rows[0].seq;
       return partial && ((t.of > 1 && t.of === u.of && t.part === u.lastPart + 1) || (t.rows[0].pt !== 'IF' && b > a));
     };
-    const out = [];
+    const out = [], blank = list.filter(t => !t.rows.length);
+    if (blank.length < list.length) list = list.filter(t => t.rows.length); else blank.length = 0;
     for (const t of list.slice().sort((a, b) => (a.named && b.named && a.proc === b.proc ? (a.part || 1) - (b.part || 1) : 0))) {
       const i = out.findIndex(u => joinable(u, t));
       if (i < 0) { out.push(t); continue; }
       const u = out[i], best = !u.named || (t.named && t.proc.length > u.proc.length) ? t : u;
-      out[i] = { ...u, proc: best.proc, title: best.title, named: u.named || t.named, lastPart: t.lastPart, pages: u.pages.concat(t.pages), rows: u.rows.concat(t.rows), margins: (u.margins || []).concat(t.margins || []), areas: { ...(u.areas || {}), ...(t.areas || {}) } };
+      out[i] = { ...u, proc: best.proc, title: best.title, named: u.named || t.named, lastPart: t.lastPart, of: Math.max(u.of || 1, t.of || 1), unread: (u.unread || 0) + (t.unread || 0), pages: u.pages.concat(t.pages), rows: u.rows.concat(t.rows), margins: (u.margins || []).concat(t.margins || []), areas: { ...(u.areas || {}), ...(t.areas || {}) } };
     }
+    // una hoja con formato de tabla de la que no salió ninguna fila no es otra tabla: se anota para avisarlo
+    for (const b of blank) { const i = Math.max(0, out.findIndex(u => u.proc === b.proc)); out[i] = { ...out[i], unread: (out[i].unread || 0) + (b.unread || 0) + b.pages.length }; }
     return out;
   }
 
@@ -944,6 +949,24 @@
     const L = Math.hypot(b.x - a.x, b.y - a.y) * 0.6, z = crsT * DEG;
     return [{ ...a, x: b.x - L * Math.sin(z), y: b.y + L * Math.cos(z) }, b];
   };
+  /* La tabla está incompleta: el título dice «1/2» y hay una sola hoja, o de una hoja no se pudo leer ninguna fila. Sin este aviso,
+     los fijos que están en esa hoja salen como errores de la carta o del reporte. */
+  function missingSheets(t) {
+    const n = t.pages.length + (t.unread || 0), of = Math.max(t.of || 1, n); if (!t.unread && n >= of) return null;
+    return { ref: 'Tabla ARINC 424', field: 'Hojas de la tabla', expected: `${of} ${of === 1 ? 'hoja' : 'hojas'}`, found: t.unread ? `${t.unread} sin leer` : `${n} ${n === 1 ? 'cargada' : 'cargadas'}`, status: 'REVISAR',
+      note: `${t.unread ? 'Hay una hoja de la tabla de la que no se pudo leer ninguna fila' : 'El título de la tabla dice que tiene más hojas: cargar las que faltan'}. Mientras tanto, los fijos que están ahí figuran como si no estuvieran en la tabla` };
+  }
+  // Fijos de la tabla cuya coordenada es de fiar: no la repite otro fijo y cierra con la distancia de algún tramo de la misma tabla.
+  // Una coordenada mal copiada (la misma en tres filas seguidas) no puede hacer pasar por equivocado un rótulo bien puesto.
+  function trustedFixes(t) {
+    const key = r => r.lat.toFixed(5) + ',' + r.lon.toFixed(5), rows = t.rows.filter(r => r.fix && r.lat != null), own = new Map(), ok = new Set(), tried = new Set();
+    for (const r of rows) { if (!own.has(key(r))) own.set(key(r), new Set()); own.get(key(r)).add(r.fix); }
+    for (const seg of segments(t.rows)) for (let i = 1; i < seg.length; i++) {
+      const a = seg[i - 1], b = seg[i], d = parseFloat(b.dist); if (b.pt !== 'TF' || !(d > 0) || a.lat == null || b.lat == null || !a.fix || !b.fix) continue;
+      tried.add(a.fix).add(b.fix); if (Math.abs(inverse(a.lat, a.lon, b.lat, b.lon).nm - d) <= 0.3) ok.add(a.fix).add(b.fix);
+    }
+    return [...new Map(rows.filter(r => own.get(key(r)).size === 1 && (ok.has(r.fix) || !tried.has(r.fix))).map(r => [r.fix, { ident: r.fix, coord: { lat: r.lat, lon: r.lon, txt: r.coordTxt } }])).values()];
+  }
   function compareChartTable(pg, t, opt) {
     const out = [];
     const tableFixes = new Set(t.rows.map(r => r.fix).filter(Boolean));
@@ -962,12 +985,34 @@
         const q = G(f.coord); if (q.x > 0 && q.y > 0 && q.x < pg.W && q.y < pg.H) thrPos.set(fx, { t: fx, s: fx, x: q.x, y: q.y, ang: 0, synth: true });
       }
     }
-    const occT = fx => { const o = occ(fx); return o.length ? o : thrPos.has(fx) ? [thrPos.get(fx)] : []; };
+    /* Los fijos se reconocen por su posición, no por el parecido del nombre: con las coordenadas de la tabla se sabe dónde va cada uno
+       en la carta. Los puntos numerados de un procedimiento (VC002, VC003, VC004…) difieren en un dígito y son todos distintos. */
+    const geoFix = trustedFixes(t);
+    const GP = geoFix.length >= 3 ? georef(pg, geoFix) : null, MF = GP && mapFrame(pg, GP, geoFix), badLab = misplacedLabels(pg, GP, geoFix, L.fixes);
+    const place = fx => { const f = GP && geoFix.find(x => x.ident === fx); if (!f) return null; const p = GP(f.coord); return p.x > 0 && p.y > 0 && p.x < pg.W && p.y < pg.H && !(MF.frame && !inRect(MF.frame, p)) && !MF.under(p) ? p : null; };
+    const dist2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    for (const [fx, m] of badLab) thrPos.set(fx, { t: fx, s: fx, ...place(fx), ang: 0, synth: true });
+    // stand: dónde está en la carta un fijo sin su rótulo (el nombre equivocado que lo ocupa, o el punto de sus coordenadas), para que
+    // un solo nombre mal escrito no arrastre avisos de los cursos, distancias y altitudes de ese punto
+    const stand = new Map();
+    const occT = fx => { const o = badLab.has(fx) ? [] : occ(fx); return o.length ? o : stand.has(fx) ? [stand.get(fx)] : thrPos.has(fx) ? [thrPos.get(fx)] : []; };
+    const lack = missingSheets(t); if (lack) out.push(F({ ...base, ...lack }));
     // 1) Fijos de la tabla en la carta
     for (const fx of tableFixes) {
       const o = occ(fx);
       const anyText = pg.runs.some(r => r.t.includes(fx));
       const isRw = /^RW\d/.test(fx);
+      const p = o.length || isRw ? null : place(fx);
+      if (p) {
+        stand.set(fx, { t: fx, s: fx, ...p, ang: 0, synth: true });
+        // en su punto está escrito el nombre de otro fijo de la tabla, que además figura donde le corresponde (rótulo copiado)
+        const g = L.fixes.filter(l => dist2(l, p) < 45 && tableFixes.has(l.t) && occ(l.t).length > 1 && place(l.t) && dist2(place(l.t), l) > dist2(l, p) && occ(l.t).some(k => k !== l && dist2(k, place(l.t)) < 65)).sort((a, b) => dist2(a, p) - dist2(b, p))[0];
+        if (g) {
+          stand.set(fx, { ...g, synth: true });
+          out.push(F({ ...base, _row: t.rows.find(x => x.fix === fx), _col: 'fix', ref: fx, field: 'Fijo', expected: fx, found: g.t, status: 'DIFERENCIA', note: `En la posición de ${fx} la carta dice «${g.t}», que ya figura en su propio punto: rótulo repetido`, pos: g }));
+          continue;
+        }
+      }
       out.push(F({ ...base, _row: t.rows.find(x => x.fix === fx), _col: 'fix', ref: fx, field: 'Fijo', expected: fx, found: o.length ? `${o.length} rótulo(s)` : thrPos.has(fx) ? 'umbral ubicado por coordenadas' : (anyText ? 'solo en notas/textos' : '—'),
         status: o.length || thrPos.has(fx) ? 'OK' : (anyText || isRw ? 'REVISAR' : 'NO ENCONTRADO'),
         note: o.length ? '' : thrPos.has(fx) ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales): se ubica con la grilla de la carta y las coordenadas de la tabla para controlar sus tramos' : isRw ? 'Umbral sin rótulo de fijo (habitual en cartas ILS/convencionales)' : (anyText ? 'El identificador aparece en un texto pero no como rótulo de fijo' : 'El fijo de la tabla no figura en la carta'), pos: o[0] || null }));
@@ -979,10 +1024,22 @@
       if (!tableFixes.has(f.t) && f.h < hFix * 0.75) continue;
       // FAP y MAPt son la función del punto (van junto al fijo que la cumple), no un identificador de la tabla
       if (tableFixes.has(f.t) || seen.has(f.t) || f.t === 'FAP' || f.t === 'MAPT') continue; seen.add(f.t);
-      const twin = [...tableFixes].filter(x => x.length === f.t.length && [...x].filter((ch, k) => ch !== f.t[k]).length === 1).sort((a, b) => occ(a).length - occ(b).length)[0]; // si hay varios candidatos, el que quedó sin rótulo
-      if (twin) out.push(F({ ...base, _row: t.rows.find(x => x.fix === twin), _col: 'fix', ref: twin, field: 'Fijo', expected: twin, found: f.t, status: 'DIFERENCIA', note: 'Rótulo casi igual a un fijo de la tabla: posible error de tipeo', pos: f }));
-      else out.push(F({ ...base, ref: f.t, field: 'Fijo', expected: '—', found: f.t, status: 'REVISAR', note: 'Rótulo con formato de fijo que no figura en la tabla de este procedimiento', pos: f }));
+      const one = x => x.length === f.t.length && [...x].filter((ch, k) => ch !== f.t[k]).length === 1, num = /\d{3}$/.test(f.t), inMap = GP && !(MF.frame && !inRect(MF.frame, f)) && !MF.insets.some(b => inRect(b, f));
+      // por posición: el rótulo está en el punto de un fijo de la tabla que no tiene el suyo al lado
+      const here = inMap ? geoFix.map(x => ({ id: x.ident, p: place(x.ident) })).filter(x => x.p && dist2(x.p, f) < 45 && !/^RW\d/.test(x.id) && !occ(x.id).some(o => dist2(o, x.p) < 65)).sort((a, b) => dist2(a.p, f) - dist2(b.p, f))[0] : null;
+      // por el nombre, solo si la posición no lo descarta: un fijo de 5 letras con una cambiada, o un punto numerado que falta en la carta
+      const far = x => { const p = inMap && place(x); return !!p && dist2(p, f) > 120; };
+      const like = here ? [] : [...tableFixes].filter(x => one(x) && !far(x) && (!occ(x).length || !num)).sort((a, b) => occ(a).length - occ(b).length);
+      const twin = here ? here.id : num && like.length > 1 ? null : like[0];
+      if (!twin) { out.push(F({ ...base, ref: f.t, field: 'Fijo', expected: '—', found: f.t, status: 'REVISAR', note: 'Rótulo con formato de fijo que no figura en la tabla de este procedimiento' + (lack ? ': puede estar en la hoja de la tabla que falta' : ''), pos: f })); continue; }
+      if (here) stand.set(twin, { ...f, synth: true });
+      // el mismo fijo no se informa dos veces (como faltante y como mal escrito)
+      const dup = out.findIndex(o => o.ref === twin && o.field === 'Fijo' && o.status !== 'OK' && !o.pos); if (dup >= 0) out.splice(dup, 1);
+      out.push(F({ ...base, _row: t.rows.find(x => x.fix === twin), _col: 'fix', ref: twin, field: 'Fijo', expected: twin, found: f.t, status: here || !num ? 'DIFERENCIA' : 'REVISAR', pos: f,
+        note: here ? `Está en la posición de ${twin} según las coordenadas de la tabla, y ese punto no tiene su rótulo: el nombre no coincide` : num ? `«${f.t}» no figura en la tabla y ${twin} falta en la carta: ver si es el mismo punto` : 'Rótulo casi igual a un fijo de la tabla: posible error de tipeo' }));
     }
+    for (const [fx, m] of badLab) out.push(F({ ...base, _row: t.rows.find(x => x.fix === fx), _col: 'fix', ref: fx, field: 'Rótulo sobre su punto', expected: `${fx} en ${m.f.coord.txt}`, found: m.o ? `«${fx}» escrito junto a la posición de ${m.o.ident}` : `«${fx}» escrito lejos de su punto`, status: 'DIFERENCIA', pos: m.r,
+      note: 'Según las coordenadas de la tabla' + (m.at ? ` · en el punto de ${fx} la carta dice «${m.at.ident}»` : ` · el punto de ${fx} no tiene rótulo`) }));
     // 3) Tramos: curso y distancia
     const pending = [];
     for (const seg of segments(t.rows)) {
@@ -1152,7 +1209,7 @@
           note: lab || inTxt ? `Tramo ${r.pt || ''} sin fijo: el valor figura en la carta` : `Tramo ${r.pt || ''} sin fijo: no se encontró la altitud en la carta`, pos: lab || null }));
         continue;
       }
-      const o = occ(r.fix);
+      const o = occ(r.fix).length ? occ(r.fix) : stand.has(r.fix) ? [stand.get(r.fix)] : [];
       const near = [];
       for (const f of o) for (const a of L.alts) { const d = Math.hypot(a.x - f.x, a.y - f.y); if (d < opt.altRadius || (/MHA/.test(a.t) && d < opt.holdRadius)) near.push({ a, d }); }
       near.sort((p, q) => p.d - q.d);
@@ -2920,6 +2977,7 @@
   function compareReportTable(R, t, opt = {}) {
     const out = [], base = { kind: 'Reporte vs tabla', proc: t.proc }, sd = opt.side;
     const cells = (r, ...ks) => sd ? cellsOf(...ks.map(k => cellOf(r, k, sd))) : undefined;
+    const lack = missingSheets(t); if (lack) out.push(F({ ...base, ...lack }));
     const seen = new Set();
     for (const r of t.rows) {
       if (!r.fix || seen.has(r.fix)) continue; seen.add(r.fix);
@@ -3042,8 +3100,10 @@
   }
   function arbitrate(fs) {
     const rt = new Map(fs.filter(f => f.kind === 'Reporte vs tabla' && /^Distancia \(NM\)$/.test(f.field)).map(f => [f.ref + '|' + f.field, f]));
-    const out = [];
+    const out = [], once = new Set();
     for (const f of fs) {
+      // el mismo problema visto en dos comparaciones (hoja que falta, rótulo mal ubicado) va una sola vez
+      if (f.field === 'Hojas de la tabla' || f.field === 'Rótulo sobre su punto') { const k = f.ref + '|' + f.field; if (once.has(k)) continue; once.add(k); }
       if (f.kind === 'Consistencia' && rt.has(f.ref + '|' + f.field)) continue;
       if (f.kind === 'Carta vs tabla' && f.field === 'Distancia (NM)' && f.status !== 'OK') {
         const g = rt.get(f.ref + '|Distancia (NM)');
